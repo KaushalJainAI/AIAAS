@@ -48,6 +48,42 @@
             "operatingSystem": "Web",
             "description": "AIAAS is a chat assistant that plans and delegates work to configurable AI agents, with your files, knowledge bases, connectors, schedules and evals.",
             "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://aiaas.kaushaljain.com/#faq",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What is AIAAS?",
+                "acceptedAnswer": { "@type": "Answer", "text": "AIAAS is a web app for building AI agents that do real work. You chat with an assistant that plans the work and hands parts of it to agents you configure. Each agent has its own instructions, model and set of allowed tools." }
+              },
+              {
+                "@type": "Question",
+                "name": "Is it free?",
+                "acceptedAnswer": { "@type": "Answer", "text": "Creating an account is free and needs no card. The service is in early access, and each account has a usage allowance. The Terms of Service describe the rules." }
+              },
+              {
+                "@type": "Question",
+                "name": "Which AI models does it use?",
+                "acceptedAnswer": { "@type": "Answer", "text": "Model calls go through OpenRouter by default, and you can pick the model for a chat or an agent. You can also add your own provider key in Credentials. Self-hosted installs can also run local models with Ollama." }
+              },
+              {
+                "@type": "Question",
+                "name": "Is my data safe?",
+                "acceptedAnswer": { "@type": "Answer", "text": "API keys and connection tokens are encrypted at rest with AES and are never sent back to the browser. Code runs in a separate sandbox, and risky actions wait for your approval. The Privacy Policy says what is stored and who sees it." }
+              },
+              {
+                "@type": "Question",
+                "name": "Is there a mobile app?",
+                "acceptedAnswer": { "@type": "Answer", "text": "The web app works in a phone browser and has a layout for small screens. A native Android and iOS app is being built, but it is not released yet." }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I run it myself?",
+                "acceptedAnswer": { "@type": "Answer", "text": "Yes. The repository includes a Docker Compose file for running it locally, and a deployment guide for production. Self-hosting needs an OpenRouter API key for the default model provider." }
+              }
+            ]
           }
         ]
       }
@@ -55,29 +91,31 @@
   </head>
   <body>
     <!-- Crawlers and link previews read this block. React replaces the whole
-         #root on mount, so people on a working browser never see it. -->
+         #root on mount, so people on a working browser never see it. Its words
+         mirror src/features/landing/content.ts, which the landing test checks. -->
     <div id="root">
       <main style="font-family: system-ui, sans-serif; max-width: 44rem; margin: 0 auto; padding: 2rem 1rem; line-height: 1.5;">
-        <h1>AIAAS: AI agents that plan, delegate and get work done</h1>
-        <p>
-          AIAAS is a chat assistant that plans the work and hands the parts to
-          configurable AI agents. Give an agent your files, knowledge bases and
-          connectors, run it on a schedule or from a webhook, and test it with evals
-          before you rely on it.
-        </p>
-        <ul>
-          <li>A chat that plans the work and delegates it to agents you configure</li>
-          <li>Files and knowledge bases the agents can search and cite</li>
-          <li>Connectors to the tools you already use</li>
-          <li>Schedules and webhooks that start runs without you</li>
-          <li>Evals that check an agent's answers before you trust it</li>
-        </ul>
-        <p>
-          <a href="/signup">Create an account</a> ·
-          <a href="/login">Log in</a> ·
-          <a href="/privacy">Privacy</a> ·
-          <a href="/terms">Terms</a>
-        </p>
+        <h1>AI agents that plan, delegate and get work done</h1>
+        <p>Ask the chat for an outcome. It plans the steps, does what it can itself, and hands the rest to agents you configure, with only the tools, files and approvals you allow.</p>
+        <p><a href="/chat">Try it now — no sign-up</a> · <a href="/signup">Create a free account</a></p>
+        <h2>Features</h2>
+        <h3>A chat that delegates</h3>
+        <p>The chat plans the work, reads and searches for you, and hands writing, sending and long jobs to agents you set up.</p>
+        <h3>Agents with permissions and approvals</h3>
+        <p>Each agent has its own instructions, model and tool list. Anything that sends, deletes or changes data waits for your approval.</p>
+        <h3>Files and knowledge bases</h3>
+        <p>Upload documents, keep them in folders, and group them into knowledge bases the assistant can search by meaning and by keyword.</p>
+        <h3>Connectors to the tools you use</h3>
+        <p>Gmail, Google Drive, Sheets, Docs, Calendar and Notion, plus Slack and other messaging channels. Keys are encrypted at rest.</p>
+        <h3>Schedules and webhooks</h3>
+        <p>Run an agent on a cron schedule, or when an outside system calls its secret webhook URL, and read every run afterwards.</p>
+        <h3>Evals and run history with undo</h3>
+        <p>Write test cases for an agent and have graders score its answers. Every run is kept turn by turn, and a reply or run can be undone.</p>
+        <h3>A secure code sandbox</h3>
+        <p>Python and JavaScript that the assistant runs go to a separate, hardened sandbox, not to the web server.</p>
+        <h3>Documents, sheets and slides</h3>
+        <p>Ask for a deck, a spreadsheet or a report and get a real file that opens in the built-in Docs, Sheets and Slides apps.</p>
+        <p><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/login">Log in</a> · <a href="/signup">Sign up</a></p>
       </main>
     </div>
     <script type="module" src="/src/main.tsx"></script>

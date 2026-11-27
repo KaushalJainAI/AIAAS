@@ -27,13 +27,24 @@ export type NavItem = {
   pending?: boolean;
   /** extra prefixes this entry lights up for (one entry owns several routes) */
   match?: string[];
+  /** where a guest is sent instead of `path`, when the entry is open to guests (see `navTarget`) */
+  guestPath?: string;
   /** the sections under this destination, shown as a strip on its pages */
   tabs?: NavTab[];
 };
 
 export type NavGroup = { title: string; items: NavItem[] };
 
-const ASK: NavItem = { icon: MessageCircle, label: 'Ask', path: '/ai-chat', guestOk: true };
+// A guest's Ask is the guest chat at /chat (the landing page is at /). The
+// match keeps the entry lit on both routes.
+const ASK: NavItem = {
+  icon: MessageCircle,
+  label: 'Ask',
+  path: '/ai-chat',
+  match: ['/ai-chat', '/chat'],
+  guestOk: true,
+  guestPath: '/chat',
+};
 
 const ACTIVITY: NavItem = {
   icon: Activity,
@@ -108,6 +119,11 @@ export const moreNavItems: NavItem[] = navGroups
 export function isNavActive(pathname: string, item: NavItem): boolean {
   const prefixes = item.match ?? [item.path];
   return prefixes.some((p) => pathname.startsWith(p));
+}
+
+/** Where a nav entry links for this visitor. A guest's Ask goes to the guest chat, not to a page that would bounce them to log in. */
+export function navTarget(item: NavItem, isGuest: boolean): string {
+  return isGuest && item.guestPath ? item.guestPath : item.path;
 }
 
 export type Hub = { label: string; tabs: NavTab[]; current: string };

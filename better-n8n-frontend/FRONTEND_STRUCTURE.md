@@ -117,6 +117,17 @@ they are next touched.
 
 ---
 
+### 5. The landing page is a feature folder (2026-11-27)
+
+The public page at `/` for a visitor with no account is `features/landing/`:
+`content.ts` (the words, as plain data), `LandingPage.tsx`, and the `index.ts`
+front door. `App.tsx` imports it directly, not lazily, because it is the entry
+page. The guest chat, which used to be at `/`, is now `/chat`. The landing copy
+is also repeated in `index.html` for crawlers, and a test in
+`features/landing/__tests__/` keeps the two in step (H-190).
+
+---
+
 ## Practices this app already followed
 
 These were already in place before this change. They are listed so the

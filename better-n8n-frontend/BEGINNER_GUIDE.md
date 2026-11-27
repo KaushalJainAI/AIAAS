@@ -188,6 +188,14 @@ handlers. Smaller pieces draw the screen from the data and callbacks they are gi
 | `features/chat/components/CommandPalette.tsx`, `CommandCard.tsx` | The `/` command menu and its results |
 | `features/chat/components/ThinkingTimer.tsx` | The ticking timer, kept apart so it does not redraw everything |
 
+## The landing page (`/`) and the guest chat (`/chat`)
+
+`/` is the public front page for a visitor with no account. It lives in `features/landing/`. `content.ts` holds the words (the hero, features, steps, template examples and FAQ) as plain data, and `LandingPage.tsx` draws them. Signed-in users at `/` are sent to `/ai-chat`. The page renders while the session is still being checked, so a crawler and a first paint both get content at once.
+
+The guest chat used to be at `/`. It is now `/chat`, and signed-in users at `/chat` are sent to `/ai-chat`. Guest links point there: the Ask tab and New chat in the sidebar and the phone bar, and "Go to chat" on the 404 page. The sidebar logo still goes to `/` for a guest.
+
+Two copies must agree. `index.html` repeats the hero, the features and the FAQ, as FAQPage JSON-LD and as a static block for crawlers that do not run JavaScript. `features/landing/__tests__/landingFaqJsonLd.test.ts` fails when they drift from `content.ts`. Change the copy in `content.ts` first, then `index.html`. Background is in `DESIGN_HISTORY.md` (H-190).
+
 ## The side pane (`components/pane/`)
 
 The side pane shows a file next to the chat. It can hold several things at once,

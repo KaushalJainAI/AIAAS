@@ -667,7 +667,7 @@ flowchart TD
 
 **What it is.** A visitor can try the chat without an account. Guest chat has no tools, a small token budget and strict rate limits.
 
-**Screen.** The landing chat with [GuestBanner.tsx](better-n8n-frontend/src/features/chat/components/GuestBanner.tsx). Endpoints under `/api/chat/guest/`.
+**Screen.** The guest chat at `/chat` (the public landing page at `/` is `features/landing/`), with [GuestBanner.tsx](better-n8n-frontend/src/features/chat/components/GuestBanner.tsx). Endpoints under `/api/chat/guest/`.
 
 | What happens | Function or class | File |
 |---|---|---|

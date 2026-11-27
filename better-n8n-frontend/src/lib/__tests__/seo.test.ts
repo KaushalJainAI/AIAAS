@@ -30,6 +30,12 @@ describe('headForPath', () => {
     }
   });
 
+  it('keeps the guest chat out of search, and the landing page in', () => {
+    expect(headForPath('/').noindex).toBe(false);
+    expect(headForPath('/chat').noindex).toBe(true);
+    expect(headForPath('/chat/').noindex).toBe(true);
+  });
+
   it('keeps the signed-in app out of search results', () => {
     for (const path of ['/ai-chat', '/agents', '/agents/42', '/agents/42/history', '/settings', '/runs', '/templates/x']) {
       expect(headForPath(path).noindex, path).toBe(true);

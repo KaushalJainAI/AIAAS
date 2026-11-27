@@ -26,7 +26,7 @@ export default function NotFound() {
         </p>
         <div className="flex gap-3 justify-center">
           <Link
-            to={isAuthenticated ? '/ai-chat' : '/'}
+            to={isAuthenticated ? '/ai-chat' : '/chat'}
             className="px-4 py-2 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90"
           >
             Go to chat

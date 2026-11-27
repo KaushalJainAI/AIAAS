@@ -68,6 +68,15 @@ const ACCOUNT: Record<string, RouteHead> = {
   '/oauth/callback': { title: titled('Connecting an account'), description: SITE_DESCRIPTION, noindex: true },
 };
 
+/**
+ * The guest chat. It is an app surface, not a page to rank: a bare chat with
+ * no context answers no question a stranger arrives with. Search should find
+ * the landing page at `/`, so this one is kept out of the index.
+ */
+const GUEST: Record<string, RouteHead> = {
+  '/chat': { title: titled('Try the chat'), description: SITE_DESCRIPTION, noindex: true },
+};
+
 /** The signed-in app. Every one of these is behind a login. */
 function app(page: string): RouteHead {
   return { title: titled(page), description: SITE_DESCRIPTION, noindex: true };
@@ -129,7 +138,7 @@ export function canonicalUrl(pathname: string): string {
  */
 export function headForPath(pathname: string): RouteHead {
   const path = normalisePathname(pathname);
-  const exact = PUBLIC[path] ?? ACCOUNT[path] ?? APP[path];
+  const exact = PUBLIC[path] ?? ACCOUNT[path] ?? GUEST[path] ?? APP[path];
   if (exact) return exact;
   for (const [pattern, head] of PATTERNS) {
     if (pattern.test(path)) return head;

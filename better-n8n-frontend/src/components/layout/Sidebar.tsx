@@ -12,7 +12,7 @@ import {
   Settings,
 } from "lucide-react";
 import { useState, useEffect, useCallback } from "react";
-import { navGroups } from "../../lib/navigation";
+import { navGroups, navTarget } from "../../lib/navigation";
 import { commandMenuShortcutLabel, requestCommandMenu } from "../../lib/commandMenu";
 import { OPEN_SIDEBAR_EVENT } from "./sidebarBus";
 import { TOGGLE_SIDEBAR_EVENT } from "../../lib/shortcuts";
@@ -193,9 +193,9 @@ const Sidebar = () => {
     }, []);
 
     // The primary action is starting a fresh conversation. Guests get their own
-    // chat at `/`; the `newChat` flag tells the composer to skip restoring the
-    // previous transcript, wherever it lands.
-    const newChat = () => navigate(isGuest ? '/' : '/ai-chat', { state: { newChat: true } });
+    // chat at `/chat` (`/` is the landing page); the `newChat` flag tells the
+    // composer to skip restoring the previous transcript, wherever it lands.
+    const newChat = () => navigate(isGuest ? '/chat' : '/ai-chat', { state: { newChat: true } });
 
     return (
         <>
@@ -353,7 +353,7 @@ const Sidebar = () => {
                                 return (
                                     <Link
                                         key={item.path}
-                                        to={item.path}
+                                        to={navTarget(item, isGuest)}
                                         aria-current={active ? 'page' : undefined}
                                         onClick={item.guestOk ? undefined : guardGuest(item.label)}
                                         className={cn(
