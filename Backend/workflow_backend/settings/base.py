@@ -167,6 +167,16 @@ CSRF_TRUSTED_ORIGINS = [
 ]
 CSRF_TRUSTED_ORIGINS += ['http://localhost:5173', 'http://localhost:3000', 'http://localhost:8000']
 
+# The address people open the app at, for absolute links in link previews
+# (core/http/preview.py). PUBLIC_URL is the dev default (the Telegram webhook
+# reads it too), and the production site is the last resort, so a preview
+# never carries a relative or empty URL.
+PUBLIC_SITE_URL = (
+    os.environ.get('PUBLIC_SITE_URL')
+    or os.environ.get('PUBLIC_URL')
+    or 'https://aiaas.kaushaljain.com'
+).strip().rstrip('/')
+
 INSTALLED_APPS = [
     'daphne',
     'django.contrib.admin',

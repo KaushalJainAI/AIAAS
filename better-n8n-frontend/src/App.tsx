@@ -29,6 +29,7 @@ import { OPEN_COMMAND_MENU_EVENT, isCommandMenuShortcut } from './lib/commandMen
 import { useShortcuts } from './hooks/useShortcuts';
 import { useRecentPagesTracker } from './hooks/useRecentPages';
 import { ShortcutsHelpHost } from './components/layout/ShortcutsHelp';
+import { useDocumentHead } from './hooks/useDocumentHead';
 
 // Route-level code splitting.
 //
@@ -207,6 +208,15 @@ function CommandMenuHost() {
   );
 }
 
+/* The page's title, description, canonical link and robots meta, kept in step
+ * with the route (lib/seo.ts). Rendered inside the router so it sees every
+ * navigation. */
+function DocumentHead() {
+  const { pathname } = useLocation();
+  useDocumentHead(pathname);
+  return null;
+}
+
 /* The global shortcuts (lib/shortcuts.ts), their help sheet, and the Recent
  * pages tracker that feeds the Cmd+K menu. Signed-in users only, like the
  * menu: a guest's go-to keys would land on login walls. */
@@ -345,6 +355,7 @@ const AppContent = () => {
         </Routes>
         </Suspense>
         <CommandMenuHost />
+        <DocumentHead />
         <KeyboardHost />
       </Router>
       {/* Bottom-right: bottom-left sat on top of the sidebar's lower links and

@@ -260,6 +260,17 @@ Insights, Team), chosen with `?tab=`. Queue and Insights are for curators. A dra
 is not visible to the team until its author shares it. Code: `pages/Solutions.tsx`
 and `components/solutions/`.
 
+## Search engines and link previews
+
+Search and share metadata lives in four places, and they must agree:
+
+- `index.html` holds the site-wide title, description, Open Graph and JSON-LD, plus a short static block inside `#root` that crawlers read. React replaces that block on mount.
+- `src/lib/seo.ts` is the table from each route to its title, description and whether it is kept out of search (`noindex`). `src/hooks/useDocumentHead.ts` writes those tags on every navigation. A page that learns its own name (a shared agent, a published page) calls `setDocumentHead`.
+- `public/` holds `robots.txt`, `sitemap.xml`, `site.webmanifest`, `favicon.ico` and `og-image.png`.
+- `nginx.conf` serves those files, sends `noindex` on the sign-in and app pages, and answers unknown paths with a real 404. Link-preview bots asking for `/a/` or `/p/` are sent to the server-rendered `/api/seo/...` preview.
+
+When you add a page, add its route to `App.tsx` **and** its first path segment to the SPA regexes in `nginx.conf`. `src/lib/__tests__/nginxRoutes.test.ts` fails when the two drift. Background and the reasons are in `DESIGN_HISTORY.md` (H-189).
+
 ## Engineering notes
 
 - **Chat streams over POST, so it uses one SSE reader.** `api/sse.ts` is the only

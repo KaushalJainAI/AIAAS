@@ -1,0 +1,58 @@
+# AIAAS: the public site is open to crawlers; the signed-in app and the
+# API are not. Sitemap lists the few public pages.
+User-agent: *
+Allow: /
+Allow: /a/
+Allow: /p/
+Allow: /privacy
+Allow: /terms
+
+Disallow: /api/
+Disallow: /admin/
+Disallow: /ws/
+Disallow: /media/
+
+# Sign-in and account pages: nothing to find there.
+Disallow: /login
+Disallow: /signup
+Disallow: /forgot-password
+Disallow: /auth/
+Disallow: /oauth/
+
+# The signed-in app.
+Disallow: /ai-chat
+Disallow: /agents
+Disallow: /apps
+Disallow: /billing
+Disallow: /connections
+Disallow: /connectors
+Disallow: /code
+Disallow: /credentials
+Disallow: /dashboards
+Disallow: /documents
+Disallow: /evals
+Disallow: /executions
+Disallow: /explore
+Disallow: /extract
+Disallow: /imagine
+Disallow: /inbox
+Disallow: /insights
+Disallow: /mcp-servers
+Disallow: /missions
+Disallow: /orchestrator
+Disallow: /overview
+Disallow: /pages
+Disallow: /profile
+Disallow: /runs
+Disallow: /schedules
+Disallow: /settings
+Disallow: /skills
+Disallow: /solutions
+Disallow: /studio
+Disallow: /team
+Disallow: /templates
+Disallow: /tools
+Disallow: /workflow
+Disallow: /workflows
+
+Sitemap: https://aiaas.kaushaljain.com/sitemap.xml

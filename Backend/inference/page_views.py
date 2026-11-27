@@ -23,15 +23,18 @@ header, pinned by the tests.
 from __future__ import annotations
 
 import logging
+import re
 
 from django.http import FileResponse
 from django.utils import timezone
+from django.views.decorators.http import require_safe
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from core.http.preview import excerpt, not_found_document, preview_document
 from workflow_backend.thresholds import PUBLISHED_PAGE_LIST_LIMIT
 
 from .models import PublishedPage
@@ -193,6 +196,19 @@ def page_detail(request, slug: str):
 # --------------------------------------------------------------- public reads
 
 
+def _public_page(slug: str) -> PublishedPage | None:
+    """The one row the anonymous door may show for `slug`, or None.
+
+    The single visibility rule for public pages: the detail route, the file
+    route and the link preview all read it.
+    """
+    return (
+        PublishedPage.objects
+        .filter(slug=slug, is_listed=True, visibility='public')
+        .first()
+    )
+
+
 @extend_schema(methods=['GET'], responses={200: OpenApiResponse(description='Public pages.')}, auth=[])
 @api_view(['GET'])
 @permission_classes([AllowAny])
@@ -213,11 +229,7 @@ def public_page_list(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def public_page_detail(request, slug: str):
-    page = (
-        PublishedPage.objects
-        .filter(slug=slug, is_listed=True, visibility='public')
-        .first()
-    )
+    page = _public_page(slug)
     if page is None:
         # Deliberately the same answer for "never existed", "not public",
         # "withdrawn" and "link-only".
@@ -229,17 +241,39 @@ def public_page_detail(request, slug: str):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def public_page_download(request, slug: str):
-    page = (
-        PublishedPage.objects
-        .filter(slug=slug, is_listed=True, visibility='public')
-        .first()
-    )
+    page = _public_page(slug)
     if page is None or not page.file:
         return _public_response({'error': 'Not found.'}, status_code=404)
     inline = request.query_params.get('inline') == '1'
     return harden_file_response(FileResponse(
         page.file.open('rb'), as_attachment=not inline,
         filename=page.file_name or 'file'))
+
+
+def _plain_text(markdown: str) -> str:
+    """A report's words without its markup, for a card description."""
+    return re.sub(r'[#*_`>\[\]()]', ' ', markdown[:2000])
+
+
+@require_safe
+def public_page_preview(request, slug: str):
+    """Link preview for a public page, read by link-preview bots only.
+
+    Same visibility rule as the public detail route (`_public_page`), and the
+    same 404 for every refusal. A report describes itself by its opening words;
+    any other kind gets its title.
+    """
+    page = _public_page(slug)
+    if page is None:
+        return not_found_document()
+    description = ''
+    if page.kind == 'report':
+        description = excerpt(_plain_text(page.body))
+    return preview_document(
+        name=page.title,
+        description=description or f'{page.title}, shared on AIAAS.',
+        path=f'/p/{page.slug}',
+    )
 
 
 @api_view(['GET'])

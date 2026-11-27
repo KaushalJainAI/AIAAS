@@ -803,6 +803,18 @@ def agent_share(request, agent_id: int):
 # views, so `AnonRateThrottle` (100/hour) covers these without further wiring.
 
 
+def public_shared_agent(slug: str) -> SharedAgent | None:
+    """The one row the anonymous door may show for `slug`, or None.
+
+    The single visibility rule for public agents: the detail route and the
+    link preview (`agents/views/seo.py`) both read it, so the two cannot
+    disagree about what is public.
+    """
+    return (SharedAgent.objects.select_related('author')
+            .filter(slug=slug, is_listed=True, visibility='public')
+            .first())
+
+
 def _present_public(share: SharedAgent) -> dict:
     """One published agent, as somebody with no account may see it.
 
@@ -871,9 +883,7 @@ def public_agent_list(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def public_agent_detail(request, slug: str):
-    share = (SharedAgent.objects.select_related('author')
-             .filter(slug=slug, is_listed=True, visibility='public')
-             .first())
+    share = public_shared_agent(slug)
     if share is None:
         # Deliberately the same answer for "never existed", "not public",
         # "withdrawn" and "link-only". See the note above this section.

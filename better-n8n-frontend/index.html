@@ -2,15 +2,84 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="/logo-192.png" />
     <link rel="apple-touch-icon" href="/logo-180.png" />
+    <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0E6170" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>AIAAS</title>
+
+    <!-- Search and link previews. Keep in step with src/lib/seo.ts, which
+         rewrites these tags on each route once the app has loaded. -->
+    <title>AIAAS — AI agents that plan, delegate and get work done</title>
+    <meta name="description" content="AIAAS is a chat assistant that plans and delegates work to configurable AI agents, with your files, knowledge bases, connectors, schedules and evals." />
+    <link rel="canonical" href="https://aiaas.kaushaljain.com/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AIAAS" />
+    <meta property="og:title" content="AIAAS — AI agents that plan, delegate and get work done" />
+    <meta property="og:description" content="AIAAS is a chat assistant that plans and delegates work to configurable AI agents, with your files, knowledge bases, connectors, schedules and evals." />
+    <meta property="og:url" content="https://aiaas.kaushaljain.com/" />
+    <meta property="og:image" content="https://aiaas.kaushaljain.com/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="AIAAS logo with the tagline: AI agents that plan and get work done" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="AIAAS — AI agents that plan, delegate and get work done" />
+    <meta name="twitter:description" content="AIAAS is a chat assistant that plans and delegates work to configurable AI agents, with your files, knowledge bases, connectors, schedules and evals." />
+    <meta name="twitter:image" content="https://aiaas.kaushaljain.com/og-image.png" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://aiaas.kaushaljain.com/#website",
+            "name": "AIAAS",
+            "url": "https://aiaas.kaushaljain.com/",
+            "description": "AIAAS is a chat assistant that plans and delegates work to configurable AI agents, with your files, knowledge bases, connectors, schedules and evals."
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "AIAAS",
+            "url": "https://aiaas.kaushaljain.com/",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web",
+            "description": "AIAAS is a chat assistant that plans and delegates work to configurable AI agents, with your files, knowledge bases, connectors, schedules and evals.",
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Crawlers and link previews read this block. React replaces the whole
+         #root on mount, so people on a working browser never see it. -->
+    <div id="root">
+      <main style="font-family: system-ui, sans-serif; max-width: 44rem; margin: 0 auto; padding: 2rem 1rem; line-height: 1.5;">
+        <h1>AIAAS: AI agents that plan, delegate and get work done</h1>
+        <p>
+          AIAAS is a chat assistant that plans the work and hands the parts to
+          configurable AI agents. Give an agent your files, knowledge bases and
+          connectors, run it on a schedule or from a webhook, and test it with evals
+          before you rely on it.
+        </p>
+        <ul>
+          <li>A chat that plans the work and delegates it to agents you configure</li>
+          <li>Files and knowledge bases the agents can search and cite</li>
+          <li>Connectors to the tools you already use</li>
+          <li>Schedules and webhooks that start runs without you</li>
+          <li>Evals that check an agent's answers before you trust it</li>
+        </ul>
+        <p>
+          <a href="/signup">Create an account</a> ·
+          <a href="/login">Log in</a> ·
+          <a href="/privacy">Privacy</a> ·
+          <a href="/terms">Terms</a>
+        </p>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

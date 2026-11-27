@@ -19,6 +19,7 @@
  * not a gap in the copy.
  */
 import { Link, useParams } from 'react-router-dom';
+import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowRight,
@@ -40,6 +41,7 @@ import {
 } from '../types/agentConfig';
 import authService from '../api/auth';
 import { withNext } from '../lib/nextPath';
+import { setDocumentHead } from '../hooks/useDocumentHead';
 
 const GRANT_COPY: Record<string, string> = {
   webSearch: 'Search the web',
@@ -82,6 +84,14 @@ export default function PublicAgent() {
     queryFn: () => templatesService.publicGet(slug),
     retry: false,
   });
+
+  // Name the page once the agent is known, so the tab and a shared link say
+  // what it is rather than the app's generic title.
+  useEffect(() => {
+    if (agent) {
+      setDocumentHead({ name: agent.name, description: agent.tagline || agent.description });
+    }
+  }, [agent]);
 
   if (isLoading) {
     return (

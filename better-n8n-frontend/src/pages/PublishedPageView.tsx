@@ -12,7 +12,7 @@
  * opaque origin that cannot read this app's storage or cookies, under a CSP
  * that refuses every network request.
  */
-import { Suspense, lazy, useMemo } from 'react';
+import { Suspense, lazy, useEffect, useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Download, FileText, Globe, Loader2 } from 'lucide-react';
@@ -24,6 +24,7 @@ import MarkdownMessage from '@/components/content/MarkdownMessage';
 import { isLatexFile } from '../lib/latex';
 import { htmlDocument, splitReport } from '../lib/pageBody';
 import { toast } from '../lib/toastStore';
+import { setDocumentHead } from '../hooks/useDocumentHead';
 
 // KaTeX loads only when the shared file is LaTeX.
 const LatexPreview = lazy(() => import('../components/files/LatexPreview'));
@@ -41,6 +42,15 @@ async function load(slug: string): Promise<{ page: PublishedPage; isPublic: bool
   }
 }
 
+/** A search and share description for a page: its own opening words for a report. */
+function describePage(page: PublishedPage): string {
+  if (page.kind === 'report') {
+    const text = page.body.replace(/[#*_`>[\]()]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (text) return text.length > 155 ? `${text.slice(0, 152).trimEnd()}...` : text;
+  }
+  return `${page.title}, shared on AIAAS.`;
+}
+
 export default function PublishedPageView() {
   const { slug = '' } = useParams();
   const { data, isLoading, isError } = useQuery({
@@ -48,6 +58,16 @@ export default function PublishedPageView() {
     queryFn: () => load(slug),
     retry: false,
   });
+
+  const loaded = data?.page;
+  const reachedPublicly = data?.isPublic ?? true;
+  // A shared page names itself in the tab once it has loaded. A page reached
+  // while signed in, not public, is kept out of search results.
+  useEffect(() => {
+    if (loaded) {
+      setDocumentHead({ name: loaded.title, description: describePage(loaded), noindex: !reachedPublicly });
+    }
+  }, [loaded, reachedPublicly]);
 
   if (isLoading) {
     return (
