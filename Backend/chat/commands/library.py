@@ -291,8 +291,7 @@ async def deck_command(call: CommandCall, ctx: CommandContext) -> CommandResult:
         context_block=(
             "[COMMAND /deck]\nBuild a slide deck with render_deck"
             + (f" about: {topic}" if topic else "")
-            + ". One idea per slide, a native chart for numbers over time, "
-              "speaker notes for the presenter. Reply with the path."
+            + ". Reply with the path."
         ),
         tool_pin=("render_deck",),
     )
@@ -311,7 +310,7 @@ async def doc_command(call: CommandCall, ctx: CommandContext) -> CommandResult:
         context_block=(
             "[COMMAND /doc]\nWrite a Word document with render_document"
             + (f" about: {topic}" if topic else "")
-            + " — headings, tables, quotes. Reply with the path."
+            + ". Reply with the path."
         ),
         tool_pin=("render_document",),
     )
@@ -330,8 +329,7 @@ async def sheet_command(call: CommandCall, ctx: CommandContext) -> CommandResult
         context_block=(
             "[COMMAND /sheet]\nBuild a workbook with render_workbook"
             + (f" for: {topic}" if topic else "")
-            + ". Typed columns, totals as formulas (never typed-in numbers). "
-              "Reply with the path."
+            + ". Reply with the path."
         ),
         tool_pin=("render_workbook",),
     )
@@ -370,10 +368,8 @@ async def chart_command(call: CommandCall, ctx: CommandContext) -> CommandResult
         context_block=(
             "[COMMAND /chart]\nDraw a chart with render_chart"
             + (f" about: {topic}" if topic else "")
-            + " — {kind, title, series} as data, at most eight series (fold "
-              "the tail into Other), gaps stay gaps, never zeros. Numbers "
-              "first: compute in execute_python where they need computing, "
-              "then chart them."
+            + ". A missing value stays missing, never a zero; compute in "
+              "execute_python where the numbers need computing."
         ),
         tool_pin=("render_chart",),
     )
@@ -393,8 +389,7 @@ async def diagram_command(call: CommandCall, ctx: CommandContext) -> CommandResu
             "[COMMAND /diagram]\nDraw a boxes-and-arrows diagram with "
             "render_diagram"
             + (f" about: {topic}" if topic else "")
-            + ". Nodes and edges as data — the renderer owns the layout, so "
-              "never hand-author SVG for this. Reply with the path."
+            + ". Reply with the path."
         ),
         tool_pin=("render_diagram",),
     )

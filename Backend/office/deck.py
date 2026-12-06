@@ -1,9 +1,10 @@
 """
 `.pptx` from a spec: a list of slides, each one of a fixed set of layouts.
 
-The model chooses *what each slide says and which layout says it*; this module
-decides everything else — geometry, type sizes, colours, bullets, how a chart
-is styled. That split is the whole design, for the reason `render_chart` gives:
+The model chooses *what each slide says and which layout says it*, the theme,
+and — when it or the user wants something the presets do not offer — its own
+colours and fonts (`style`, H-191). This module decides the rest: geometry,
+type sizes, bullets, how a chart is styled. That split is the whole design, for the reason `render_chart` gives:
 a model asked to lay out a slide produces text off the edge, a different look
 on every slide and a different product on every deck. A layout vocabulary it
 fills in cannot.
@@ -39,7 +40,7 @@ from pptx.util import Emu, Inches, Pt
 
 from .charts import ChartError, build_spec
 from .spec import SpecError, choice, items, text
-from .themes import DEFAULT_THEME, THEME_NAMES, THEMES, Theme
+from .themes import DEFAULT_THEME, STYLE_COLOURS, STYLE_FONTS, THEME_NAMES, Theme, styled
 
 LAYOUTS = ('title', 'section', 'bullets', 'two_column', 'chart', 'image',
            'table', 'quote', 'stats', 'closing')
@@ -90,7 +91,55 @@ def validate(args: dict, *, max_slides: int = MAX_SLIDES) -> dict:
         except SpecError as exc:
             raise SpecError(f'Slide {n} ({layout}): {exc}') from None
     title = text(args.get('title'), 'title', TITLE_CHARS) or slides[0].get('title', '')
-    return {'title': title, 'theme': theme, 'slides': slides}
+    out = {'title': title, 'theme': theme, 'slides': slides}
+    style = _style(args.get('style'))
+    if style:
+        out['style'] = style
+    return out
+
+
+_HEX = re.compile(r'^#?([0-9A-Fa-f]{6})$')
+FONT_CHARS = 40
+MAX_PALETTE = 8
+
+
+def _hex(value: Any, field: str) -> str:
+    m = _HEX.match(str(value).strip()) if isinstance(value, str) else None
+    if not m:
+        raise SpecError(f'style.{field} must be a hex colour like "1F6B45". Got {value!r}.')
+    return m.group(1).upper()
+
+
+def _style(raw: Any) -> dict:
+    """A caller's overrides on the theme, normalised; empty when there are none."""
+    if raw in (None, {}):
+        return {}
+    if not isinstance(raw, dict):
+        raise SpecError('style must be an object.')
+    known = set(STYLE_COLOURS) | set(STYLE_FONTS) | {'accent_title', 'palette'}
+    unknown = sorted(set(raw) - known)
+    if unknown:
+        raise SpecError(f'style has unknown keys {unknown}; allowed: {sorted(known)}.')
+    out: dict[str, Any] = {}
+    for key in STYLE_COLOURS:
+        if raw.get(key) is not None:
+            out[key] = _hex(raw[key], key)
+    for key in STYLE_FONTS:
+        if raw.get(key) is not None:
+            font = text(raw[key], f'style.{key}', FONT_CHARS)
+            if font:
+                out[key] = font
+    if raw.get('accent_title') is not None:
+        out['accent_title'] = bool(raw['accent_title'])
+    if raw.get('palette') is not None:
+        palette = items(raw['palette'], 'style.palette', MAX_PALETTE)
+        out['palette'] = [_hex(c, 'palette') for c in palette]
+    return out
+
+
+def theme_of(spec: dict) -> Theme:
+    """The theme a spec is drawn in: its named preset plus any overrides."""
+    return styled(spec['theme'], spec.get('style'))
 
 
 def _slide(raw: dict, layout: str) -> dict:
@@ -190,7 +239,7 @@ def image_paths(spec: dict) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def render(spec: dict, images: dict[str, bytes]) -> bytes:
-    theme = THEMES[spec['theme']]
+    theme = theme_of(spec)
     prs = Presentation()
     prs.slide_width, prs.slide_height = SLIDE_W, SLIDE_H
     blank = prs.slide_layouts[6]
@@ -616,7 +665,7 @@ _BUILDERS = {
 
 def preview(spec: dict) -> dict:
     """The spec plus the theme's tokens, so the preview draws in the same colours."""
-    t = THEMES[spec['theme']]
+    t = theme_of(spec)
     return {
         'kind': 'deck',
         'title': spec['title'],
@@ -625,6 +674,9 @@ def preview(spec: dict) -> dict:
             'text': t.text, 'muted': t.muted, 'accent': t.accent,
             'on_accent': t.on_accent, 'accent_title': t.accent_title,
             'rule': t.rule, 'palette': list(t.palette),
+            'heading_font': t.heading_font, 'body_font': t.body_font,
+            # The overrides themselves, so an edit in the app re-renders with them.
+            'style': spec.get('style', {}),
         },
         'slides': spec['slides'],
     }

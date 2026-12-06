@@ -115,6 +115,18 @@ function Rich({ text, italic }: { text: string; italic?: boolean }) {
 /** Sizes are in container-width units, so a slide scales as one picture. */
 const cq = (n: number): CSSProperties => ({ fontSize: `${n}cqw`, lineHeight: 1.2 });
 
+/** A theme font as a CSS stack; only a plain family name is used, else the fallback. */
+function fontStack(name: unknown, fallback: string): string {
+  return typeof name === 'string' && /^[A-Za-z0-9 ]{1,40}$/.test(name)
+    ? `"${name}", ${fallback}`
+    : fallback;
+}
+
+const SANS = 'Calibri, "Segoe UI", Arial, sans-serif';
+
+/** The theme's heading face, read by every slide title through a CSS variable. */
+const HEADING_FONT: CSSProperties = { fontFamily: 'var(--deck-heading)' };
+
 /** A deck theme's colours, with safe fallbacks for a spec that lacks one. */
 function deckColors(t: DeckSpec['theme']): Colors {
   return {
@@ -145,7 +157,12 @@ export function DeckSlide({ spec, index, className, edit }: {
         'relative aspect-[16/9] w-full overflow-hidden rounded-md border border-border/60 shadow-sm [container-type:inline-size]',
         className,
       )}
-      style={{ background: colors.bg, color: colors.text }}
+      style={{
+        background: colors.bg,
+        color: colors.text,
+        fontFamily: fontStack(spec.theme?.body_font, SANS),
+        ['--deck-heading' as string]: fontStack(spec.theme?.heading_font, SANS),
+      }}
     >
       <SlideBody slide={slide} c={colors} accentTitle={!!spec.theme?.accent_title} edit={edit} />
       {slide.layout !== 'title' && (
@@ -267,7 +284,7 @@ function SlideTitle({ title, c, accentTitle, edit }: {
   return (
     <>
       {accentTitle && <div className="absolute inset-y-0 left-0 w-[1.35%]" style={{ background: c.accent }} />}
-      <div className="absolute left-[5.25%] right-[5.25%] top-[6.5%] font-bold" style={cq(2.4)}>
+      <div className="absolute left-[5.25%] right-[5.25%] top-[6.5%] font-bold" style={{ ...cq(2.4), ...HEADING_FONT }}>
         {edit ? (
           <EditText value={title ?? ''} onChange={(title) => edit.patch({ title })} placeholder="Title" ariaLabel="Slide title" />
         ) : (
@@ -363,7 +380,7 @@ function SlideBody({ slide, c, accentTitle, edit }: {
       return (
         <div className="absolute inset-0" style={{ background: onAccent ? c.accent : undefined }}>
           {!onAccent && <div className="absolute left-[5.25%] top-[32.7%] h-[32%] w-[1.05%]" style={{ background: c.accent }} />}
-          <div className="absolute bottom-[46.7%] left-[8.6%] right-[5.25%] font-bold" style={{ ...cq(slide.layout === 'title' ? 3.6 : 3.3), color: onAccent ? c.onAccent : c.text }}>
+          <div className="absolute bottom-[46.7%] left-[8.6%] right-[5.25%] font-bold" style={{ ...cq(slide.layout === 'title' ? 3.6 : 3.3), ...HEADING_FONT, color: onAccent ? c.onAccent : c.text }}>
             {patch ? (
               <EditText value={slide.title ?? ''} onChange={(title) => patch({ title })} placeholder="Title" ariaLabel="Slide title" />
             ) : slide.title}
@@ -382,7 +399,7 @@ function SlideBody({ slide, c, accentTitle, edit }: {
       return (
         <>
           <div className="absolute left-[5.25%] top-[38.7%] h-[0.9%] w-[9%]" style={{ background: c.accent }} />
-          <div className="absolute left-[5.25%] right-[5.25%] top-[41.3%] font-bold" style={cq(3)}>
+          <div className="absolute left-[5.25%] right-[5.25%] top-[41.3%] font-bold" style={{ ...cq(3), ...HEADING_FONT }}>
             {patch ? (
               <EditText value={slide.title ?? ''} onChange={(title) => patch({ title })} placeholder="Section" ariaLabel="Section title" />
             ) : slide.title}

@@ -39,7 +39,7 @@ from .registry import get as _registered
 from .registry import tool
 from office import deck, diagram, document, edit, pdf, workbook
 from office.spec import SpecError
-from office.themes import THEME_NAMES
+from office.themes import STYLE_COLOURS, STYLE_FONTS, THEME_NAMES, describe
 
 logger = logging.getLogger(__name__)
 
@@ -149,13 +149,10 @@ async def _save(context: Dict, run) -> str:
         'name': 'render_workbook',
         'description': (
             'Create an Excel workbook (.xlsx) from sheets of typed columns and '
-            'rows; the app does all formatting. Use it whenever the user wants '
-            'a spreadsheet, a table they will work in, or numbers they will '
-            'reuse. Keep calculations live: a value starting with "=" is a '
-            'formula (row 1 is the header, data starts on row 2, and {r} means '
-            '"this row", e.g. "=B{r}*C{r}"), and totals: true adds a SUM row. '
-            'Do not type in totals you computed. For more than a few thousand '
-            'rows, compute with execute_python first and save a summary.'
+            'rows; the app formats the cells by column type. A value starting '
+            'with "=" is a live formula (row 1 is the header, data starts on '
+            'row 2, and {r} means "this row", e.g. "=B{r}*C{r}"); totals: true '
+            'adds a SUM row; a sheet can carry a native Excel chart.'
         ),
         'parameters': {
             'type': 'object',
@@ -271,14 +268,13 @@ _BULLETS = {
     'function': {
         'name': 'render_deck',
         'description': (
-            'Create a PowerPoint deck (.pptx). You choose what each slide says '
-            'and its layout; the app does all design, so never describe fonts, '
-            'colours or positions. Layouts: title, section, bullets, '
-            'two_column, chart (a native, editable chart), image (a picture '
-            'from the user\'s files), table, quote, stats (up to 4 big '
-            'numbers), closing. One idea per slide; a slide that will not fit '
-            'is refused — split it rather than cramming. Put what the presenter '
-            'should say in notes.'
+            'Create a PowerPoint deck (.pptx). You decide the content, the '
+            'structure, the layout of each slide, the theme and, through '
+            '`style`, any colours and fonts; the app places the boxes. '
+            'Layouts: title, section, bullets, two_column, chart (a native, '
+            "editable chart), image (a picture from the user's files), table, "
+            "quote, stats (up to 4 big numbers), closing. Text over a layout's "
+            'limit is refused, not shrunk. Speaker notes go in notes.'
         ),
         'parameters': {
             'type': 'object',
@@ -286,7 +282,27 @@ _BULLETS = {
                 'path': _path_schema('.pptx'),
                 'title': {'type': 'string', 'description': 'The deck\'s title.'},
                 'theme': {'type': 'string', 'enum': list(THEME_NAMES),
-                          'description': 'clean (default), bold, or dark.'},
+                          'description': 'The preset the deck starts from: ' + '; '.join(
+                              f'{name} ({describe(name)})' for name in THEME_NAMES)
+                          + '.'},
+                'style': {
+                    'type': 'object',
+                    'description': (
+                        'Optional overrides on the theme; anything left out '
+                        'comes from it. Colours are 6-digit hex. Fonts are '
+                        "drawn in the viewer's copy of PowerPoint, so a font "
+                        'they do not have is substituted.'
+                    ),
+                    'properties': {
+                        **{k: {'type': 'string'} for k in STYLE_COLOURS},
+                        **{k: {'type': 'string'} for k in STYLE_FONTS},
+                        'accent_title': {'type': 'boolean',
+                                         'description': 'Fill the title slide with the accent colour.'},
+                        'palette': {'type': 'array', 'items': {'type': 'string'},
+                                    'description': f'Chart series colours, in order; at most {deck.MAX_PALETTE}.'},
+                    },
+                    'additionalProperties': False,
+                },
                 'slides': {
                     'type': 'array',
                     'description': f'At most {deck.MAX_SLIDES}.',
@@ -336,7 +352,7 @@ _BULLETS = {
                 },
                 'overwrite': _OVERWRITE,
             },
-            'required': ['slides'],
+            'required': ['theme', 'slides'],
             'additionalProperties': False,
         },
     },
@@ -376,11 +392,9 @@ async def render_deck(args: Dict, context: Dict) -> str:
         'description': (
             'Create a Word document (.docx) from a title and a list of blocks: '
             'heading, paragraph, bullets, numbered, table, quote, image, chart, '
-            'page_break. The app does all styling. Use it when the user wants '
-            'a report, memo or letter as a Word file; for notes they will only '
-            'read here, write markdown with write_file instead. **bold** and '
-            '*italic* work inside text. A chart block is saved as its data '
-            'table (Word files get no drawn charts).'
+            'page_break, drawn in the chosen theme. **bold** and *italic* work '
+            'inside text. A chart block is saved as its data table (Word files '
+            'get no drawn charts).'
         ),
         'parameters': {
             'type': 'object',
@@ -455,9 +469,8 @@ async def render_document(args: Dict, context: Dict) -> str:
         'description': (
             'Create a PDF from the same blocks render_document takes — heading, '
             'paragraph, bullets, numbered, table, quote, image, chart, page_break. '
-            'Use it when the file is to be sent, printed or attached rather than '
-            'edited; use render_document when the user will edit it in Word. A '
-            'chart block is drawn as its data table, as in Word.'
+            'A PDF cannot be edited afterwards; render_document makes the '
+            'editable Word version. A chart block is drawn as its data table.'
         ),
         'parameters': {
             'type': 'object',
@@ -793,12 +806,10 @@ def _read_sheet(data: bytes, sheet: Any, cell_range: Any) -> dict:
     'function': {
         'name': 'render_diagram',
         'description': (
-            'Draw a flow or architecture diagram from nodes and edges and save it '
-            'as an SVG in the user\'s files. The app does the layout (left to '
-            'right, one column per step), so describe what connects to what and '
-            'never write SVG or Mermaid yourself. Good for pipelines, processes '
-            'and system maps; use render_chart for numbers. The SVG opens in a '
-            'browser and goes into documents — it cannot be put on a slide yet.'
+            'Draw a diagram from nodes and edges and save it as an SVG in the '
+            "user's files. The app lays it out left to right, one column per "
+            'step. The SVG opens in a browser and goes into documents; it '
+            'cannot be put on a slide yet.'
         ),
         'parameters': {
             'type': 'object',

@@ -25,6 +25,12 @@ export interface DeckTheme {
   accent_title: boolean;
   rule: string;
   palette: string[];
+  /** Absent on decks stored before 2026-11-27; the preview falls back to a sans stack. */
+  heading_font?: string;
+  body_font?: string;
+  /** The deck's own overrides on the preset (render_deck's `style`), already
+   *  applied to the tokens above. The server keeps them across an edit. */
+  style?: Record<string, unknown>;
 }
 
 export interface Bullet {

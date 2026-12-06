@@ -173,6 +173,25 @@ class SpecEditTests(OfficeCase):
         self.assertEqual(len(stored.metadata['spec']['slides']), 2)
         self.assertIn('Market is ready', stored.content_text)
 
+    def test_deck_edit_keeps_its_style_overrides(self):
+        # The editor sends the theme by name only; the deck's own colours and
+        # fonts must survive the edit rather than snap back to the preset.
+        from office import deck
+
+        doc = self.new('Pitch.pptx')
+        stored = Document.objects.get(id=doc['id'])
+        spec = deck.validate({'title': 'Pitch', 'theme': 'clean',
+                              'style': {'accent': '00AA55', 'heading_font': 'Futura'},
+                              'slides': stored.metadata['spec']['slides']})
+        stored.metadata['spec'] = deck.preview(spec)
+        stored.save(update_fields=['metadata'])
+        sent = {'title': 'Pitch', 'theme': 'clean', 'slides': spec['slides']}
+        resp = self.me.post(f'/api/inference/documents/{doc["id"]}/office/',
+                            {'spec': sent}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        theme = Document.objects.get(id=doc['id']).metadata['spec']['theme']
+        self.assertEqual((theme['accent'], theme['heading_font']), ('00AA55', 'Futura'))
+
     def test_document_edit_re_renders(self):
         doc = self.new('Plan.docx')
         spec = Document.objects.get(id=doc['id']).metadata['spec']

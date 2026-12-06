@@ -18,7 +18,8 @@ each time. Skills can be shared publicly and forked (copied) by anyone.
 | `views.py` | List, create, edit, delete, `search`, `share` (toggle public) and `fork` |
 | `serializers.py` | API shape |
 | `urls.py` | `/api/skills/` |
-| `management/commands/seed_skills.py` | Installs the built-in skills |
+| `catalogue.py` | The 24 built-in skills, written as procedure for the agent (when to use, steps, quality bar, output, never) |
+| `management/commands/seed_skills.py` | Installs the catalogue for one user; matches on title, so re-running updates in place |
 
 ## Rules
 
@@ -27,4 +28,4 @@ each time. Skills can be shared publicly and forked (copied) by anyone.
 
 ## Tests
 
-`skills/tests/test_skills.py`, `skills/tests/test_used_by.py`.
+`skills/tests/test_skills.py`, `skills/tests/test_used_by.py`, `skills/tests/test_catalogue.py`.
