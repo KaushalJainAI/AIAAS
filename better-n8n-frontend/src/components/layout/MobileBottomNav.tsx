@@ -2,7 +2,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Menu, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '../../lib/utils';
-import { isNavActive, primaryNav, type NavItem } from '../../lib/navigation';
+import { isNavActive, navTarget, primaryNav, type NavItem } from '../../lib/navigation';
 import { useAuth } from '../../contexts/authState';
 import { useHitlPending } from '../../hooks/useHitlPending';
 import { useLiveCount } from '../../hooks/useActivityLive';
@@ -50,7 +50,7 @@ export default function MobileBottomNav() {
     return (
       <Link
         key={item.path}
-        to={item.path}
+        to={navTarget(item, isGuest)}
         onClick={item.guestOk ? undefined : guardGuest(item.label)}
         aria-current={active ? 'page' : undefined}
         className={itemClass(active)}
@@ -83,7 +83,7 @@ export default function MobileBottomNav() {
         <button
           type="button"
           aria-label="New chat"
-          onClick={() => navigate(isGuest ? '/' : '/ai-chat', { state: { newChat: true } })}
+          onClick={() => navigate(isGuest ? '/chat' : '/ai-chat', { state: { newChat: true } })}
           className="flex h-full min-h-10 flex-col items-center justify-center gap-0.5 rounded text-[11px] text-muted-foreground transition-colors hover:text-foreground"
         >
           <Plus className="h-5 w-5" />

@@ -188,6 +188,14 @@ handlers. Smaller pieces draw the screen from the data and callbacks they are gi
 | `features/chat/components/CommandPalette.tsx`, `CommandCard.tsx` | The `/` command menu and its results |
 | `features/chat/components/ThinkingTimer.tsx` | The ticking timer, kept apart so it does not redraw everything |
 
+## The landing page (`/`) and the guest chat (`/chat`)
+
+`/` is the public front page for a visitor with no account. It lives in `features/landing/`. `content.ts` holds the words (the hero, features, steps, template examples and FAQ) as plain data, and `LandingPage.tsx` draws them. Signed-in users at `/` are sent to `/ai-chat`. The page renders while the session is still being checked, so a crawler and a first paint both get content at once.
+
+The guest chat used to be at `/`. It is now `/chat`, and signed-in users at `/chat` are sent to `/ai-chat`. Guest links point there: the Ask tab and New chat in the sidebar and the phone bar, and "Go to chat" on the 404 page. The sidebar logo still goes to `/` for a guest.
+
+Two copies must agree. `index.html` repeats the hero, the features and the FAQ, as FAQPage JSON-LD and as a static block for crawlers that do not run JavaScript. `features/landing/__tests__/landingFaqJsonLd.test.ts` fails when they drift from `content.ts`. Change the copy in `content.ts` first, then `index.html`. Background is in `DESIGN_HISTORY.md` (H-190).
+
 ## The side pane (`components/pane/`)
 
 The side pane shows a file next to the chat. It can hold several things at once,
@@ -259,6 +267,17 @@ in, and no other team sees it. The page has tabs (Library, Drafts, Queue,
 Insights, Team), chosen with `?tab=`. Queue and Insights are for curators. A draft
 is not visible to the team until its author shares it. Code: `pages/Solutions.tsx`
 and `components/solutions/`.
+
+## Search engines and link previews
+
+Search and share metadata lives in four places, and they must agree:
+
+- `index.html` holds the site-wide title, description, Open Graph and JSON-LD, plus a short static block inside `#root` that crawlers read. React replaces that block on mount.
+- `src/lib/seo.ts` is the table from each route to its title, description and whether it is kept out of search (`noindex`). `src/hooks/useDocumentHead.ts` writes those tags on every navigation. A page that learns its own name (a shared agent, a published page) calls `setDocumentHead`.
+- `public/` holds `robots.txt`, `sitemap.xml`, `site.webmanifest`, `favicon.ico` and `og-image.png`.
+- `nginx.conf` serves those files, sends `noindex` on the sign-in and app pages, and answers unknown paths with a real 404. Link-preview bots asking for `/a/` or `/p/` are sent to the server-rendered `/api/seo/...` preview.
+
+When you add a page, add its route to `App.tsx` **and** its first path segment to the SPA regexes in `nginx.conf`. `src/lib/__tests__/nginxRoutes.test.ts` fails when the two drift. Background and the reasons are in `DESIGN_HISTORY.md` (H-189).
 
 ## Engineering notes
 

@@ -19,6 +19,8 @@ import Login from './pages/Login';
 import ForgotPassword from './pages/ForgotPassword';
 import Signup from './pages/Signup';
 import GoogleCallback from './pages/GoogleCallback';
+// Direct, not lazy: `/` is the entry page and must paint without a second fetch.
+import LandingPage from '@/features/landing';
 
 import { Toaster } from 'sonner';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -29,6 +31,7 @@ import { OPEN_COMMAND_MENU_EVENT, isCommandMenuShortcut } from './lib/commandMen
 import { useShortcuts } from './hooks/useShortcuts';
 import { useRecentPagesTracker } from './hooks/useRecentPages';
 import { ShortcutsHelpHost } from './components/layout/ShortcutsHelp';
+import { useDocumentHead } from './hooks/useDocumentHead';
 
 // Route-level code splitting.
 //
@@ -146,11 +149,20 @@ const Layout = () => {
   );
 };
 
-// Renders the polished StandaloneChat UI on the public landing path.
-// - Authenticated visitors are forwarded to /ai-chat (full Layout with canvas-agent etc.)
-// - Guests get the same StandaloneChat UI wrapped in a minimal public shell
-//   (sidebar visible; auth-only nav items show "Log in" toasts on click).
+// `/` is the public landing page (features/landing). It renders at once, even
+// while the session is still being checked, so a crawler and a first paint both
+// get the page. Only a session that resolves as signed-in is sent on to the app.
 const LandingRoute = () => {
+  const { isAuthenticated, isLoading } = useAuth();
+  if (!isLoading && isAuthenticated) return <Navigate to="/ai-chat" replace />;
+  return <LandingPage />;
+};
+
+// `/chat` is the guest chat: the assistant for a visitor with no account. It used
+// to live at `/`. Its shell is the StandaloneChat UI with the sidebar visible;
+// auth-only nav items show "Log in" toasts on click. A signed-in user is sent to
+// the app's own chat.
+const GuestChatRoute = () => {
   const { isAuthenticated, isLoading } = useAuth();
   if (isLoading) {
     return <AppLoader label="Checking your session" />;
@@ -207,6 +219,15 @@ function CommandMenuHost() {
   );
 }
 
+/* The page's title, description, canonical link and robots meta, kept in step
+ * with the route (lib/seo.ts). Rendered inside the router so it sees every
+ * navigation. */
+function DocumentHead() {
+  const { pathname } = useLocation();
+  useDocumentHead(pathname);
+  return null;
+}
+
 /* The global shortcuts (lib/shortcuts.ts), their help sheet, and the Recent
  * pages tracker that feeds the Cmd+K menu. Signed-in users only, like the
  * menu: a guest's go-to keys would land on login walls. */
@@ -235,7 +256,8 @@ const AppContent = () => {
           <Route path="/terms" element={<Legal doc="terms" />} />
           <Route path="/privacy" element={<Legal doc="privacy" />} />
 
-          {/* Landing — guests get a dedicated minimal page; authed users go to /ai-chat */}
+          {/* Landing: the public page at `/`. Signed-in users go to /ai-chat. The
+              guest chat, which used to be `/`, is `/chat` below. */}
           {/* A publicly shared agent. Outside ProtectedRoute on purpose: it is
               the page a link posted off-platform lands on, and bouncing a
               visitor with no account to a login screen is exactly what
@@ -243,6 +265,7 @@ const AppContent = () => {
           <Route path="/a/:slug" element={<PublicAgent />} />
           <Route path="/p/:slug" element={<PublishedPageView />} />
           <Route path="/" element={<LandingRoute />} />
+          <Route path="/chat" element={<GuestChatRoute />} />
 
           {/* Credential OAuth popup. Protected because it completes the exchange
               as the signed-in user, but deliberately outside <Layout /> — it is a
@@ -345,6 +368,7 @@ const AppContent = () => {
         </Routes>
         </Suspense>
         <CommandMenuHost />
+        <DocumentHead />
         <KeyboardHost />
       </Router>
       {/* Bottom-right: bottom-left sat on top of the sidebar's lower links and

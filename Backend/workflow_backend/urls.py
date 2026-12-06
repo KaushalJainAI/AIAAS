@@ -7,6 +7,9 @@ from django.http import HttpResponse, JsonResponse
 from rest_framework.permissions import IsAdminUser
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView, SpectacularRedocView
 
+from agents.views.seo import public_agent_preview
+from inference.page_views import public_page_preview
+
 
 def health_check(request):
     """Health check endpoint for Docker/load balancers"""
@@ -34,6 +37,12 @@ urlpatterns = [
 
     # Health check
     path('api/health/', health_check, name='health-check'),
+
+    # Link previews for bots only. nginx sends /a/<slug> and /p/<slug> here
+    # when the requester is a link-preview bot (better-n8n-frontend/nginx.conf).
+    # Plain read-only HTML, public visibility only, one 404 for every refusal.
+    path('api/seo/a/<str:slug>/', public_agent_preview, name='seo-agent-preview'),
+    path('api/seo/p/<str:slug>/', public_page_preview, name='seo-page-preview'),
 
     # API Schema & Docs — admin-only. Exposing the full API surface + schema
     # unauthenticated leaks the entire backend contract to anyone.
