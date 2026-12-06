@@ -269,8 +269,8 @@ function specKeys(
   }
 }
 
-/** Theme names from `chat/tools/office/themes.py::THEME_NAMES`. */
-const DECK_THEMES = ['clean', 'bold', 'dark'];
+/** Theme names from `office/themes.py::THEME_NAMES`, in the same order. */
+const DECK_THEMES = ['clean', 'bold', 'dark', 'executive', 'midnight', 'warm', 'forest', 'mono', 'vivid'];
 
 export function SlidesEditor({ doc, onDirtyChange }: EditorProps) {
   const file = useSpecFile<DeckSpec>(doc, pickDeck, deckDraft);

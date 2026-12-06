@@ -437,10 +437,18 @@ def edit_spec(doc: Document, raw: Any, *, version_source: str = 'app',
     try:
         if doc.file_type == 'pptx':
             theme = raw.get('theme') or stored.get('theme')
+            # The stored theme carries the deck's own colour/font overrides;
+            # an edit keeps them unless the request sends its own.
+            style = raw.get('style')
+            if style is None:
+                stored_theme = stored.get('theme')
+                style = stored_theme.get('style') if isinstance(stored_theme, dict) else None
             if isinstance(theme, dict):
+                style = theme.get('style') if style is None else style
                 theme = theme.get('name')
             spec = deck.validate({'title': raw.get('title', stored.get('title')),
-                                  'theme': theme, 'slides': raw.get('slides')})
+                                  'theme': theme, 'style': style,
+                                  'slides': raw.get('slides')})
             data = deck.render(spec, _images_for(doc, deck.image_paths(spec)))
             return replace_bytes(doc, data, text=deck.extract_text(spec), spec=deck.preview(spec),
                                  version_source=version_source, render_of=render_of,

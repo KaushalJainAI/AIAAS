@@ -22,16 +22,11 @@ from .registry import tool
     "function": {
         "name": "render_chart",
         "description": (
-            "Draw a chart from data. Give the numbers and say what kind of "
-            "chart it is; the app draws it, so do NOT write SVG or HTML for a "
-            "chart. Pick the kind from the data's job: bar/column to compare "
-            "amounts across categories, line/area for change over time, "
-            "scatter to show a relationship between two measures, pie only for "
-            "parts of one whole with a handful of slices. If you are showing a "
-            "single number, or exact values matter more than the shape, write "
-            "it in the text or as a markdown table instead — not every figure "
-            "deserves a chart. Never put two different measures with different "
-            "scales in one chart; use two charts."
+            "Draw a chart from data: give the kind and the numbers and the "
+            "app draws it, in the conversation and the same way inside decks "
+            "and dashboards. Kinds: bar (horizontal bars), column (vertical "
+            "bars), line, area, scatter (x/y points), pie (slices of one "
+            "series)."
         ),
         "parameters": {
             "type": "object",
@@ -40,22 +35,21 @@ from .registry import tool
                     "type": "string",
                     "enum": list(KINDS),
                     "description": (
-                        "bar = horizontal categories, column = vertical, "
-                        "line/area = over time, scatter = two measures, "
-                        "pie = parts of one whole."
+                        "bar = horizontal bars, column = vertical bars, "
+                        "line, area, scatter = x/y points, pie = slices of "
+                        "one series."
                     ),
                 },
                 "title": {
                     "type": "string",
-                    "description": "What the chart shows. A sentence, not a label.",
+                    "description": "Shown above the chart.",
                 },
                 "series": {
                     "type": "array",
                     "description": (
                         "One entry per line/group. A pie takes exactly one. "
                         f"At most {CHART_MAX_SERIES} "
-                        f"({CHART_MAX_SERIES_ALL_PAIRS} for scatter) — past "
-                        "that, group the tail as 'Other'."
+                        f"({CHART_MAX_SERIES_ALL_PAIRS} for scatter)."
                     ),
                     "items": {
                         "type": "object",
@@ -94,13 +88,12 @@ from .registry import tool
                     "type": "boolean",
                     "description": (
                         "Bar/column/area only: stack series into a total "
-                        "instead of drawing them side by side. Only when the "
-                        "series really do sum to something meaningful."
+                        "instead of drawing them side by side."
                     ),
                 },
                 "note": {
                     "type": "string",
-                    "description": "One line under the chart — a source, a caveat, or what to notice.",
+                    "description": "One line shown under the chart.",
                 },
             },
             "required": ["kind", "title", "series"],

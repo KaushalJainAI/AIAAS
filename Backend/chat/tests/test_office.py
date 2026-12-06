@@ -10,6 +10,7 @@ passes for all of those.
 from __future__ import annotations
 
 import io
+import re
 import json
 import shutil
 import tempfile
@@ -25,6 +26,7 @@ from chat.tools import execute_tool, get_available_tools
 from chat.tools.office import OFFICE_TOOLS, _CHART_SCHEMA
 from office import deck, document, workbook
 from office.spec import SpecError
+from office.themes import THEME_NAMES, describe
 from chat.tools.registry import get as registered
 
 User = get_user_model()
@@ -68,11 +70,67 @@ def _deck(slides=EVERY_LAYOUT, **extra):
 
 class DeckTests(SimpleTestCase):
     def test_every_layout_renders_in_every_theme_and_opens(self):
-        for theme in ('clean', 'bold', 'dark'):
+        for theme in THEME_NAMES:
             with self.subTest(theme=theme):
                 data = deck.render(_deck(theme=theme), {})
                 prs = Presentation(io.BytesIO(data))
                 self.assertEqual(len(prs.slides), len(EVERY_LAYOUT))
+
+    def test_the_tool_describes_themes_by_their_values_only(self):
+        # H-191: the schema states what each theme looks like and names no
+        # default, so the choice is the model's and the user's, not ours.
+        schema = registered('render_deck').schema['function']
+        theme = schema['parameters']['properties']['theme']['description']
+        for name in THEME_NAMES:
+            self.assertIn(f'{name} ({describe(name)})', theme)
+        self.assertNotIn('default', theme.lower())
+        self.assertNotIn('default', schema['description'].lower())
+        self.assertIn('theme', schema['parameters']['required'])
+
+    def test_style_overrides_reach_the_file_and_the_preview(self):
+        spec = _deck(theme='clean', style={
+            'accent': '#ff6600', 'background': '101010', 'heading_font': 'Futura',
+            'palette': ['112233', '445566']})
+        self.assertEqual(spec['style']['accent'], 'FF6600')
+        theme = deck.preview(spec)['theme']
+        self.assertEqual((theme['accent'], theme['background'], theme['heading_font']),
+                         ('FF6600', '101010', 'Futura'))
+        self.assertEqual(theme['body_font'], 'Calibri')  # unset tokens keep the preset
+        self.assertEqual(theme['palette'], ['112233', '445566'])
+        self.assertEqual(theme['style'], spec['style'])
+        prs = Presentation(io.BytesIO(deck.render(spec, {})))
+        fonts = {r.font.name for sl in prs.slides for sh in sl.shapes if sh.has_text_frame
+                 for para in sh.text_frame.paragraphs for r in para.runs}
+        self.assertIn('Futura', fonts)
+
+    def test_text_on_a_custom_accent_stays_readable(self):
+        light = deck.preview(_deck(theme='clean', style={'accent': 'FFE066'}))['theme']
+        dark = deck.preview(_deck(theme='clean', style={'accent': '0A2540'}))['theme']
+        self.assertEqual(light['on_accent'], '111111')
+        self.assertEqual(dark['on_accent'], 'FFFFFF')
+
+    def test_bad_style_values_are_refused_with_the_field(self):
+        for style, field in (({'accent': 'orange'}, 'style.accent'),
+                             ({'shadow': True}, 'unknown keys'),
+                             ({'palette': ['FFFFFF'] * 9}, 'style.palette')):
+            with self.subTest(style=style), self.assertRaisesRegex(SpecError, field):
+                _deck(style=style)
+
+    def test_the_preview_carries_the_theme_fonts(self):
+        preview = deck.preview(_deck(theme='executive'))
+        self.assertEqual(preview['theme']['heading_font'], 'Georgia')
+
+    def test_the_editor_offers_every_theme(self):
+        # `DECK_THEMES` in OfficeEditors.tsx is a pinned twin of THEME_NAMES.
+        from pathlib import Path
+        from django.conf import settings
+        src = (Path(settings.BASE_DIR).parent / 'better-n8n-frontend' / 'src' / 'components'
+               / 'apps' / 'OfficeEditors.tsx')
+        if not src.exists():
+            self.skipTest('frontend not checked out')
+        line = next(ln for ln in src.read_text(encoding='utf-8').splitlines()
+                    if ln.startswith('const DECK_THEMES'))
+        self.assertEqual(re.findall(r"'([a-z]+)'", line), list(THEME_NAMES))
 
     def test_nothing_is_drawn_off_the_slide(self):
         # The layout is ours, so text off the edge is our bug, not the model's.
