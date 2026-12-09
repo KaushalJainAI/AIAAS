@@ -1,6 +1,23 @@
 # Filmed flow tests
 
-Status: proposed 2026-12-09. Nothing built.
+Status: proposed 2026-12-09. Phase 1 partly written 2026-12-10, **not yet run
+or tested** (stopped early, out of usage). Phases 2–4 not started.
+
+Phase 1 as written (branch `feature/flow-tests`):
+- `workflow_backend/settings/e2e.py`: test settings plus a file DB under
+  `Backend/.e2e/` (gitignored), the `e2e` app, `E2E_SCRIPTED_MODEL = True` (a
+  constant, never read from the environment), sqlite checkpoints, fake keys
+  hard-set, `RUNS_PER_USER_LIMIT=1`, OCR on (scripted).
+- `Backend/e2e/`: `safety.py` (refuses non-e2e settings and non-local DBs),
+  `network.py` (blocks every non-loopback connection; answers `/embeddings`
+  with deterministic vectors), `script.py` (one `always(respond)` responder:
+  side calls by system prompt, workers by `[e2e:<role>]` in the agent brief,
+  chat by phrase), `model.py` (installs guard + scripted model, slow replies),
+  `seed.py` + `manage.py seed_e2e`, `manage.py e2e_serve [--fresh]`.
+- Still to do in Phase 1: run migrate + seed end to end (first run was still in
+  progress when work stopped), the deployment-cannot-enable test
+  (`workflow_backend/tests/test_e2e_settings.py`), unit tests for `script.py`,
+  `e2e/README.md`, and a vite proxy target configurable for port 8765.
 
 ## Why
 
