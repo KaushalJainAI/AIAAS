@@ -404,6 +404,13 @@ class TurnContext:
     #: nobody is watching.
     caller: str = 'chat'
 
+    #: Whether a person is watching this run, as `agents.grants.is_attended`
+    #: decided it, or None to let the caller decide (a chat turn). Set by
+    #: `run_agent` for every agent run; the send window reads it
+    #: (`messaging/holds.py::should_hold`), and the delegation tools pass it to
+    #: the workers they start, so a worker of a watched chat is watched too.
+    attended: bool | None = None
+
     #: The organisation this conversation belongs to (`ChatSession.org`), or
     #: None for a personal chat. An agent run carries the org of the chat that
     #: started it (`runtime._remember_org`), re-checked against live
@@ -2234,6 +2241,9 @@ def _tool_context(turn: TurnContext, state: AgentState) -> dict[str, Any]:
         # Who started the run. `publish_page` refuses above-`link`
         # visibilities from unattended callers.
         "caller": turn.caller,
+        # Whether a person is watching (None: decided by `caller`). The send
+        # window reads it, and the delegation tools hand it to their workers.
+        "attended": turn.attended,
         # An eval's gated-call policy, so a worker it starts inherits it
         # (`chat/tools/agents.py::worker_caller`).
         "record_intents": turn.record_intents,

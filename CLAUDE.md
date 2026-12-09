@@ -489,7 +489,8 @@ OUTBOUND_HOLD_SECONDS=20           # Seconds an attended send waits so the perso
 OUTBOUND_HOLD_SWEEP_SECONDS=15     # Beat interval for the sweep that delivers held sends whose timer was lost
 CHANGE_HISTORY_DAYS=               # Days a change set is kept for undo; blank = RECYCLE_BIN_RETENTION_DAYS
 CHANGE_SET_SWEEP_SECONDS=86400     # Beat interval for the purge of old change sets (logs/changes.py)
-OUTBOUND_AI_DISCLOSURE=unattended  # AI line on sent messages: unattended | always | never
+OUTBOUND_AI_DISCLOSURE=unattended  # AI line on sent messages: unattended | always | never (evals always)
+EVAL_SEND_ALLOWLIST=               # Recipients (or @domain) an eval may really message; empty = none (core/safety/outbound.py)
 CONTENT_MODERATION_MODEL=openai/gpt-oss-safeguard-20b  # Model check on image prompts + pages; blank = off
 CONTENT_MODERATION_TIMEOUT_S=4     # Over this, the check passes (patterns already ran)
 INJECTION_IMAGE_PROVIDER=openrouter  # Vision check on raw images (auto/full); only openrouter has a route

@@ -53,6 +53,7 @@ from agents.grants import (  # noqa: F401 — re-exported for existing callers
     SIDECAR_ONLY_TOOLS,
     UNATTENDED_CALLERS,
     UNSERVED_GRANTS,
+    is_attended,
 )
 
 logger = logging.getLogger(__name__)
@@ -929,6 +930,22 @@ def _remember_parent_autonomy(log, parent: str) -> str:
         log.input_data = data
         log.save(update_fields=['input_data', 'updated_at'])
     return str(data.get('parent_autonomy') or '')
+
+
+@sync_to_async
+def _remember_attended(log, attended: bool) -> bool:
+    """Stamp (or read back) that the run's starter had a person watching.
+
+    Same reason as `_remember_parent_autonomy`: a resume knows only the log,
+    and a watched worker must not start sending at once after its first
+    approval. Only True is written; it is never taken back.
+    """
+    data = dict(log.input_data or {})
+    if attended and not data.get('attended'):
+        data['attended'] = True
+        log.input_data = data
+        log.save(update_fields=['input_data', 'updated_at'])
+    return bool(data.get('attended'))
 
 
 @sync_to_async
@@ -2171,8 +2188,14 @@ async def run_agent(agent, goal: str, *, user, sink=None,
                      org_id: int | None = None,
                      share_solutions: bool = False,
                      inherited_taint: str | None = None,
-                     change_parent_id: int | None = None) -> AgentRun:
+                     change_parent_id: int | None = None,
+                     attended: bool = False) -> AgentRun:
     """Run `agent` against `goal` and record the run.
+
+    `attended` says the run or chat turn that started this one had a person
+    watching (`grants.is_attended` of the delegator). It matters only for an
+    `orchestrator` worker, whose sends then wait in the send window like the
+    chat's own. It is stamped on the log, so a resume keeps it.
 
     `change_parent_id` is the change set of the run that delegated this one
     (docs/UNDO_PLAN.md D7). It is stored on this run's set, so reverting the
@@ -2302,6 +2325,11 @@ async def run_agent(agent, goal: str, *, user, sink=None,
         except Exception:  # noqa: BLE001 — losing the lift only means more asking
             logger.exception('[AgentRuntime] Could not record the parent mode')
         autonomy = lifted_autonomy(autonomy, parent_autonomy, caller)
+        try:
+            attended = await _remember_attended(log, attended)
+        except Exception:  # noqa: BLE001 — losing it only means a send is not held
+            logger.exception('[AgentRuntime] Could not record whether the run is watched')
+        attended = is_attended(caller, attended)
         # Eval worlds stay personal: the solution tools are withheld there,
         # and an eval must never read or write a real org's library.
         if environment is None:
@@ -2437,6 +2465,9 @@ async def run_agent(agent, goal: str, *, user, sink=None,
               # unwatched read it (`publish_page` above `link` refuses an
               # unattended caller).
               caller=caller,
+              # Whether a person is watching: the send window holds a watched
+              # run's sends, a worker of a watched chat included.
+              attended=attended,
             # The soft stop. `agent_node` withholds tools once this is
             # `wrapping_up`, which turns "out of time" into the same last pass
             # that running out of iterations already produced: an answer built

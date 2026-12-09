@@ -817,6 +817,14 @@ OUTBOUND_DAILY_CAP = int(os.environ.get('OUTBOUND_DAILY_CAP', '100'))
 # When an outbound message says it was sent by an AI: `unattended` (no person
 # reviewed it), `always`, or `never`. See core/safety/outbound.py.
 OUTBOUND_AI_DISCLOSURE = os.environ.get('OUTBOUND_AI_DISCLOSURE', 'unattended')
+# Who an eval run may really message (comma-separated: exact recipients, or
+# `@domain` for an email domain). Empty, the default, refuses every real send
+# from an eval; eval worlds use simulators and never reach this. An eval's
+# message always carries the AI disclosure. See core/safety/outbound.py.
+EVAL_SEND_ALLOWLIST = [
+    entry.strip() for entry in os.environ.get('EVAL_SEND_ALLOWLIST', '').split(',')
+    if entry.strip()
+]
 
 # How long a trashed folder or document stays restorable before the sweep
 # purges it for good. Policy, not a shape cap, so it lives here and is

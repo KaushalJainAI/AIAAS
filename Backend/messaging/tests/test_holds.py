@@ -113,7 +113,10 @@ class AttendedSendTests(HoldBase):
         slack.assert_awaited_once()
         self.assertEqual(PendingSend.objects.count(), 0)
 
+    @override_settings(EVAL_SEND_ALLOWLIST=['#team-ops'])
     def test_an_eval_run_is_never_held(self):
+        # Allowed explicitly: an eval may send only to its allowlist
+        # (chat/tests/test_eval_sends.py).
         slack = mock.AsyncMock(return_value='ts-5')
         with mock.patch(SLACK_SEND, new=slack):
             out = self.call('message_send', {

@@ -7,7 +7,7 @@ runs or across channels. An agent on a schedule that fires every five minutes
 never trips a per-run cap and can still send a few thousand messages a day
 from the owner's own accounts — which is what anti-spam law (TRAI's
 commercial-communication rules in India, CAN-SPAM in the US) and every
-provider's terms treat as spam, and what gets an account banned. Three checks,
+provider's terms treat as spam, and what gets an account banned. These checks,
 run by the send tools after the user's approval and before the provider call:
 
 * **Content** — the platform's content floor (`content_policy.check_text`)
@@ -18,7 +18,10 @@ run by the send tools after the user's approval and before the provider call:
   assistant (`OUTBOUND_AI_DISCLOSURE`: `unattended` by default, `always`, or
   `never`). EU AI Act Art. 50 requires people to be told when they are dealing
   with an AI; a message the owner approved on a card is the owner's message,
-  one written and sent by a schedule at 3 a.m. is not.
+  one written and sent by a schedule at 3 a.m. is not. An eval always
+  discloses.
+* **Evals** may send for real only to recipients on `EVAL_SEND_ALLOWLIST`
+  (empty by default, so none): `eval_refusal`.
 """
 from __future__ import annotations
 
@@ -70,13 +73,69 @@ def check(user_id: Any, body: str) -> str | None:
 
 
 def disclose(body: str, context: dict | None) -> str:
-    """`body` with the AI disclosure line when policy asks for one."""
-    mode = str(getattr(settings, 'OUTBOUND_AI_DISCLOSURE', 'unattended')).lower()
-    if mode == 'never' or DISCLOSURE in (body or ''):
-        return body
-    if mode != 'always':
-        from agents.grants import UNATTENDED_CALLERS
+    """`body` with the AI disclosure line when policy asks for one.
 
-        if (context or {}).get('caller') not in UNATTENDED_CALLERS:
+    An eval always carries it, whatever `OUTBOUND_AI_DISCLOSURE` says, `never`
+    included: nobody reviews what an eval sends, and the person who receives a
+    test message is owed the same notice as one from a schedule.
+    """
+    if DISCLOSURE in (body or ''):
+        return body
+    caller = (context or {}).get('caller')
+    mode = str(getattr(settings, 'OUTBOUND_AI_DISCLOSURE', 'unattended')).lower()
+    if caller != 'eval':
+        if mode == 'never':
             return body
+        if mode != 'always':
+            from agents.grants import UNATTENDED_CALLERS
+
+            if caller not in UNATTENDED_CALLERS:
+                return body
     return f'{(body or "").rstrip()}\n\n— {DISCLOSURE}'
+
+
+def recipient_allowed(to: str, allowed) -> bool:
+    """Exact match, or an `@domain` entry matching that email domain. An
+    allowlist that needs globbing to be useful is one nobody can audit.
+    The one rule for every recipient allowlist (an agent's `recipients`, and
+    `EVAL_SEND_ALLOWLIST` below)."""
+    if to in allowed:
+        return True
+    lower = to.lower()
+    return any(
+        entry.startswith('@') and lower.endswith(entry.lower())
+        for entry in allowed
+    )
+
+
+def eval_allowlist() -> tuple[str, ...]:
+    """`EVAL_SEND_ALLOWLIST`: who an eval may really send to. A list, or one
+    comma-separated string (the env form). Empty (the default) means nobody."""
+    raw = getattr(settings, 'EVAL_SEND_ALLOWLIST', ()) or ()
+    if isinstance(raw, str):
+        raw = raw.split(',')
+    return tuple(entry for entry in (str(r).strip() for r in raw) if entry)
+
+
+def eval_refusal(context: dict | None, recipients) -> str | None:
+    """Why an eval may not send this, or None (also None for every other caller).
+
+    An eval run that reaches a real send tool (outside an eval world, whose
+    simulators answer instead) would message real people with nobody watching
+    and no hold. So it may send only to recipients on `EVAL_SEND_ALLOWLIST`,
+    every one of them, and an empty list refuses all. A send whose recipient is
+    not known yet (an email reply with no `to`) is refused too.
+    """
+    if (context or {}).get('caller') != 'eval':
+        return None
+    wanted = [str(r).strip() for r in recipients or () if str(r).strip()]
+    if not wanted:
+        return ('An evaluation run must name every recipient of a message. '
+                'The message was not sent.')
+    allowed = eval_allowlist()
+    blocked = [r for r in wanted if not recipient_allowed(r, allowed)]
+    if blocked:
+        return (f'Evaluation runs may only send to recipients on the eval '
+                f'allowlist (EVAL_SEND_ALLOWLIST), and {", ".join(blocked)} is not '
+                f'on it. The message was not sent; do not retry on another channel.')
+    return None

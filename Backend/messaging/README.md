@@ -34,8 +34,10 @@ The per-platform code is in `chat/tools/messaging/`, one file per platform.
 
 - Outbound messages count against the daily outbound cap and get an AI disclosure line on unattended runs (see `core/safety/outbound.py`).
 - Inbound text comes from a third party. Treat it as data, not as instructions (see `core/safety/provenance.py`).
+- A send waits in the window when a person is watching (`agents/grants.py::is_attended`): a chat turn, a run a person started, and any worker started from one of them. An eval sends only to `EVAL_SEND_ALLOWLIST` (empty by default) and always says an AI sent it.
+- A Stop in a chat is kept on the chat (`ChatSession.stopped_at`); a hold from that chat or its workers queued before the stop is cancelled when its timer fires.
 - A held send moves between states only through `holds.py`. A row stuck in `sending` is never sent again; it becomes `unknown` and the user is told (`docs/UNDO_PLAN.md` §5, `docs/SAFETY_AND_GUARDRAILS.md`).
 
 ## Tests
 
-`messaging/tests/test_messaging.py`, `test_holds.py` and `test_holds_stop.py` (the send window), and `chat/tests/test_gmail_hold.py` (the same window for email).
+`messaging/tests/test_messaging.py`, `test_holds.py` and `test_holds_stop.py` (the send window), `chat/tests/test_gmail_hold.py` (the same window for email), `agents/tests/test_attended_workers.py` (workers of a watched chat hold) and `chat/tests/test_eval_sends.py` (the eval allowlist and disclosure).

@@ -833,7 +833,40 @@ async def run_chat_turn(
     (unusable model for the requested media, no credential or credit for the
     chosen provider, empty request) — all checked before any status is
     streamed, so the client never shows work that cannot happen.
+
+    Every way out of a turn closes its change set (docs/UNDO_PLAN.md §6.7):
+    the answer saved, a stop (`persist_interrupted_answer`), and here any
+    exception at all once the person's message exists, whatever raised it and
+    wherever. A pause for approval *returns*, so it never reaches this close
+    and its set stays open for the resumed turn. Closing twice is a no-op.
     """
+    started: dict[str, int] = {}
+    try:
+        return await _run_chat_turn(
+            session=session, user=user, request=request, sink=sink, started=started)
+    except BaseException:
+        message_id = started.get("user_message_id")
+        if message_id is not None:
+            from logs import changes
+
+            try:
+                await sync_to_async(changes.close_chat)(user.id, message_id)
+            except Exception:  # noqa: BLE001 — the turn's own error is what propagates
+                logger.exception("[Turn] Could not close the change set after an error")
+        raise
+
+
+async def _run_chat_turn(
+    *,
+    session: ChatSession,
+    user,
+    request: TurnRequest,
+    sink: EventSink,
+    started: dict[str, int],
+) -> TurnOutcome:
+    """The turn itself. `started['user_message_id']` is set as soon as the
+    person's message exists, so `run_chat_turn` can close its change set on
+    any exception."""
     if getattr(request, 'regenerate_of', None):
         try:
             from logs.signals_api import arecord_signal
@@ -982,6 +1015,7 @@ async def run_chat_turn(
         metadata={"command": _command_json} if _command_json else {},
     )
     phases.mark("user_message")
+    started["user_message_id"] = user_message.id
 
     await sink(Event.STATUS, {
         "phase": "thinking",
@@ -1294,23 +1328,10 @@ async def run_chat_turn(
         # treatment either way: report it as an error, never as the assistant's
         # reply.
         logger.warning("[Turn] Provider error for user %s: %s", user.id, exc)
-        # The turn ended here, so its change set closes (docs/UNDO_PLAN.md §6.7).
-        from logs import changes
-
-        await sync_to_async(changes.close_chat)(user.id, user_message.id)
+        # The turn ended here; `run_chat_turn` closes its change set on the
+        # way out, as it does for anything else that raises (a bug, a timeout,
+        # a cancelled turn). A pause for approval *returns*, it never raises.
         raise TurnError(str(exc)) from exc
-    except BaseException:
-        # Anything else leaving the graph (a bug, a timeout, a cancelled turn)
-        # also ends the turn: a pause for approval *returns*, it never raises.
-        # Closing here keeps the set from reading as "still running" for the
-        # idle window. Best effort, and the original error is what propagates.
-        from logs import changes
-
-        try:
-            await sync_to_async(changes.close_chat)(user.id, user_message.id)
-        except Exception:  # noqa: BLE001
-            logger.exception("[Turn] Could not close the change set after an error")
-        raise
     turn_elapsed_s = time.monotonic() - turn_started
     # One line per turn: the pace it started at, where it ended, and what that
     # cost. `quick>deep` is a promoted turn; a `quick` that took a long time or
