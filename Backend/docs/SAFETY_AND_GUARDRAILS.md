@@ -55,6 +55,7 @@ configures tool by tool.
 | Worker mode | A worker saved as `ask`, started from a chat in `auto`, works at `auto`. `plan`/`review` workers, per-tool `ask` rules and evals are unchanged. | `agents/agent/runtime.py::lifted_autonomy` |
 | Worker requests | A subagent's approval comes to the chat. In `ask` the person decides on a card; in `auto` the manager decides, under the same floor. | `chat/tools/agents.py::answer_subagent` |
 | Approval scopes | once / this chat / always; worker requests have no "always". | `chat/turn/agent.py::approve_tool_call` |
+| Edit before approving | The person may change a paused call's arguments and approve that: same tool, only arguments it takes, same kinds of value, approved once only. The edit is substituted before the gates and dispatch doors, so it is checked against grants and scopes exactly as the model's call would be; it cannot widen reach. The model is told the call was edited. | `chat/turn/edits.py`, `tools_node` |
 | Readable cards | A call is described in words on the server, secrets redacted by key. | `chat/tools/describe.py` |
 | Knowledge-base writes ask | `create_knowledge_base` and `add_to_knowledge_base` are `irreversible`, so they ask in `ask`, `review` and `auto` and run unasked only in `full`. In chat's `auto`, the reviewer always asks for them, before any judge runs, and a manager's answer cannot lower that. | `agents/agent/runtime.py::sensitive_tools_for`, `chat/turn/reviewer.py::static_check` |
 | Questions | Agents ask structured questions instead of guessing; unattended runs proceed on a stated assumption. | `chat/tools/ask.py` |
@@ -285,6 +286,6 @@ Stated plainly, so nobody reads this as "solved":
 | Org boundary, solution guards | `solutions/tests/`, `core/tests/test_orgs.py` |
 | Retention | `logs/tests/test_retention.py` |
 | Chat as manager | `chat/tests/test_orchestrator_scope.py` |
-| Approvals, Auto | `chat/tests/test_permissions.py`, `test_auto_mode.py`, `test_auto_reviewer.py`, `agents/tests/test_autonomy.py` |
+| Approvals, Auto | `chat/tests/test_permissions.py`, `test_auto_mode.py`, `test_auto_reviewer.py`, `test_approval_edits.py`, `agents/tests/test_autonomy.py` |
 | Scopes | `agents/tests/test_connector_scope.py`, `test_delegation_scope.py`, `test_tool_permissions.py` |
 | Guardrail benchmark (100% bar) | `eval/benchmarks/suites/guardrails.py`, `guard_work.py` |

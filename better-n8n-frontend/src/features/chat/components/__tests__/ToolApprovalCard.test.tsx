@@ -61,7 +61,46 @@ describe('ToolApprovalCard waiting-for-you header', () => {
   it('keeps the raw call behind a closed disclosure', () => {
     render(<ToolApprovalCard call={emailCall} onApprove={vi.fn()} onDeny={vi.fn()} />);
     expect(screen.getByText('Show raw call')).toBeTruthy();
-    expect(screen.queryByText('Edit draft')).toBeNull();
+  });
+});
+
+describe('ToolApprovalCard edit before approving (B3)', () => {
+  it('approves the edited arguments once', () => {
+    const onApprove = vi.fn();
+    render(<ToolApprovalCard call={emailCall} onApprove={onApprove} onDeny={vi.fn()} />);
+    fireEvent.click(screen.getByText('Edit'));
+    fireEvent.change(screen.getByLabelText('subject'), { target: { value: 'Credit note 42' } });
+    fireEvent.click(screen.getByText('Send email'));
+    expect(onApprove).toHaveBeenCalledWith('c9', 'once', undefined, {
+      to: 'accounts@northwind-supply.in',
+      subject: 'Credit note 42',
+    });
+  });
+
+  it('approves the call as written when nothing was changed', () => {
+    const onApprove = vi.fn();
+    render(<ToolApprovalCard call={emailCall} onApprove={onApprove} onDeny={vi.fn()} />);
+    fireEvent.click(screen.getByText('Edit'));
+    fireEvent.click(screen.getByText('Send email'));
+    expect(onApprove).toHaveBeenCalledWith('c9', 'once');
+  });
+
+  it('cancelling the edit brings back the card and its footer', () => {
+    render(<ToolApprovalCard call={emailCall} onApprove={vi.fn()} onDeny={vi.fn()} />);
+    fireEvent.click(screen.getByText('Edit'));
+    expect(screen.queryByLabelText('Applies to')).toBeNull();
+    fireEvent.click(screen.getByText('Cancel edit'));
+    expect(screen.getByLabelText('Applies to')).toBeTruthy();
+  });
+
+  it('offers no edit for a worker request', () => {
+    const worker: PendingToolCall = {
+      ...emailCall,
+      tool: 'answer_subagent',
+      detail: { ...emailCall.detail!, title: 'Analyst · send email' },
+    };
+    render(<ToolApprovalCard call={worker} onApprove={vi.fn()} onDeny={vi.fn()} />);
+    expect(screen.queryByText('Edit')).toBeNull();
   });
 });
 

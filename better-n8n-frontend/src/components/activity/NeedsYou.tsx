@@ -6,9 +6,10 @@
  * from `pages/Runs.tsx` during the Activity split. The nav badge reads the
  * same `useHitlPending` query.
  */
+import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { AlertTriangle, ChevronLeft, ChevronRight, Clock, Hand, HelpCircle, ShieldQuestion, X } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Clock, Hand, HelpCircle, Pencil, ShieldQuestion, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { dismissNudges } from '../../lib/nudgeToasts';
 import { useHitlPending } from '../../hooks/useHitlPending';
@@ -20,6 +21,7 @@ import {
 import { cn } from '../../lib/utils';
 import MarkdownMessage from '@/components/content/MarkdownMessage';
 import QuestionCard from '@/components/content/QuestionCard';
+import ArgumentsEditor from '@/components/content/ArgumentsEditor';
 import { toQuestionSpec } from '../../lib/question';
 
 /* Which option values are a real `HITLResponse.action` rather than free text.
@@ -77,18 +79,41 @@ export default function NeedsYou() {
       return next;
     }, { replace: true });
   };
+  // Which approval is open in the editor (B3). One at a time, by id, so moving
+  // to another request closes it.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
   const respond = useMutation({
-    mutationFn: ({ id, action, response }: { id: string; action: HITLResponse['action']; response?: HITLResponse['response'] }) =>
-      orchestratorService.respondToHITL(id, { action, response }),
+    mutationFn: ({ id, action, response, edited }: {
+      id: string;
+      action: HITLResponse['action'];
+      response?: HITLResponse['response'];
+      edited?: Record<string, unknown>;
+    }) =>
+      orchestratorService.respondToHITL(id, {
+        action,
+        response,
+        ...(edited ? { edited_arguments: edited } : {}),
+      }),
     onSuccess: () => {
       dismissNudges();
       toast.success('Response sent');
       setSelectedId(null);
+      setEditingId(null);
+      setEditError(null);
       queryClient.invalidateQueries({ queryKey: ['hitl'] });
       queryClient.invalidateQueries({ queryKey: ['nav'] });
       queryClient.invalidateQueries({ queryKey: ['runs'] });
     },
-    onError: () => toast.error('Could not send that response'),
+    onError: (error, variables) => {
+      // A refused edit says why (400 with `error`); keep the editor open on it.
+      const reason = (error as { response?: { data?: { error?: string } } })?.response?.data?.error;
+      if (variables.edited && reason) {
+        setEditError(reason);
+        return;
+      }
+      toast.error('Could not send that response');
+    },
   });
   const oldestWait = pending.length
     ? pending.reduce((a, b) => (a.created_at < b.created_at ? a : b))
@@ -97,6 +122,35 @@ export default function NeedsYou() {
   // An `ask_user` question gets the same card as in chat: options, a number
   // box or a text box, instead of a row of approve/reject buttons.
   const selectedQuestion = selected ? toQuestionSpec(selected.question) : null;
+  const editableArgs = selected?.request_type === 'approval' && selected.args
+    && Object.keys(selected.args).length > 0 ? selected.args : null;
+  const editing = Boolean(selected && editableArgs && editingId === selected.request_id);
+  const editor = selected && editableArgs && editing ? (
+    <ArgumentsEditor
+      key={selected.request_id}
+      args={editableArgs}
+      approveLabel="Approve"
+      busy={respond.isPending}
+      error={editError}
+      onApprove={(edited) => respond.mutate({
+        id: selected.request_id, action: 'approve', edited: edited ?? undefined,
+      })}
+      onCancel={() => { setEditingId(null); setEditError(null); }}
+    />
+  ) : null;
+  const editButton = (compact: boolean) => (selected && editableArgs ? (
+    <button
+      disabled={respond.isPending}
+      onClick={() => { setEditingId(selected.request_id); setEditError(null); }}
+      className={cn(
+        'text-sm rounded-md border border-border text-muted-foreground flex items-center gap-1.5 disabled:opacity-50',
+        compact ? 'px-3 py-1.5' : 'px-4 py-2 hover:bg-secondary',
+      )}
+    >
+      <Pencil className={compact ? 'w-3 h-3' : 'w-4 h-4'} />
+      Edit
+    </button>
+  ) : null);
 
   // Rendered only when something is actually waiting — the nav badge carries
   // the count the rest of the time.
@@ -197,7 +251,7 @@ export default function NeedsYou() {
                   onSubmit={(answer) => respond.mutate({ id: selected.request_id, action: 'respond', response: answer })}
                   onSkip={() => respond.mutate({ id: selected.request_id, action: 'skip' })}
                 />
-              ) : (
+              ) : editor ?? (
               <div className="flex flex-wrap gap-2">
                 {(selected.options?.length
                   ? selected.options.map(hitlOption)
@@ -234,6 +288,7 @@ export default function NeedsYou() {
                   <X className="w-4 h-4" />
                   Stop this run
                 </button>
+                {editButton(false)}
               </div>
               )}
               <p className="text-[11px] text-muted-foreground mt-3">Nothing has left your account. This step runs only after you answer.</p>
@@ -271,7 +326,7 @@ export default function NeedsYou() {
               onSubmit={(answer) => respond.mutate({ id: selected.request_id, action: 'respond', response: answer })}
               onSkip={() => respond.mutate({ id: selected.request_id, action: 'skip' })}
             />
-          ) : (
+          ) : editor ?? (
           <div className="flex flex-wrap gap-2">
             {(selected.options?.length
               ? selected.options.map(hitlOption)
@@ -305,6 +360,7 @@ export default function NeedsYou() {
             >
               <X className="w-3 h-3" /> Stop
             </button>
+            {editButton(true)}
           </div>
           )}
           <p className="text-[11px] text-muted-foreground mt-3">

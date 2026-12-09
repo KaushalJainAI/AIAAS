@@ -268,7 +268,22 @@ export interface ToolTraceEntry {
   step?: string;
   /** A send the send window is holding: it has not left yet (no tool output is kept). */
   queued?: boolean;
+  /** The person edited this call before approving it; `args` is what ran (B3). */
+  edited?: boolean;
   [key: string]: unknown;
+}
+
+/**
+ * One part of a reply's cost (`metadata.cost_breakdown`, see
+ * `chat/turn/pipeline.py::_CostBreakdown`). The parts add up to the message's
+ * `cost_usd`; each keeps its own `cost_source`.
+ */
+export interface CostPart {
+  kind: 'answer' | 'follow_ups' | 'tools' | 'side_calls' | string;
+  cost_usd: string;
+  cost_source: CostSource;
+  tokens: number;
+  models: string[];
 }
 
 export interface CodeExecutionEntry {
@@ -350,6 +365,8 @@ export interface ChatMessageMetadata {
   elapsed_ms?: number;
   /** Number of tool calls the turn made. Absent on older messages. */
   steps?: number;
+  /** What `cost_usd` is made of, part by part. Absent on older messages. */
+  cost_breakdown?: CostPart[];
   /**
    * What this turn changed, counted over its change set and the workers it
    * started, at the moment the turn closed (`logs/changes.py::summary`). Absent
@@ -543,6 +560,13 @@ export const chatService = {
        * the paused call's arguments and refuses anything else.
        */
       approvalMatch?: Record<string, unknown>;
+      /**
+       * The person's edit of the paused call (B3): the call runs with these
+       * arguments instead. Sent as `edited_arguments`, only with an approval;
+       * the server approves it once and refuses an edit that adds arguments
+       * the tool does not take or changes a value's kind.
+       */
+      editedArguments?: Record<string, unknown>;
       /** Decline a paused call and let the turn carry on without it. */
       rejectToolCall?: string;
       rejectReason?: string;
@@ -568,6 +592,9 @@ export const chatService = {
       if (extras.approvalScope === 'session' && extras.approvalMatch) {
         body.match = extras.approvalMatch;
       }
+    }
+    if (approveToolCall && extras?.editedArguments) {
+      body.edited_arguments = extras.editedArguments;
     }
     if (extras?.rejectToolCall) {
       body.reject_tool_call = extras.rejectToolCall;

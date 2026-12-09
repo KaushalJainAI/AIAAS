@@ -19,6 +19,9 @@ const statusConfig = {
   // A run held for approval. It fell through to `pending` and read "Queued",
   // which says "wait" to the one person the run is waiting on.
   paused: { icon: Hand, cls: 'text-warning', bg: 'bg-warning-subtle', label: 'Needs you' },
+  // Opened, but waiting for a free slot: the server is at its run limit. Not
+  // `running`, whose spinner says work is happening when none is yet.
+  queued: { icon: Clock, cls: 'text-muted-foreground', bg: 'bg-secondary', label: 'Waiting for a slot' },
 } as const;
 
 const dotColour: Record<string, string> = {
@@ -28,7 +31,24 @@ const dotColour: Record<string, string> = {
   pending: 'bg-muted-foreground',
   cancelled: 'bg-muted-foreground',
   paused: 'bg-warning',
+  queued: 'bg-muted-foreground',
 };
+
+/**
+ * The status a run is shown with. A `running` run the server says is still
+ * queued (admission-wait telemetry) shows as waiting, so the one state where
+ * nothing is happening yet does not wear the spinner.
+ */
+export function runStatus(run: { status: string; queued?: boolean }): string {
+  return run.status === 'running' && run.queued ? 'queued' : run.status;
+}
+
+/** Hover text for a status, where the word alone does not say enough. */
+export function statusTitle(status: string): string | undefined {
+  return status === 'queued'
+    ? 'Too many runs are going at once. This one starts by itself when a slot frees up.'
+    : undefined;
+}
 
 /** A status as a coloured dot and its word: the table form, where a filled pill
  *  in every row is louder than the outcome it reports. */
@@ -36,7 +56,7 @@ export function StatusDot({ status }: { status: string }) {
   const cfg = statusConfig[status as keyof typeof statusConfig] ?? statusConfig.pending;
   const dot = dotColour[status] ?? 'bg-muted-foreground';
   return (
-    <span className={cn('inline-flex items-center gap-1.5 text-[13px] whitespace-nowrap', cfg.cls)}>
+    <span className={cn('inline-flex items-center gap-1.5 text-[13px] whitespace-nowrap', cfg.cls)} title={statusTitle(status)}>
       <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', dot)} aria-hidden="true" />
       {cfg.label}
     </span>
@@ -47,7 +67,7 @@ export function StatusPill({ status }: { status: string }) {
   const cfg = statusConfig[status as keyof typeof statusConfig] ?? statusConfig.pending;
   const Icon = cfg.icon;
   return (
-    <span className={cn('inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[12px] font-semibold', cfg.bg, cfg.cls)}>
+    <span className={cn('inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[12px] font-semibold', cfg.bg, cfg.cls)} title={statusTitle(status)}>
       <Icon className={cn('w-3.5 h-3.5', 'spin' in cfg && cfg.spin && 'animate-spin')} />
       {cfg.label}
     </span>

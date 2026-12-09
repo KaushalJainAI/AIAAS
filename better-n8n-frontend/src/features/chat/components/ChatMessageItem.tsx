@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 
 import type { StandaloneChatMessage as ChatMessage } from '@/api';
-import type { ChartSpec, HtmlArtifact as HtmlArtifactData, ToolTraceEntry } from '@/api/chat';
+import type { ChartSpec, CostPart, HtmlArtifact as HtmlArtifactData, ToolTraceEntry } from '@/api/chat';
 import type { SolutionUsed } from '@/api/solutions';
 import type { MessagePanel } from '../hooks/useMessagePanels';
 import { prettyModel } from '@/lib/modelNames';
@@ -55,7 +55,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { savedRunKey } from '../lib/browserRuns';
 import { summariseTrace } from '../lib/turnReceipt';
 import { useCountUp } from '@/hooks/useCountUp';
-import { costQualifier, formatCost, type MaybeCostSource } from '@/lib/cost';
+import { costQualifier, describeCostPart, formatCost, type MaybeCostSource } from '@/lib/cost';
 import { badgeInitials, personLabel, formatClock, formatElapsed, formatSteps, formatWordCount, stripXmlTags } from './format';
 import HtmlArtifact from './HtmlArtifact';
 import MarkdownMessage from '@/components/content/MarkdownMessage';
@@ -273,6 +273,7 @@ function TurnReceipt({
   onOpenSteps,
   changes,
   onOpenChanges,
+  costParts,
 }: {
   trace: ToolTraceEntry[];
   elapsedMs?: number;
@@ -285,6 +286,8 @@ function TurnReceipt({
   /** What the turn changed. "Undo changes…" shows when `total` is above zero. */
   changes?: { set_id: number; total: number };
   onOpenChanges?: (setId: number) => void;
+  /** What the cost is made of (`metadata.cost_breakdown`). Absent on older replies. */
+  costParts?: CostPart[];
 }) {
   const priced = Boolean(costSource && costSource !== 'unpriced');
   const usd = parseFloat(costUsd ?? '');
@@ -292,7 +295,31 @@ function TurnReceipt({
     startAt: animate ? 0 : undefined,
   });
   const cost = priced ? `${formatCost(shownUsd, costSource)} ${costQualifier(costSource)}`.trim() : '';
-  const line = [summariseTrace(trace), formatElapsed(elapsedMs), cost].filter(Boolean).join(' · ');
+  // The cost opens its own breakdown when it has more than one part, so it
+  // stands apart from the steps line (a button inside a button is not allowed).
+  const parts = costParts ?? [];
+  const [showParts, setShowParts] = useState(false);
+  const splitCost = Boolean(cost) && parts.length > 1;
+  const line = [summariseTrace(trace), formatElapsed(elapsedMs), splitCost ? '' : cost]
+    .filter(Boolean).join(' · ');
+  const costButton = splitCost ? (
+    <button
+      type="button"
+      onClick={() => setShowParts((open) => !open)}
+      aria-expanded={showParts}
+      title="What this cost is made of"
+      className="flex min-h-11 shrink-0 items-center text-[12px] leading-snug text-muted-foreground underline decoration-dotted underline-offset-2 transition-colors hover:text-foreground md:min-h-6"
+    >
+      {cost}
+    </button>
+  ) : null;
+  const partsList = splitCost && showParts ? (
+    <ul className="mt-1 space-y-0.5 text-[12px] leading-snug text-muted-foreground">
+      {parts.map((part) => (
+        <li key={part.kind}>{describeCostPart(part)}</li>
+      ))}
+    </ul>
+  ) : null;
 
   const undo = changes && changes.total > 0 && onOpenChanges ? (
     <button
@@ -313,17 +340,32 @@ function TurnReceipt({
         type="button"
         onClick={onOpenSteps}
         title="Show the steps"
-        className="flex min-h-11 w-full items-center text-left text-[12px] leading-snug text-muted-foreground transition-colors hover:text-foreground md:min-h-6"
+        className={cn(
+          'flex min-h-11 items-center text-left text-[12px] leading-snug text-muted-foreground transition-colors hover:text-foreground md:min-h-6',
+          !costButton && 'w-full',
+        )}
       >
         {line}
       </button>
     );
   }
-  if (!undo) return steps;
+  if (costButton) {
+    steps = (
+      <div className="flex flex-wrap items-center gap-x-1.5">
+        {steps}
+        {steps && <span className="text-[12px] text-muted-foreground" aria-hidden="true">·</span>}
+        {costButton}
+      </div>
+    );
+  }
+  if (!undo && !partsList) return steps;
   return (
-    <div className="flex w-full items-center gap-3">
-      <div className="min-w-0 flex-1">{steps}</div>
-      {undo}
+    <div className="w-full">
+      <div className="flex w-full items-center gap-3">
+        <div className="min-w-0 flex-1">{steps}</div>
+        {undo}
+      </div>
+      {partsList}
     </div>
   );
 }
@@ -1055,6 +1097,7 @@ export default function ChatMessageItem({
             onOpenSteps={traceCount > 0 ? () => togglePanel('activity', message.id as number) : undefined}
             changes={meta?.changes}
             onOpenChanges={onOpenChanges}
+            costParts={meta?.cost_breakdown}
           />
         </div>
       )}
