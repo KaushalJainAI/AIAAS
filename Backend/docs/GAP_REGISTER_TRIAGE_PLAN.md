@@ -1,6 +1,8 @@
 # Triage and close the app-flow gap register
 
-Status: proposed 2026-12-09. Nothing built.
+Status: Phase 1 done 2026-12-10 (every High re-checked: 2 fixed, 3 partly,
+21 still open; the register's status column has each verdict). Phase 2 in
+progress on `feature/gap-triage`.
 
 ## Why
 
