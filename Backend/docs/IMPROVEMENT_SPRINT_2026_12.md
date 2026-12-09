@@ -179,7 +179,7 @@ index rows for the latency, injection-gaps and UI-redesign plans were updated
 and this file added.
 
 Checks on the combined branch: import contracts 4 kept, 0 broken;
-`makemigrations --check` no changes (the one new migration is
+`makemigrations --check` no changes; the full backend suite 5736 passed, 47 skipped, 0 failed (11 min) (the one new migration is
 `chat.0023_chatsession_stopped_at`); the frontend changed only on the
 approval-cost-ux branch, where tsc, lint and vitest passed.
 
