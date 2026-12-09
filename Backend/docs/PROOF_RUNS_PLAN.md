@@ -1,7 +1,11 @@
 # Proof runs and a feature status table
 
-Status: proposed 2026-12-09. **Every run in this plan calls a paid model and
-needs the owner's go-ahead before it starts.** Nothing here has been run.
+Status: proposed 2026-12-09. **Part A done 2026-12-10** —
+`FEATURE_STATUS.md` exists, filled only from recorded evidence (no filming,
+deploy or measurement claimed where none is recorded). **Part B runs 1–7
+each still await the owner's go-ahead**, at the ceilings in the table below;
+none has started. **Every run in Part B calls a paid model and needs the
+owner's go-ahead before it starts.**
 
 ## Why
 
