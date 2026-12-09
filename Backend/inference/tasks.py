@@ -28,6 +28,26 @@ def extract_documents_task(self, document_ids, schema_id, user_id):
     return run_extraction(document_ids, schema_id, user_id)
 
 
+def _read_pdf_document(doc: Document) -> str:
+    """A PDF document's text, its scanned pages read from their pictures.
+
+    `inference/ocr.py` reads the text layer where a page has one and the
+    page's picture where it has none, for the document's owner and under the
+    reader's caps. A page it could not read is missing from the text; the file
+    keeps its bytes, so nothing is lost but the words. Sanitised like every
+    other extracted PDF text (`DocumentProcessor.extract_text_from_file`).
+    """
+    from .ocr import read_pdf
+    from .utils import sanitize_document_content
+
+    with doc.file.open('rb') as handle:
+        data = handle.read()
+    reading = read_pdf(data, user_id=doc.user_id)
+    if not reading.complete:
+        logger.info("Document %s: some PDF pages were not read", doc.id)
+    return sanitize_document_content(reading.text)
+
+
 def refresh_kb_stats(kb_model: KnowledgeBase) -> None:
     """Recount one KB's stats from live state. Sync; safe from any thread.
 
@@ -96,7 +116,10 @@ class DocumentIndexingService:
 
             if not doc.content_text and doc.file:
                 try:
-                    doc.content_text = extract_text_from_file(doc.file.path, doc.file_type)
+                    if doc.file_type == 'pdf':
+                        doc.content_text = _read_pdf_document(doc)
+                    else:
+                        doc.content_text = extract_text_from_file(doc.file.path, doc.file_type)
                     doc.save(update_fields=['content_text'])
                 except Exception as e:
                     logger.error(f"Text extraction failed for doc {document_id}: {e}")

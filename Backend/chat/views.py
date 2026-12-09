@@ -666,7 +666,12 @@ def upload_file(request, session_id: str):
     file_type = attachments.classify_file(upload.name)
     data = upload.read()
     upload.seek(0)
-    text, text_complete = attachments.extract_text_checked(data, file_type)
+    # A scanned PDF's pages are read from their pictures here (`inference/ocr.py`),
+    # bounded by its page, token and time caps, so the upload returns with text
+    # the turn's injection checks can read. A page left unread keeps the
+    # attachment `scan_incomplete`, and a turn sending it raw starts tainted.
+    text, text_complete = attachments.extract_text_checked(
+        data, file_type, user_id=request.user.id)
 
     # Every upload gets a Document row: the file library is the single source
     # of truth for bytes + extracted text, and the attachment points at it —

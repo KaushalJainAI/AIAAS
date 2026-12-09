@@ -2,7 +2,7 @@
 
 Everything still not done, in one list. Each line links to the doc with the
 detail. When an item is finished, delete its line here and update the source
-doc. Last reviewed 2026-11-25.
+doc. Last reviewed 2026-12-09.
 
 ## Built, not yet checked
 
@@ -24,7 +24,7 @@ doc. Last reviewed 2026-11-25.
 - **Evals.** Remove chat from the agent page so evals are owned by the orchestrator; starter-kit coverage for every agent type; the create-dataset wizard. [EVAL_EXPANSION_PLAN](EVAL_EXPANSION_PLAN.md)
 - **Solution memory.** The S5 benchmark suite; a per-org choice of capture model. [SOLUTION_MEMORY_PLAN](SOLUTION_MEMORY_PLAN.md)
 - **Team knowledge, later items.** Share agents with an org, topic owners, export before deleting an org. [ORG_KNOWLEDGE_PLAN](ORG_KNOWLEDGE_PLAN.md)
-- **Vision agent.** Rasterised visual documents (needs a PDF rasterizer); lift `chat/vision/` into a shared `perception/` package. [VISION_AGENT](VISION_AGENT.md)
+- **Vision agent.** `ask_vision` on a PDF page or a chart page (needs a PDF rasterizer; a scanned PDF's text is already read at upload, `inference/ocr.py`); lift `chat/vision/` into a shared `perception/` package. [VISION_AGENT](VISION_AGENT.md)
 - **Agent config.** The draft switch needs a data migration; a per-message cost breakdown. [AGENT_CONFIG_IMPROVEMENT_PLAN](AGENT_CONFIG_IMPROVEMENT_PLAN.md)
 - **Specialists.** Screenshots to `ask_vision`; charts inside `.docx`. [SPECIALIST_AGENTS_PLAN](SPECIALIST_AGENTS_PLAN.md)
 - **UI redesign.** B3 (edit a request before approving it) and B12 (live turn cost) are deferred. [UI_REDESIGN_PLAN](UI_REDESIGN_PLAN.md)
@@ -33,8 +33,7 @@ doc. Last reviewed 2026-11-25.
 
 ## Found in the 2026-11-25 reviews
 
-- **OCR of scanned PDFs.** A PDF with no text layer taints the turn but is never read. [INJECTION_GAPS_PLAN](INJECTION_GAPS_PLAN.md)
-- **Vision injection check: hit rate unmeasured.** The labelled run (clean and planted screenshots) is a paid model run and needs the owner's go-ahead. [INJECTION_GAPS_PLAN](INJECTION_GAPS_PLAN.md) Phase 3
+- **Vision injection check and scanned-PDF reading: accuracy unmeasured.** The labelled runs (clean and planted screenshots; real scans) are paid model runs and need the owner's go-ahead. [INJECTION_GAPS_PLAN](INJECTION_GAPS_PLAN.md) Phases 3 and 4
 
 ## Production
 

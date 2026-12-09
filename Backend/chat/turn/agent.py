@@ -794,13 +794,21 @@ def _image_bytes(path: str) -> bytes:
         return fh.read()
 
 
+#: Why a turn is tainted when it sends more raw images than the check reads.
+UNCHECKED_IMAGES = "more raw images than the injection check reads"
+
+
 async def check_raw_images(attachments: Sequence[Any]) -> str | None:
-    """The quote from a raw image this turn sends that addresses an AI, or None.
+    """Why this turn's raw images taint it, or None.
+
+    The answer is the quote from an image that addresses an AI, or
+    UNCHECKED_IMAGES when the turn sends more than INJECTION_CHECK_MAX_IMAGES:
+    an image nothing read is not trusted, so such a turn is tainted at once,
+    with no call made (checking some would not change the answer).
 
     Only images that go raw reach the model as pictures; `attachments` is what
     `prepare_attachments` returned, so a described image (a pointer, never shown)
-    is not read here. The first INJECTION_CHECK_MAX_IMAGES are checked and the
-    rest are logged as unchecked. Nothing is read from disk when the check is off.
+    is not read here. Nothing is read from disk when the check is off.
     The caller runs it only in auto/full (chat/turn/pipeline.py).
     """
     from core.safety import moderation
@@ -813,11 +821,12 @@ async def check_raw_images(attachments: Sequence[Any]) -> str | None:
               if (getattr(att, "file_type", None) or "").lower() == "image"]
     if len(images) > INJECTION_CHECK_MAX_IMAGES:
         logger.warning(
-            "[Attachments] %d raw images; the injection check reads the first %d",
-            len(images), INJECTION_CHECK_MAX_IMAGES,
+            "[Attachments] %d raw images, past the %d the injection check reads; "
+            "the turn is tainted", len(images), INJECTION_CHECK_MAX_IMAGES,
         )
+        return UNCHECKED_IMAGES
     inputs: list[tuple[bytes, str]] = []
-    for att in images[:INJECTION_CHECK_MAX_IMAGES]:
+    for att in images:
         name = getattr(att, "filename", None) or "image"
         path = att.file.path if hasattr(att.file, "path") else att.file.name
         if not validate_attachment_path(path):
