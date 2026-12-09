@@ -5,6 +5,11 @@ Claude Code session at the repo root to start the next round. It runs the six
 plans as separate workstreams, each on its own branch, the same way the sprint
 did (`IMPROVEMENT_SPRINT_2026_12.md`).
 
+**Already started (2026-12-10):** `GAP_REGISTER_TRIAGE_PLAN.md` on
+`feature/gap-triage` and `FLOW_TESTS_PLAN.md` on `feature/flow-tests`, both
+branched from `integration/sprint-2026-12`. Drop them from the list below
+unless they were abandoned.
+
 Before pasting, check:
 - the sprint (`integration/sprint-2026-12`) and the API contract work are
   merged into `develop`;
