@@ -833,6 +833,17 @@ EVAL_SEND_ALLOWLIST = [
     entry.strip() for entry in os.environ.get('EVAL_SEND_ALLOWLIST', '').split(',')
     if entry.strip()
 ]
+# A webhook trigger's own bounds (R2). The anonymous throttle keys on the
+# caller's address, so a caller with many addresses was bounded by nothing:
+# these key on the trigger. Runs it may start per hour, and runs of its agent
+# started by webhook that may be in flight at once; past either, 429. A 0
+# turns that bound off.
+WEBHOOK_RUNS_PER_HOUR = int(os.environ.get('WEBHOOK_RUNS_PER_HOUR', '60'))
+WEBHOOK_MAX_LIVE_RUNS = int(os.environ.get('WEBHOOK_MAX_LIVE_RUNS', '3'))
+# Runs one conversation may have in flight at once (C12): detached workers it
+# started (`run_agent`, `start_tasks`), at any depth. Each spends against its
+# own agent's cap, so without this one chat turn could start any number.
+CHAT_MAX_LIVE_RUNS = int(os.environ.get('CHAT_MAX_LIVE_RUNS', '4'))
 
 # How long a trashed folder or document stays restorable before the sweep
 # purges it for good. Policy, not a shape cap, so it lives here and is

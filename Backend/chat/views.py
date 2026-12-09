@@ -360,6 +360,29 @@ async def attach_message_stream(request, session_id: str):
     return stream_response(run, from_index if isinstance(from_index, int) else 0)
 
 
+async def _stop_turn_workers(session, user, run) -> None:
+    """Stop the detached runs the stopped turn started. Never raises."""
+    import time
+
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from chat.tools.tasks import stop_turn_runs
+
+    try:
+        since = None
+        message_id = runs.turn_user_message_id(run)
+        if message_id is not None:
+            since = await (ChatMessage.objects.filter(pk=message_id)
+                           .values_list("created_at", flat=True).afirst())
+        if since is None:
+            since = timezone.now() - timedelta(seconds=time.monotonic() - run.started_at)
+        await stop_turn_runs(user.id, str(session.id), since)
+    except Exception:  # noqa: BLE001 — the stop itself must still answer
+        logger.exception("[Stop] Could not stop the workers of %s", session.id)
+
+
 @csrf_exempt
 async def stop_message_stream(request, session_id: str):
     """
@@ -387,6 +410,9 @@ async def stop_message_stream(request, session_id: str):
         from django.utils import timezone
 
         await ChatSession.objects.filter(pk=session.pk).aupdate(stopped_at=timezone.now())
+        # The runs this turn started stop with it (C7), from the turn's own
+        # message on, so an approval-resumed turn covers its first half too.
+        await _stop_turn_workers(session, user, run)
         message = await persist_interrupted_answer(
             session, user, runs.partial_answer(run), runs.last_plan(run)
         )

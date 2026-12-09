@@ -1719,6 +1719,49 @@ def _conversation_of(user, key: str):
         return None
 
 
+#: Run states that hold a conversation's slot: going, waiting for a slot, or
+#: waiting for an approval (it resumes and spends the moment one comes).
+LIVE_RUN_STATUSES = ('running', 'pending', 'paused')
+
+
+def conversation_live_runs(user, key: str) -> tuple[int, int]:
+    """`(live, cap)` for the chat behind `key`; `(0, 0)` when none applies. Sync.
+
+    C12: each detached worker spends against its own agent's cap, so one chat
+    turn calling `run_agent` in a loop could start any number of them. The cap
+    is per conversation, at any depth (`_conversation_of` follows a run's
+    thread to its chat), and `CHAT_MAX_LIVE_RUNS` 0 turns it off. A schedule,
+    the Run button or a mission has no conversation and is not counted here.
+    """
+    from django.conf import settings
+
+    cap = int(getattr(settings, 'CHAT_MAX_LIVE_RUNS', 4) or 0)
+    if cap <= 0:
+        return 0, 0
+    chat_id = _conversation_of(user, key)
+    if chat_id is None:
+        return 0, 0
+    from logs.models import ExecutionLog
+
+    live = ExecutionLog.objects.filter(
+        user=user, chat_session_id=chat_id, status__in=LIVE_RUN_STATUSES,
+    ).count()
+    return live, cap
+
+
+def conversation_full_message(live: int, cap: int) -> str:
+    return (f'This conversation already has {live} agent runs going (the limit '
+            f'is {cap}). Wait for one to finish with get_agent_run or wait_tasks, '
+            f'then start this one.')
+
+
+async def check_conversation_runs(user, key: str) -> None:
+    """Refuse a new detached run when its conversation is at `CHAT_MAX_LIVE_RUNS`."""
+    live, cap = await sync_to_async(conversation_live_runs)(user, key)
+    if cap and live >= cap:
+        raise AgentRunRefused(conversation_full_message(live, cap))
+
+
 @sync_to_async
 def _open_log(agent, user, goal: str, trigger_type: str, thread_id: str = '',
               *, caller: str = 'api', depth: int = 0,
@@ -2817,6 +2860,8 @@ async def start_agent_run(agent, goal: str, *, user,
     _check_unattended(agent, caller)
     _check_status(agent, caller)
     await check_guardrails(agent, user)
+    if parent_session_key:
+        await check_conversation_runs(user, parent_session_key)
     # A missing credential is the same class of problem as a spent budget: the
     # caller can fix it, but only if they are told. Raised here, before the log
     # exists, it reaches the view as an error naming the provider — instead of

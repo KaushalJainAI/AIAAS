@@ -255,6 +255,17 @@ async def start_tasks(args: Dict, context: Dict) -> str:
                                 f'{_tasks.MAX_CODE_WORKERS} workers are already running; '
                                 f'wait for one with wait_tasks, then start this.')})
             continue
+        # The conversation's own cap (C12), counting runs `run_agent` started
+        # too: the per-lead cap above sees only this lead's code workers.
+        from asgiref.sync import sync_to_async
+
+        from agents.agent.runtime import conversation_full_message, conversation_live_runs
+
+        live, cap = await sync_to_async(conversation_live_runs)(user, parent_thread)
+        if cap and live >= cap:
+            refused.append({'task_id': task_id, 'title': title,
+                            'refused': conversation_full_message(live, cap)})
+            continue
 
         worker, error = await _resolve_worker(
             item.get('agent'), user, context.get('delegation_scope'))
@@ -1176,6 +1187,62 @@ async def stop_task(args: Dict, context: Dict) -> str:
                   error=str(args.get('reason') or 'Stopped by the lead.'))
     _tasks.prune(parent_thread)
     return json.dumps({'stopped': record.handle, 'status': status})
+
+
+async def stop_turn_runs(user_id: int, chat_id: str, since) -> list[str]:
+    """Stop the runs a chat turn started, when the person presses Stop (C7).
+
+    Stop cancelled the turn's own task, and with it any worker it awaited
+    inline, but the detached ones (`run_agent`, `start_tasks`, at any depth:
+    `ExecutionLog.chat_session` follows a worker's worker to the chat) kept
+    running and spending. Only runs started at or after `since`, the start of
+    the stopped turn: a worker an earlier turn left running is still that
+    turn's business, and the Run view stops it.
+
+    Top-level runs first (`depth`): cancelling one also cancels the workers it
+    awaits inline, which then have nothing left to stop. A run on another
+    process cannot be stopped from here and is left to recovery. Returns the
+    execution ids stopped.
+    """
+    from asgiref.sync import sync_to_async
+
+    from agents.agent import tasks as _tasks
+    from agents.agent.runtime import (
+        LIVE_RUN_STATUSES, CannotCancel, _live_task, cancel_agent_run,
+    )
+    from logs.models import ExecutionLog
+
+    @sync_to_async
+    def _targets():
+        return list(ExecutionLog.objects.filter(
+            user_id=user_id, chat_session_id=chat_id,
+            status__in=LIVE_RUN_STATUSES, started_at__gte=since,
+        ).order_by('depth', 'started_at'))
+
+    stopped: list[str] = []
+    for log in await _targets():
+        await sync_to_async(log.refresh_from_db)()
+        if log.status not in LIVE_RUN_STATUSES:
+            continue  # ended with a run stopped before it
+        execution_id = str(log.execution_id)
+        try:
+            if _live_task(execution_id) is not None or (
+                    log.status == 'paused' and not log.parent_step_id):
+                status = await cancel_agent_run(log)
+            else:
+                status = await _cancel_detached(log)
+        except (CannotCancel, RuntimeError):
+            # An inline worker whose parent is unwinding, or a run on another
+            # process: nothing here holds it.
+            continue
+        except Exception:  # noqa: BLE001 — one run must not keep the rest going
+            logger.exception('[Tasks] Could not stop run %s with its chat', execution_id)
+            continue
+        _tasks.finish_execution(execution_id, status='cancelled',
+                                error='Stopped with the chat turn.')
+        stopped.append(execution_id)
+        logger.info('[Tasks] Stopped run %s with its chat turn (%s)', execution_id, status)
+    return stopped
 
 
 async def _cancel_detached(log) -> str:

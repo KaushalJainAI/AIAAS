@@ -663,7 +663,13 @@ async def webhook_receive(request, secret: str):
     """
     from agents.agent.runtime import AgentRunRefused, start_agent_run
 
-    if len(request.body or b'') > MAX_WEBHOOK_BODY_BYTES:
+    # The declared length first, so an oversized body is refused before it is
+    # buffered (R2); the read below still checks what actually arrived.
+    try:
+        declared = int(request.META.get('CONTENT_LENGTH') or 0)
+    except (TypeError, ValueError):
+        declared = 0
+    if declared > MAX_WEBHOOK_BODY_BYTES or len(request.body or b'') > MAX_WEBHOOK_BODY_BYTES:
         return Response({'error': 'Payload too large.'},
                         status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
 
@@ -675,6 +681,17 @@ async def webhook_receive(request, secret: str):
     )
     if trigger is None:
         return Response({'error': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    # Bounded per trigger, after the secret matched: a probe of unknown
+    # secrets still meets the same 404 every time.
+    refusal = await _webhook_admission(trigger)
+    if refusal is not None:
+        logger.warning('[Webhook] Trigger %s throttled: %s', trigger.id, refusal)
+        await Trigger.objects.filter(id=trigger.id).exclude(
+            last_outcome='throttled').aupdate(last_outcome='throttled', last_error=refusal)
+        return Response({'error': 'Too many requests.'},
+                        status=status.HTTP_429_TOO_MANY_REQUESTS,
+                        headers={'Retry-After': '60'})
 
     agent = trigger.subagent
     goal = (trigger.goal or agent.prompt or '').strip()
@@ -713,7 +730,50 @@ async def webhook_receive(request, secret: str):
     await Trigger.objects.filter(id=trigger.id).aupdate(
         last_fired_at=timezone.now(), consecutive_failures=0,
     )
+    await Trigger.objects.filter(id=trigger.id, last_outcome='throttled').aupdate(
+        last_outcome='', last_error='')
     return Response(status=status.HTTP_202_ACCEPTED)
+
+
+async def _webhook_admission(trigger) -> str | None:
+    """None to start a run, or why this firing is refused (R2).
+
+    Two bounds, both per trigger. A count per clock hour in the cache: a
+    cache outage lets the call through, because the in-flight cap below is a
+    database read and still holds. And the agent's webhook runs still going:
+    a flood that outpaces the hourly count cannot stack more than a few runs
+    at once. A throttled call is not counted as a failure: an outsider holding
+    the secret must not be able to switch the trigger off by flooding it.
+    """
+    import time
+
+    from django.conf import settings
+    from django.core.cache import cache
+
+    from logs.models import ExecutionLog
+
+    live_cap = int(getattr(settings, 'WEBHOOK_MAX_LIVE_RUNS', 3) or 0)
+    live = await ExecutionLog.objects.filter(
+        subagent_id=trigger.subagent_id, trigger_type='webhook',
+        status__in=('running', 'pending', 'paused'),
+    ).acount()
+    if live_cap > 0 and live >= live_cap:
+        return (f'{live} runs started by this webhook are still going (the limit '
+                f'is {live_cap}); calls are refused until one ends.')
+
+    per_hour = int(getattr(settings, 'WEBHOOK_RUNS_PER_HOUR', 60) or 0)
+    if per_hour <= 0:
+        return None  # 0 disables this bound (the in-flight cap may still hold)
+    key = f'webhook:rate:{trigger.id}:{int(time.time() // 3600)}'
+    try:
+        cache.add(key, 0, 3700)
+        count = cache.incr(key)
+    except Exception:  # noqa: BLE001 — the in-flight cap above still holds
+        return None
+    if count > per_hour:
+        return (f'This webhook was called more than {per_hour} times this hour; '
+                f'calls are refused until the hour turns.')
+    return None
 
 
 async def _note_failure(trigger) -> None:
