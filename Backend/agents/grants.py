@@ -247,3 +247,26 @@ CALLERS = frozenset({'chat', 'orchestrator', 'trigger', 'api', 'eval', 'mission'
 #: the safe answer is the one that asks more often, not less. `mission` runs
 #: on a sweep with nobody watching.
 UNATTENDED_CALLERS = frozenset({'trigger', 'orchestrator', 'mission'})
+
+
+def is_attended(caller: str, inherited: bool | None = None) -> bool:
+    """Whether a person is watching a run, for the send window.
+
+    `chat` and `api` are a person pressing something. `trigger` and `mission`
+    run with nobody there, and nobody watches an `eval`. An `orchestrator`
+    run is a worker: it is watched exactly when the run or chat turn that
+    started it was (`inherited`), which the delegation tools pass down and the
+    run stamps on its log so a resume keeps it. A worker started from a chat
+    the person is watching is therefore attended, and its sends wait in the
+    send window like the chat's own (owner decision, 2026-12-09).
+
+    Only the send window reads this. Everything else that asks "is anyone
+    there" (`allow_unattended`, the recipient allowlist, the AI disclosure,
+    `publish_page`) still treats `orchestrator` as unattended, because there
+    the safe answer is the stricter one.
+    """
+    if caller in ('trigger', 'mission', 'eval'):
+        return False
+    if caller == 'orchestrator':
+        return bool(inherited)
+    return True

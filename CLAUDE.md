@@ -461,6 +461,8 @@ VAPID_PRIVATE_KEY=                 # Web Push private key — never leaves the s
 VAPID_SUBJECT=mailto:no-reply@aiaas.local  # VAPID contact claim
 EXPO_PUSH_ENABLED=True             # Native phone push (React Native app) via the Expo Push Service; settings/test.py forces False
 EXPO_ACCESS_TOKEN=                 # Optional Expo access token, sent as Bearer when set
+SPECULATIVE_TOOL_DISPATCH=1        # Start a safe read tool as soon as its arguments finish streaming (`chat/turn/speculation.py`); 0 = off. Read in `thresholds.py`
+CHAT_DEFERRED_CONNECTOR_TOOLS=0    # Chat loads connector tools on demand via `load_tools` (`chat/tools/connections.py`); off by default. Read in `thresholds.py`
 LLM_INPUT_TOKEN_CEILING=0          # Optional cap on one request's input tokens; 0 = the model's own window (curation starts at 70% of it). Read in `llm/access.py`
 OPENROUTER_API_KEY=                 # Platform key for the DEFAULT provider — required
 CONTEXT_SUMMARY_PROVIDER=nvidia     # Provider for the context fold (platform key)
@@ -496,11 +498,15 @@ OUTBOUND_HOLD_SECONDS=20           # Seconds an attended send waits so the perso
 OUTBOUND_HOLD_SWEEP_SECONDS=15     # Beat interval for the sweep that delivers held sends whose timer was lost
 CHANGE_HISTORY_DAYS=               # Days a change set is kept for undo; blank = RECYCLE_BIN_RETENTION_DAYS
 CHANGE_SET_SWEEP_SECONDS=86400     # Beat interval for the purge of old change sets (logs/changes.py)
-OUTBOUND_AI_DISCLOSURE=unattended  # AI line on sent messages: unattended | always | never
+OUTBOUND_AI_DISCLOSURE=unattended  # AI line on sent messages: unattended | always | never (evals always)
+EVAL_SEND_ALLOWLIST=               # Recipients (or @domain) an eval may really message; empty = none (core/safety/outbound.py)
 CONTENT_MODERATION_MODEL=openai/gpt-oss-safeguard-20b  # Model check on image prompts + pages; blank = off
 CONTENT_MODERATION_TIMEOUT_S=4     # Over this, the check passes (patterns already ran)
 INJECTION_IMAGE_PROVIDER=openrouter  # Vision check on raw images (auto/full); only openrouter has a route
 INJECTION_IMAGE_MODEL=meta-llama/llama-4-scout  # Blank = off; see "Model IDs" below
+SCAN_OCR_PROVIDER=openrouter       # Reads scanned PDF pages (no text layer) with a vision model (`inference/ocr.py`); openrouter/openai/nvidia only
+SCAN_OCR_MODEL=meta-llama/llama-4-scout  # Blank = off: unread scans stay `scan_incomplete` and taint the turn
+SCAN_OCR_DAILY_PAGES=200          # Scanned pages read per account per day; past it the scan stays unread
 MISSION_SWEEP_SECONDS=120          # Mission sweep interval (in-process scheduler)
 STT_ENGINE=openrouter              # Chat mic + transcribe_audio; `none` = off (voice/stt.py)
 STT_MODEL=openai/whisper-large-v3-turbo  # OpenRouter STT model, ~$0.012/hour of audio
@@ -542,6 +548,7 @@ so never give it a small token cap (`eval/graders.py::JUDGE_MAX_TOKENS`).
 | Benchmark agents under test | `openrouter` | `deepseek/deepseek-v4.1-flash` | `eval/benchmarks/agents.py::BENCHMARK_MODEL` |
 | Chat `auto` reviewer | `openrouter` | `meta-llama/llama-4-scout` | `AUTO_REVIEWER_MODEL`, `settings/base.py` |
 | Vision injection check (raw images, `auto`/`full`) | `openrouter` | `meta-llama/llama-4-scout` | `INJECTION_IMAGE_MODEL`, `settings/base.py` |
+| Scanned-PDF reading (OCR) | `openrouter` | `meta-llama/llama-4-scout` | `SCAN_OCR_MODEL`, `settings/base.py` |
 
 The two are **deliberately different models** (the user's decision,
 2026-09-17): a judge grading its own model's answers cannot tell a bad rubric
@@ -594,6 +601,8 @@ Detailed technical docs live in `Backend/docs/`:
 - `UNDO_PLAN.md` — Built 2026-11-23..25 (H-171..H-173), undeployed, not yet checked by hand in a browser or on a phone. Undo: a change log per chat message and per agent run (`logs.ChangeSet`/`Change`), and a revert that puts files, folders, memory and agent settings back and **skips anything changed since**. Also the 20 s hold on sends a person is watching (`messaging.PendingSend`)
 - `INJECTION_GAPS_PLAN.md` — Closes gaps 9 and 10 in `SAFETY_AND_GUARDRAILS.md` §5 (H-176, H-178, H-181): the envelope tag kept across a resume, raw PDFs and office files scanned, raw images vision-checked (`INJECTION_IMAGE_*`), and a partly read upload taints the turn. Scanned PDFs with no text layer stay open (the page-1 render is not built)
 - `CONNECTOR_CATALOGUE_PLAN.md` — Retires user-made MCP servers (`MCP_CUSTOM_SERVERS_ENABLED`, H-175) and grows the curated catalogue with vendor-hosted MCP servers and API cards. Built: Phases 0, 9a, 9b and 10 (2026-11-24..25, undeployed); the API cards stay "Coming soon" until `connector_check` passes. Phases 1–8 and 11–13 are not started. Vendor research is §6. The connector list and setup steps are in `CONNECTOR_CATALOGUE.md`
+- `IMPROVEMENT_SPRINT_2026_12.md` — The parallel sprint of 2026-12-09 (H-192..H-195, undeployed, not checked by hand): safety review fixes, scanned-PDF reading, edit-before-approve + live cost + queued runs, prompt-cache and speculative reads. Why, how it was split and merged, what each branch changed and what is still open
+- **Next round (proposed 2026-12-09, nothing built):** `FLOW_TESTS_PLAN.md` (filmed Playwright flow tests in CI), `DEPLOY_PIPELINE_PLAN.md` (off-server backups, migrate-then-start, health gate), `DEV_SETUP_PLAN.md` (one-command local world, `check_env`), `PROOF_RUNS_PLAN.md` (feature status table + the paid runs, each needing the owner's go-ahead), `SPRINT_FOLLOWUPS_PLAN.md`, `GAP_REGISTER_TRIAGE_PLAN.md` (the ~140 open app-flow gaps, 26 High; the register is partly stale). `NEXT_WORK_PROMPT.md` is the prompt that starts them
 - `CHATGPT_PLAN_PROVIDER_PLAN.md` — The plan (built 2026-10-11; **not yet run against a real ChatGPT account** — `scripts/chatgpt_plan_spike.py` is Phase 0 and §10 is still empty) that removed OpenCode Zen and added a `chatgpt` provider through OpenAI's official Sign in with ChatGPT flow (Responses API, loopback redirect, rotating refresh tokens). Self-hosted installs only until OpenAI approves the hosted site
 
 ## Frontend-Specific Docs

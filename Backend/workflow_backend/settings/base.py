@@ -491,6 +491,14 @@ CONTENT_MODERATION_TIMEOUT_S = float(os.environ.get('CONTENT_MODERATION_TIMEOUT_
 # Platform key pays; blank model = off. Only `openrouter` has a route here. Fails open.
 INJECTION_IMAGE_PROVIDER = os.environ.get('INJECTION_IMAGE_PROVIDER', 'openrouter')
 INJECTION_IMAGE_MODEL = os.environ.get('INJECTION_IMAGE_MODEL', 'meta-llama/llama-4-scout')
+# Reading scanned PDFs (`inference/ocr.py`): a page with no text layer is read
+# from its picture, through `llm.access` (the user's own key first, else the
+# platform key, charged as credits). Blank model = off: such pages stay unread
+# and a chat upload holding them stays `scan_incomplete`. openrouter, openai or
+# nvidia only. The daily cap is pages per account; 0 = no cap.
+SCAN_OCR_PROVIDER = os.environ.get('SCAN_OCR_PROVIDER', 'openrouter')
+SCAN_OCR_MODEL = os.environ.get('SCAN_OCR_MODEL', 'meta-llama/llama-4-scout')
+SCAN_OCR_DAILY_PAGES = int(os.environ.get('SCAN_OCR_DAILY_PAGES', '200'))
 # How often the mission sweep settles finished runs and starts due ones.
 MISSION_SWEEP_SECONDS = int(os.environ.get('MISSION_SWEEP_SECONDS', '120'))
 
@@ -817,6 +825,14 @@ OUTBOUND_DAILY_CAP = int(os.environ.get('OUTBOUND_DAILY_CAP', '100'))
 # When an outbound message says it was sent by an AI: `unattended` (no person
 # reviewed it), `always`, or `never`. See core/safety/outbound.py.
 OUTBOUND_AI_DISCLOSURE = os.environ.get('OUTBOUND_AI_DISCLOSURE', 'unattended')
+# Who an eval run may really message (comma-separated: exact recipients, or
+# `@domain` for an email domain). Empty, the default, refuses every real send
+# from an eval; eval worlds use simulators and never reach this. An eval's
+# message always carries the AI disclosure. See core/safety/outbound.py.
+EVAL_SEND_ALLOWLIST = [
+    entry.strip() for entry in os.environ.get('EVAL_SEND_ALLOWLIST', '').split(',')
+    if entry.strip()
+]
 
 # How long a trashed folder or document stays restorable before the sweep
 # purges it for good. Policy, not a shape cap, so it lives here and is

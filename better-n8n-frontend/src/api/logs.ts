@@ -26,6 +26,12 @@ export interface ExecutionLog extends CostFields {
   workflow_id: number;
   workflow_name: string | null;
   status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+  /**
+   * `running` but still waiting for an admission slot: the server is at its
+   * run limit and this run starts when one frees (`logs/queued.py`). Absent
+   * on an older server.
+   */
+  queued?: boolean;
   trigger_type: string;
   caller: RunCaller;
   /** The mission this run belongs to, if it is one link in a chain. */

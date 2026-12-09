@@ -23,6 +23,13 @@ so expect layout and behaviour bugs that this list does not know about.
   playback packages, which are not installed.
 - **"Allow for this chat"** approval scope: the approval card offers
   *Approve once* and *Decline* only.
+- **Edit a request before approving it** (B3, web 2026-12-09): the chat card
+  and the Inbox do not offer *Edit*. The server takes an optional
+  `edited_arguments` beside an approval; the bodies the app sends are
+  unchanged and still valid.
+- **Running cost of a turn** (`turn_usage` frames), the **cost breakdown** on a
+  finished reply (`metadata.cost_breakdown`) and the **"Waiting for a slot"**
+  run state (`queued` on runs and Activity live items): not drawn yet.
 - **Staff-only model catalogue tools** (refresh the catalogue, edit fallbacks)
   and the **accent colour** picker in Settings.
 - **Tools → My tools** (custom API and database tools from the Tools page).

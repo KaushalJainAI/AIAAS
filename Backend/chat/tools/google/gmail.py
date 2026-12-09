@@ -283,6 +283,15 @@ def _addresses(value: str) -> str:
     return ", ".join(addr if not name else f"{name} <{addr}>" for name, addr in pairs if addr)
 
 
+def _all_recipients(args: Dict) -> list[str]:
+    """Every address an email names in to, cc and bcc, or [] when it has no
+    `to` (a reply, whose recipient is read from the original only at send)."""
+    if not (args.get("to") or "").strip():
+        return []
+    fields = [args.get(key) or "" for key in ("to", "cc", "bcc")]
+    return [addr for _name, addr in getaddresses(fields) if addr]
+
+
 async def _compose(args: Dict, context: Dict) -> dict[str, Any]:
     """The `message` resource for a draft or a send."""
     to = _addresses(args.get("to") or "")
@@ -388,6 +397,12 @@ async def gmail_send_message(args: Dict, context: Dict) -> str:
 
     from core.safety import outbound
 
+    # An eval sends for real only to addresses on the eval allowlist: every
+    # one of to, cc and bcc. A reply with no `to` names nobody yet, so an eval
+    # is refused it.
+    refused = outbound.eval_refusal(context, _all_recipients(args))
+    if refused:
+        return json.dumps({"status": "error", "error": refused})
     refused = await sync_to_async(outbound.check)(context.get("user_id"), args.get("body") or "")
     if refused:
         return json.dumps({"status": "error", "error": refused})

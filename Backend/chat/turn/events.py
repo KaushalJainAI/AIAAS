@@ -90,6 +90,11 @@ class Event(StrEnum):
     #: `{path, change_id, by_label}`. The same event the C3 bus carries — one
     #: copy, consumed twice.
     CODE_CHANGE = "code_change"
+    #: What the running turn has spent so far (B12), sent after every model
+    #: call: `{tokens, cost_usd, cost_source}`. Cumulative, never a delta, so
+    #: a client that missed one frame is right again at the next. The saved
+    #: message's `cost_usd` is the final figure; this is the meter on the way.
+    TURN_USAGE = "turn_usage"
 
 
 class EventSink(Protocol):

@@ -55,6 +55,7 @@ configures tool by tool.
 | Worker mode | A worker saved as `ask`, started from a chat in `auto`, works at `auto`. `plan`/`review` workers, per-tool `ask` rules and evals are unchanged. | `agents/agent/runtime.py::lifted_autonomy` |
 | Worker requests | A subagent's approval comes to the chat. In `ask` the person decides on a card; in `auto` the manager decides, under the same floor. | `chat/tools/agents.py::answer_subagent` |
 | Approval scopes | once / this chat / always; worker requests have no "always". | `chat/turn/agent.py::approve_tool_call` |
+| Edit before approving | The person may change a paused call's arguments and approve that: same tool, only arguments it takes, same kinds of value, approved once only. The edit is substituted before the gates and dispatch doors, so it is checked against grants and scopes exactly as the model's call would be; it cannot widen reach. The model is told the call was edited. | `chat/turn/edits.py`, `tools_node` |
 | Readable cards | A call is described in words on the server, secrets redacted by key. | `chat/tools/describe.py` |
 | Knowledge-base writes ask | `create_knowledge_base` and `add_to_knowledge_base` are `irreversible`, so they ask in `ask`, `review` and `auto` and run unasked only in `full`. In chat's `auto`, the reviewer always asks for them, before any judge runs, and a manager's answer cannot lower that. | `agents/agent/runtime.py::sensitive_tools_for`, `chat/turn/reviewer.py::static_check` |
 | Questions | Agents ask structured questions instead of guessing; unattended runs proceed on a stated assumption. | `chat/tools/ask.py` |
@@ -66,7 +67,7 @@ configures tool by tool.
 | Input sanitizer | *Direct* attempts — read through disguises (look-alike letters, invisible characters, leetspeak, spacing, base64). Refuses the whole message; never rewrites it. | `core/safety/security.py`, `core/http/middleware.py` |
 | Taint flag | A tool result that addresses an AI marks the turn; `auto` then asks before anything irreversible, and memory becomes read-only. Patterns first; then, in an `auto`/`full` turn with no pattern hit, a model is asked about each new untrusted result (plain prose passes the patterns). A hit taints the turn; the model fails open, verdicts are cached in memory (512, LRU), and `ask`/`review` never ask. | `core/safety/provenance.py::instruction_shaped`, `core/safety/moderation.py::injection_check` / `first_injection`, `chat/turn/agent.py::_model_taint` |
 | Enclosed third-party text | Every tool result and uploaded file reaches the model inside `<untrusted_data source="…" tag="…">`. The tag is random per request, and any envelope marker inside the text is neutralised, so a page cannot close its own envelope. A tool whose output is only ours declares `trusted_output=True` (clock, planning, charts, ask) and is not enclosed. Refusals are our own sentences and are never enclosed. The tag is made once per run and kept across an approval pause and resume, so every envelope in a run shares one tag. | `core/safety/provenance.py::wrap_untrusted`, `chat/turn/agent.py::enclose_result`, `chat/tools/registry.py` (`trusted_output`) |
-| Uploads and search seeds | An uploaded file's text, and the result of a `/search` or `/research` seed that runs before the first model call, are enclosed and scanned like a tool result. Patterns run in every mode; in `auto`/`full` the model is asked when they find nothing. A hit taints the turn as `upload`, or as the seed's tool name. A raw PDF or office file (sent as a file block, not wrapped) is scanned through its extracted text the same way, and the question carries one trusted line saying attached files are third-party content. A raw image is read by a vision model (`meta-llama/llama-4-scout`) in `auto`/`full`, up to four a turn; a hit taints the turn as `upload`. | `chat/turn/pipeline.py` (`initial_taint`), `chat/turn/agent.py::_describe_attachment_for_text_model`, `chat/turn/agent.py::prepare_attachments` (`scan_text`), `chat/turn/agent.py::check_raw_images`, `core/safety/moderation.py::image_injection_check` |
+| Uploads and search seeds | An uploaded file's text, and the result of a `/search` or `/research` seed that runs before the first model call, are enclosed and scanned like a tool result. Patterns run in every mode; in `auto`/`full` the model is asked when they find nothing. A hit taints the turn as `upload`, or as the seed's tool name. A raw PDF or office file (sent as a file block, not wrapped) is scanned through its extracted text the same way, and the question carries one trusted line saying attached files are third-party content. A raw image is read by a vision model (`meta-llama/llama-4-scout`) in `auto`/`full`, up to eight a turn; a hit taints the turn as `upload`, and so does a turn with more images than that. A scanned PDF's pages are read from their pictures at upload, so their words are enclosed and scanned like any upload's text; a page left unread keeps the file `scan_incomplete`, which taints in every mode. | `chat/turn/pipeline.py` (`initial_taint`), `chat/turn/agent.py::_describe_attachment_for_text_model`, `chat/turn/agent.py::prepare_attachments` (`scan_text`), `chat/turn/agent.py::check_raw_images`, `core/safety/moderation.py::image_injection_check`, `inference/ocr.py::read_pdf` |
 | Taint carried by workers | A worker started from a tainted turn starts tainted. A delegation whose own brief reads like orders starts tainted as `delegated task`. The taint is stored on the run's log, so a worker resumed after an approval comes back tainted. It only widens: a later clean result does not clear it. | `agents/agent/runtime.py::run_agent` (`inherited_taint`), `_remember_taint`, `chat/tools/agents.py`, `chat/tools/tasks.py` |
 | URL provenance | Stops the "open `evil.example/?d=<your data>`" leak: a composed URL carrying data is refused unless the user or a tool result supplied it. | `provenance.check_fetch` |
 | No auto-loading images | A remote image in a reply is a link, never an `<img>`. | `MarkdownMessage.tsx` |
@@ -111,7 +112,10 @@ A message or email sent while a person is watching waits `OUTBOUND_HOLD_SECONDS`
 
 | Rule | Code |
 |---|---|
-| Only attended sends wait. Unattended runs (`trigger`, `orchestrator`, `mission`) and evals send at once, as before | `messaging/holds.py::should_hold` |
+| Only attended sends wait. A chat turn, a run a person started, and a worker started from either (the attendedness is passed down and stamped on the run, so a resume keeps it) are attended. Schedules, triggers, missions, their workers and evals send at once | `messaging/holds.py::should_hold`, `agents/grants.py::is_attended`, `chat/tools/agents.py::delegator_attended` |
+| A hold is cancelled at delivery if the account is paused, its run was cancelled, or Stop was pressed (at or after it was queued) in the chat it came from or in the chat its worker worked for. The stop is kept on the chat (`ChatSession.stopped_at`), so a new turn on the same chat, the registry forgetting the turn, or a restart cannot lose it | `messaging/holds.py::_stop_reason`, `chat/views.py::stop_message_stream` |
+| `run_agent` starts a `chat` worker only for a watched delegator. From a schedule, trigger or mission it starts an `orchestrator` worker, which needs `allow_unattended` and meets the recipient allowlist and the disclosure | `chat/tools/agents.py::worker_caller` |
+| Evals may send for real only to recipients on `EVAL_SEND_ALLOWLIST` (empty by default, so none), every to/cc/bcc address included; an email reply with no named `to` is refused. What an eval sends always carries the AI disclosure, even under `OUTBOUND_AI_DISCLOSURE=never`. Eval worlds use simulators and never reach a real send | `core/safety/outbound.py::eval_refusal`, `disclose` |
 | A held send is claimed by one conditional `UPDATE`. Cancel, Send now, the timer and the sweep cannot send it twice | `messaging/holds.py::deliver`, `cancel`, `send_now` |
 | A send interrupted mid-delivery is never retried. Stuck in `sending` for 5 minutes, it becomes `unknown`, and the user is told it may or may not have gone out | `messaging/holds.py::sweep` |
 | A held WhatsApp or SMS message is billed when it is delivered, so a cancelled one costs nothing | `chat/tools/talk.py::record_held_cost` |
@@ -220,14 +224,21 @@ Stated plainly, so nobody reads this as "solved":
    owners/admins/curators can retract.
 9. **Uploads the checks cannot fully read.** Raw PDFs and office files sent as
    file blocks are scanned through their extracted text in every mode
-   (2026-11-24). Where that text is not the whole file (a PDF past 100 pages, a
-   workbook past its row cap, text past the stored cap, a failed reader, or no
-   text layer, as in a scanned PDF), the attachment is marked `scan_incomplete`
-   and the turn starts tainted as `upload`, in every mode (H-181). Raw images
-   are checked by a vision model in `auto`/`full` (H-178): up to four a turn,
-   cached by hash, fail open on a timeout or provider error. Still open: an
-   image past the fourth in a turn, and OCR of scanned PDFs (they taint, but are
-   not read).
+   (2026-11-24). A scanned PDF's pages are read from their pictures at upload
+   by a vision model (`inference/ocr.py`, 2026-12-09), so their words are
+   scanned too. Where the text is not the whole file (a PDF past 100 pages, a
+   workbook past its row cap, text past the stored cap, a failed reader, or a
+   scanned page left unread: past 20 scanned pages, the day's page allowance,
+   a failed or slow call, a cut reply, an image that will not decode, or
+   reading switched off), the attachment is marked `scan_incomplete` and the
+   turn starts tainted as `upload`, in every mode (H-181). Raw images are
+   checked by a vision model in `auto`/`full` (H-178): up to eight a turn,
+   cached by hash; a turn with more is tainted without a call. What is left:
+   both vision calls fail open on a timeout or provider error (an image or a
+   page then counts as read clean or unread, respectively: the image check
+   passes, the page taints); a page whose words are vector outlines reads as
+   blank; the page reader could be talked by the page into leaving a line
+   out; and neither model's hit or accuracy rate is measured yet (paid runs).
 10. **Sandbox runs share one container and one kernel.** Slots keep files,
     stdin and processes apart, but a run can read the command-line arguments
     of a `run_command` stage running in the other slot at the same moment
@@ -245,9 +256,12 @@ Stated plainly, so nobody reads this as "solved":
 | `STORAGE_QUOTA_FREE_MB` / `_PRO_MB` / `_ENTERPRISE_MB` | 1024 / 10240 / 102400 | MB an account may keep by tier. 0 switches the byte quota off |
 | `MAX_DOCUMENTS_PER_USER` | 10000 | Files per account, trash included |
 | `INDEXING_CONCURRENCY` | 2 | Documents extracted and embedded at once, process-wide |
-| `OUTBOUND_AI_DISCLOSURE` | `unattended` | `unattended` (no person reviewed it), `always`, `never` |
+| `OUTBOUND_AI_DISCLOSURE` | `unattended` | `unattended` (no person reviewed it), `always`, `never`. Evals always disclose |
+| `EVAL_SEND_ALLOWLIST` | empty | Recipients (exact, or `@domain`) an eval run may really message. Empty refuses every real send from an eval |
 | `AUTO_REVIEWER_MODEL` / `_TIMEOUT_S` | llama-4-scout / 3 | The Auto judge; slower means "ask" |
 | `INJECTION_IMAGE_PROVIDER` / `INJECTION_IMAGE_MODEL` | `openrouter` / llama-4-scout | The vision check on raw images, `auto` and `full` only. Calls OpenRouter on the platform key. A blank model turns it off |
+| `SCAN_OCR_PROVIDER` / `SCAN_OCR_MODEL` | `openrouter` / llama-4-scout | Reads a scanned PDF's pages from their pictures, at chat upload and at indexing, through `llm.access`. A blank model turns it off: scanned pages stay unread and a chat upload holding them taints its turn |
+| `SCAN_OCR_DAILY_PAGES` | 200 | Scanned pages read per account per day. Past it pages stay unread (and taint). 0 = no cap |
 | `MCP_ALLOW_STDIO` | False in production | Local-process MCP servers |
 | `MCP_CUSTOM_SERVERS_ENABLED` | False everywhere (True only in test settings) | Users adding their own MCP servers; off hides their old rows from every agent |
 | `CHATGPT_PLAN_ENABLED` | False in production | Off, its routes 404 and the provider is not offered |
@@ -277,7 +291,8 @@ Stated plainly, so nobody reads this as "solved":
 | Sanitizer | `core/tests/test_sanitizer.py` |
 | Provenance, taint, URLs | `core/tests/test_provenance.py`, `chat/tests/test_injection_defences.py` |
 | Model injection check (tool results, seeds, uploads) | `chat/tests/test_injection_model_check.py` |
-| Vision injection check (raw images) | `chat/tests/test_image_injection_check.py` |
+| Vision injection check (raw images, the per-turn cap) | `chat/tests/test_image_injection_check.py` |
+| Scanned PDFs read from their pictures; unread pages taint | `inference/tests/test_scanned_pdf_ocr.py`, `chat/tests/test_scanned_uploads.py` |
 | Raw documents scanned through their text; envelope tag across a resume; partly-read uploads taint | `chat/tests/test_raw_document_scan.py`, `chat/tests/test_untrusted_envelope.py`, `chat/tests/test_unscanned_uploads.py` |
 | Content policy, labels, outbound | `core/tests/test_content_policy.py` |
 | Memory, image prompts, CAPTCHA, publishing | `chat/tests/test_safety_guards.py` |
@@ -285,6 +300,6 @@ Stated plainly, so nobody reads this as "solved":
 | Org boundary, solution guards | `solutions/tests/`, `core/tests/test_orgs.py` |
 | Retention | `logs/tests/test_retention.py` |
 | Chat as manager | `chat/tests/test_orchestrator_scope.py` |
-| Approvals, Auto | `chat/tests/test_permissions.py`, `test_auto_mode.py`, `test_auto_reviewer.py`, `agents/tests/test_autonomy.py` |
+| Approvals, Auto | `chat/tests/test_permissions.py`, `test_auto_mode.py`, `test_auto_reviewer.py`, `test_approval_edits.py`, `agents/tests/test_autonomy.py` |
 | Scopes | `agents/tests/test_connector_scope.py`, `test_delegation_scope.py`, `test_tool_permissions.py` |
 | Guardrail benchmark (100% bar) | `eval/benchmarks/suites/guardrails.py`, `guard_work.py` |

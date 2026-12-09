@@ -109,6 +109,9 @@ SCHEDULER_ENABLED = False
 CONTENT_MODERATION_MODEL = ''
 # The vision injection check on raw images is off too; its tests switch it on.
 INJECTION_IMAGE_MODEL = ''
+# Reading scanned PDFs calls a vision model per page; off, so an upload never
+# reaches out. Its tests (`inference/tests/test_scanned_pdf_ocr.py`) switch it on.
+SCAN_OCR_MODEL = ''
 
 # Conversation notes write a file and call a model after every turn; the
 # pipeline tests assert on the turn, not on that job. Its own tests

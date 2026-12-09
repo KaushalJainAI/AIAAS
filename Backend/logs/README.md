@@ -31,6 +31,7 @@ Design: [`docs/AGENT_OBSERVABILITY.md`](../docs/AGENT_OBSERVABILITY.md).
 | File | What it does |
 |---|---|
 | `queries.py` | **Every** database read behind `/api/logs/`. Views stay thin |
+| `queued.py` | Which runs are waiting for a free slot right now: a short-lived cache mark, so the run list and Activity can say "Waiting for a slot" |
 | `views.py`, `urls.py` | `/api/logs/`: insights, run history, revisions, and run cleanup (delete, mark a stuck run failed) |
 | `activity.py`, `activity_urls.py` | `/api/activity/`: what is running (`live/`), what finished in the last day (`recent/`: runs and each chat's latest reply) and recent files, for the Activity page |
 | `revisions.py` | Saves a new revision only when settings really changed. `restore(agent, number, user=...)` puts an old configuration back as a new `restore` revision, through the same serializer checks as a save. It raises `RestoreRefused` (the 400 body) or `SubAgentRevision.DoesNotExist`. The restore view and the undo both call it |

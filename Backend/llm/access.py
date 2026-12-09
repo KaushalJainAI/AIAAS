@@ -589,6 +589,23 @@ class _Request:
     config: dict[str, Any]
 
 
+def cache_key_for(conversation: Any) -> str | None:
+    """The opaque key that names one conversation to a provider's prompt cache.
+
+    A hash, never the id itself: the key leaves for a third party on every
+    call, and a session id is ours. Stable for the conversation's life, so
+    every call in it (every pass, every turn) carries the same key and the
+    provider can keep it on the upstream that already holds its prefix.
+    None for no conversation, which sends no key at all.
+    """
+    if conversation in (None, ""):
+        return None
+    import hashlib
+
+    digest = hashlib.sha256(f"aiaas-prompt-cache:{conversation}".encode()).hexdigest()
+    return f"c-{digest[:32]}"
+
+
 async def _build_request(
     *,
     provider: str,
@@ -603,6 +620,7 @@ async def _build_request(
     history: list[dict] | None,
     attachments: list | None,
     tool_choice: str | None = None,
+    cache_key: str | None = None,
 ) -> _Request:
     """Resolve routing + credentials and assemble the handler config."""
     from .handlers.registry import get_registry
@@ -684,6 +702,10 @@ async def _build_request(
         # identical on a pass that must answer rather than call a tool.
         if tool_choice:
             config["tool_choice"] = tool_choice
+    if cache_key:
+        # Sent only by handlers that declare a field for it
+        # (`OpenAICompatibleLLMNode.cache_key_field`); the rest ignore it.
+        config["cache_key"] = cache_key
 
     return _Request(node_type=node_type, config=config)
 
@@ -835,6 +857,8 @@ async def complete(
     attachments: list | None = None,
     #: "none": offer the tools but forbid calling one (see `_build_request`).
     tool_choice: str | None = None,
+    #: Names the conversation to the provider's prompt cache (`cache_key_for`).
+    cache_key: str | None = None,
 ) -> Completion:
     """
     Run one non-streaming completion.
@@ -849,7 +873,7 @@ async def complete(
         provider=provider, model=model, prompt=prompt,
         system_message=system_message, user_id=user_id, temperature=temperature,
         max_tokens=max_tokens, effort=effort, tools=tools, history=history,
-        attachments=attachments, tool_choice=tool_choice,
+        attachments=attachments, tool_choice=tool_choice, cache_key=cache_key,
     )
     handler = get_registry().get_handler(request.node_type)
     result = await handler.execute({}, request.config, _execution_context(user_id))
@@ -912,6 +936,8 @@ async def stream(
     attachments: list | None = None,
     #: "none": offer the tools but forbid calling one (see `_build_request`).
     tool_choice: str | None = None,
+    #: Names the conversation to the provider's prompt cache (`cache_key_for`).
+    cache_key: str | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """
     Yield raw provider chunks: `{"type": "content"|"thinking"|"tool_calls"|
@@ -925,7 +951,7 @@ async def stream(
         provider=provider, model=model, prompt=prompt,
         system_message=system_message, user_id=user_id, temperature=temperature,
         max_tokens=max_tokens, effort=effort, tools=tools, history=history,
-        attachments=attachments, tool_choice=tool_choice,
+        attachments=attachments, tool_choice=tool_choice, cache_key=cache_key,
     )
     handler = get_registry().get_handler(request.node_type)
     metered = bool(request.config.get("api_key_override"))
@@ -1033,6 +1059,16 @@ class StreamAccumulator:
         how `credits_used` and `tokens_used` came to say different things.
         """
         return self.usage.total
+
+    def partial_calls(self) -> list[tuple[int, str | None, str, str]]:
+        """The tool calls streamed so far, as `(index, id, name, raw arguments)`
+        in index order. A call is still being written until a higher index has
+        begun or its arguments close as a JSON object; the caller decides which
+        (`chat/turn/speculation.py`)."""
+        return [
+            (index, slot["id"], slot["function"]["name"], slot["function"]["arguments"])
+            for index, slot in sorted(self._partial_calls.items())
+        ]
 
     @property
     def has_tool_calls(self) -> bool:

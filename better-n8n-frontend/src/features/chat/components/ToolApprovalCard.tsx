@@ -5,13 +5,15 @@
  * It leads with what is about to happen (a sentence written by the backend in
  * `chat/tools/describe.py`), then the key fields, then the raw arguments
  * behind a closed disclosure. The footer answers the question: a primary
- * button labelled for the action, a quiet "Decline", and an "Applies to"
- * choice that says how far the yes reaches.
+ * button labelled for the action, a quiet "Decline", an "Applies to" choice
+ * that says how far the yes reaches, and "Edit" (B3), which swaps the fields
+ * for an editor so the person can fix the request and approve that instead.
  */
 import { useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Pencil } from 'lucide-react';
 
 import type { PendingToolCall, ToolCallDetail } from '../hooks/useChatStream';
+import ArgumentsEditor from '@/components/content/ArgumentsEditor';
 import { cn } from '@/lib/utils';
 
 /** How long an approval lasts: this call, this conversation, or for good. */
@@ -84,9 +86,15 @@ interface ToolApprovalCardProps {
   /**
    * `scope` is how far the yes reaches. `match` is passed only when the person
    * chose "this recipient, this chat"; with no match the call is exactly
-   * `onApprove(callId, scope)`.
+   * `onApprove(callId, scope)`. `edited` is passed only when the person
+   * changed the request in the editor, always with scope `once`.
    */
-  onApprove: (callId: string, scope: ApprovalScope, match?: ApprovalMatch) => void;
+  onApprove: (
+    callId: string,
+    scope: ApprovalScope,
+    match?: ApprovalMatch,
+    edited?: Record<string, unknown>,
+  ) => void;
   onDeny: (callId: string) => void;
 }
 
@@ -127,6 +135,12 @@ export default function ToolApprovalCard({ call, onApprove, onDeny }: ToolApprov
     }
   };
 
+  // Editing belongs to one call too: a new call opens closed. Not offered for
+  // a worker's request, whose answer is a decision rather than arguments.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = editingId === call.call_id && !worker;
+  const approveLabel = detail?.action_label || 'Approve';
+
   return (
     <section
       aria-label="Waiting for your approval"
@@ -143,6 +157,19 @@ export default function ToolApprovalCard({ call, onApprove, onDeny }: ToolApprov
       </div>
 
       <div className="space-y-3 px-3.5 py-3">
+        {editing ? (
+          <ArgumentsEditor
+            key={call.call_id}
+            args={call.args ?? {}}
+            approveLabel={approveLabel}
+            onApprove={(edited) => {
+              if (edited) onApprove(call.call_id, 'once', undefined, edited);
+              else onApprove(call.call_id, 'once');
+            }}
+            onCancel={() => setEditingId(null)}
+          />
+        ) : (
+        <>
         <div className="space-y-1">
           <h3 className="text-sm font-semibold text-foreground">
             {detail?.title ?? 'Permission required'}
@@ -188,15 +215,18 @@ export default function ToolApprovalCard({ call, onApprove, onDeny }: ToolApprov
             </pre>
           </div>
         </details>
+        </>
+        )}
       </div>
 
+      {!editing && (
       <div className="flex flex-wrap items-center gap-2 border-t border-border px-3.5 py-2.5">
         <button
           type="button"
           onClick={approve}
           className="h-9 rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
         >
-          {detail?.action_label || 'Approve'}
+          {approveLabel}
         </button>
         <button
           type="button"
@@ -205,6 +235,16 @@ export default function ToolApprovalCard({ call, onApprove, onDeny }: ToolApprov
         >
           Decline
         </button>
+        {!worker && Object.keys(call.args ?? {}).length > 0 && (
+          <button
+            type="button"
+            onClick={() => setEditingId(call.call_id)}
+            className="flex h-9 items-center gap-1.5 rounded-md px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            Edit
+          </button>
+        )}
         <label className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
           Applies to
           <select
@@ -221,6 +261,7 @@ export default function ToolApprovalCard({ call, onApprove, onDeny }: ToolApprov
           </select>
         </label>
       </div>
+      )}
     </section>
   );
 }

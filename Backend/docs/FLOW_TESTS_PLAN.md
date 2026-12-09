@@ -1,0 +1,90 @@
+# Filmed flow tests
+
+Status: proposed 2026-12-09. Nothing built.
+
+## Why
+
+The biggest weakness in the 2026-12-09 review: many features are **built but
+never seen working**. Unit tests pass, then nobody opens a browser. This plan
+makes "done" mean "here is a video of the flow working, from CI". The idea comes
+from `learning/17_learnings_from_examsetu.md` §1.
+
+## What exists
+
+- `better-n8n-frontend/playwright.config.ts`: `video: 'retain-on-failure'`,
+  a `webServer` block, and `E2E_NO_SERVER` to point at a running server.
+- `tests/e2e/`: 10 specs (auth, landing, connections, connector cards, key
+  balance, code page, and `live/` specs that call a real model).
+- `tests/demo/agents-walkthrough.spec.ts` with its own config: the demo video.
+- The frontend CI (`.github/workflows/frontend.yml`) runs tsc, lint, vitest,
+  the integration tests and the build. **It does not run Playwright.**
+
+## Goal
+
+One spec per user flow, at a phone size and a desktop size, every run filmed,
+run in CI on every pull request, videos kept as CI artifacts. Known bugs are
+written as `test.fail()` so they are recorded without breaking the build.
+
+## Phases
+
+### Phase 1: a mock backend for flows
+
+Flows must not call a paid model or need a seeded database in CI.
+- Choose one of: (a) MSW handlers in the browser, (b) a Django test server
+  with the model scripted at the wire (`llm/testing.py`) and a seed command.
+  **Recommendation: (b)**, because it tests the real backend and the real SSE
+  stream; (a) only tests the frontend against our guess of the backend.
+- Add `manage.py seed_e2e` (or extend `scripts/seed_demo.py`): one user per
+  role, two agents, one pending approval, one finished run, one file. Dates
+  relative to today.
+- Add a scripted-model mode the e2e server starts with (a setting read only
+  under `settings/test.py`, never in deployment), so a chat turn returns a
+  fixed reply and a fixed tool call.
+
+### Phase 2: the flow specs
+
+One file per flow in `tests/e2e/flows/`, each named for what a person does:
+1. Sign in and land on chat.
+2. Send a chat message and see the streamed answer.
+3. Approve a tool call; edit a tool call before approving it (B3, H-194).
+4. See the live turn cost and the cost breakdown (B12, H-194).
+5. Run an agent and watch it in Activity, including "Waiting for a slot".
+6. Undo a reply's change (H-171..H-173).
+7. Stop a turn while a send is held; the send is cancelled (H-192).
+8. Upload a scanned PDF and see it read (H-193; the vision call is scripted).
+9. Open a file in the side pane; open a deck in Slides.
+10. Create an agent from a template and save it.
+
+### Phase 3: two viewports and filming
+
+- Two Playwright projects: phone (390×844) and desktop (1280×800).
+- `video: 'on'` for the `flows` project only (the other specs keep
+  `retain-on-failure`).
+- `slowMo` of about 250 ms when `E2E_FILM=1`, so a person can follow the video.
+- A small reporter that writes `BUGS.md` for the run: each `test.fail()` and
+  each failure, with steps, expected, actual and the video file name.
+
+### Phase 4: CI
+
+- A `flows` job in `frontend.yml`: start the backend with the seed and the
+  scripted model, run the flows, upload `test-results/` and `BUGS.md` as
+  artifacts (kept 14 days). Never commit videos.
+- It must pass on every pull request. A flaky test is fixed or marked, never
+  retried silently.
+
+### Phase 5: the phone app
+
+Later, the same flow names on the React Native app (Maestro or Detox). Out of
+scope until the app has run on a device once (`MOBILE_APP_PLAN.md`).
+
+## Rules
+
+- No paid model calls in CI. The `live/` specs stay manual and need the owner's
+  go-ahead.
+- One flow per file; a flow's name is what a person does, not a component name.
+- A known bug is `test.fail()` with a link to its OPEN_WORK line.
+
+## Done when
+
+All 10 flows pass in CI at both sizes, the videos are attached to the run, and
+OPEN_WORK's "Built, not yet checked" lines that these flows cover are removed.
