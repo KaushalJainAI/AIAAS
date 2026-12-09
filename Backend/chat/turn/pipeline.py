@@ -1256,9 +1256,11 @@ async def run_chat_turn(
     if turn.initial_taint is None and provenance.instruction_shaped(seed_text):
         turn = replace(turn, initial_taint=_INTENT_SEED_TOOL[intent][0])
     # The model check behind the patterns, for the third-party input that enters
-    # before `tools_node` ever runs: the seed, the upload's text and the raw
-    # images (a vision check, `agent.check_raw_images`). Only in auto/full, as in
-    # `tools_node`: ask/review already ask before anything sensitive.
+    # before `tools_node` ever runs: the seed, the upload's text (a scanned PDF's
+    # included: its pages were read from their pictures at upload) and the raw
+    # images (a vision check, `agent.check_raw_images`, which also taints a turn
+    # with more images than it reads). Only in auto/full, as in `tools_node`:
+    # ask/review already ask before anything sensitive.
     if turn.initial_taint is None and session_autonomy in ("auto", "full"):
         from core.safety import moderation
 

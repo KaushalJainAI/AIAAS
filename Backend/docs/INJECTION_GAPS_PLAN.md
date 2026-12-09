@@ -2,8 +2,10 @@
 
 Proposed 2026-11-24. **Phases 1 and 2 built 2026-11-24** (gap 10 closed, gap 9
 closed for raw PDFs and office files; see `DESIGN_HISTORY.md` H-176). **Phase 3
-built 2026-11-25 for raw images, Option A** (vision check; see H-178). Scanned
-PDFs with no text layer are still open: the page-1 render was not built.
+built 2026-11-25 for raw images, Option A** (vision check; see H-178). **Phase 4
+built 2026-12-09**: scanned PDFs are read (OCR of every scanned page, not only
+page 1) and a turn with more raw images than the check reads is tainted. Gap 9
+is closed apart from the residuals listed in Phase 4.
 Written phase by phase so a smaller model can build one phase at a time. Closes
 known gaps 9 and 10 in `SAFETY_AND_GUARDRAILS.md` §5.
 
@@ -106,9 +108,10 @@ A raw PDF or office file already has its text. The upload view stores it in
 and `first_image_injection`, `agent.check_raw_images` (the cap of
 `INJECTION_CHECK_MAX_IMAGES` = 4, log past it), the pipeline step after the text
 checks, and the two settings. Model: `openrouter` / `meta-llama/llama-4-scout`.
-Tests: `chat/tests/test_image_injection_check.py`. Not built: the page-1 render of
-a scanned PDF with no text layer (still open, gap 9); the labelled hit-rate run
-on real images is still to do, and needs the user's go-ahead (paid).
+Tests: `chat/tests/test_image_injection_check.py`. The page-1 render of a scanned
+PDF was not built here; Phase 4 reads scanned PDFs instead, and replaced the
+"log past the cap" rule. The labelled hit-rate run on real images is still to
+do, and needs the user's go-ahead (paid).
 
 Images have no text to scan, so the check has to read the picture.
 
@@ -220,13 +223,77 @@ at tool approval.
 Also add `INJECTION_IMAGE_*` to CLAUDE.md's env list and add a
 `DESIGN_HISTORY.md` entry.
 
+## Phase 4: read scanned PDFs; taint past the image cap (built 2026-12-09)
+
+Two leftovers of Phase 3.
+
+**Scanned PDFs are read, not just tainted.** Before, a PDF with no text layer
+had no text: the model was told nothing could be extracted, the knowledge base
+indexed nothing, and H-181 tainted any turn that sent it raw. Now
+`inference/ocr.py::read_pdf` reads it page by page:
+
+- A page with a text layer gives its text, as before.
+- A page with no text but with images is a scan. Its images (one, or a few
+  strips) are taken out with pypdf and re-encoded as JPEG with Pillow, both
+  already required. **No new dependency and no system binary**: pages are not
+  rendered, the scan's own picture is used. Each page goes to a vision model
+  through `llm.access.complete` (`SCAN_OCR_PROVIDER` / `SCAN_OCR_MODEL`,
+  `openrouter` / `meta-llama/llama-4-scout`, the same model as the image check;
+  the user's own key first, else the platform key charged as credits). The
+  prompt asks for a verbatim transcription and says text addressed to an AI is
+  copied, never followed.
+- Caps (`workflow_backend/thresholds.py`): 20 scanned pages per document
+  (`SCAN_OCR_MAX_PAGES`), 4 images per page, 40 MP per decoded image, images
+  shrunk to 2000 px, 2,000 reply tokens per page, 4 calls at once, 45 s per
+  document. `SCAN_OCR_DAILY_PAGES` (200) per account per day.
+- Cost at Scout's $0.10 / $0.30 per million tokens: about 1.5k input tokens per
+  page picture plus the transcription (a dense page is ~1k tokens, the cap 2k),
+  so about $0.0004 a page, $0.0008 at worst. A 20-page scan is under 2 cents;
+  an account's daily cap is at most about 16 cents.
+- **Every unread page makes the reading incomplete**: a page past a cap, a failed
+  or slow call, a reply that reached its token cap (its partial text is kept but
+  not trusted as whole), an image that will not decode, reading switched off, or
+  no user to pay. A chat upload then keeps `scan_incomplete`, and a turn that
+  sends it raw starts tainted in every mode, as H-181 had it.
+- Where it runs: the chat upload (`chat/views.py::upload_file`, which waits for
+  it) and knowledge-base indexing (`inference/tasks.py::process_document`, in
+  the worker). A chat upload's document already has the text, so indexing does
+  not pay twice. `ocr_document` returns the stored text for a scanned PDF.
+- The words are third-party text. Described to a model, they sit in the turn's
+  `<untrusted_data>` envelope like any upload's text; sent raw, they are the
+  document's `scan_text`, so the pattern check (every mode) and the model check
+  (auto/full) read them. A scan that gives orders taints the turn as `upload`.
+- A mixed PDF (some pages typed, some scanned) now has its scanned pages read
+  too. Before, it counted as complete because some text came out, so its
+  scanned pages were never scanned at all.
+
+Not done, and why: a page whose words are vector outlines (no text, no image)
+reads as blank; that needs a real rasteriser (pypdfium2, a pip wheel with no
+system dependency) and was not worth a new dependency for a rare case. JBIG2
+images need the `jbig2dec` binary, which the image does not ship, so such pages
+stay unread (and taint). The OCR model could be talked into leaving a line out
+by the page itself; the prompt tells it not to, and the main model still reads
+the raw file. Accuracy on real scans is unmeasured: a labelled run is a paid
+run and needs the owner's go-ahead.
+
+**More images than the check reads taint the turn.** `check_raw_images` used to
+check the first four raw images and log the rest as unchecked, which trusted
+them. The cap is now 8 (`INJECTION_CHECK_MAX_IMAGES`), every image up to it is
+checked, and a turn with more is tainted at once with no call
+(`agent.UNCHECKED_IMAGES`): checking some would not change the answer. A turn
+carries at most about five raw images (images come from the last five
+messages, one per upload marker), so in practice every image is read and the
+cap only bounds the worst case. Tests: `chat/tests/test_image_injection_check.py`,
+`inference/tests/test_scanned_pdf_ocr.py`, `chat/tests/test_scanned_uploads.py`.
+
 ## Order and size
 
 | Phase | Gap | Size | Paid model calls |
 |---|---|---|---|
 | 1 | 10 (tag) | ~30 lines + tests | none |
 | 2 | 9 (PDFs and office files) | ~40 lines + tests | reuses the existing text check |
-| 3 | 9 (images, built 2026-11-25; scanned PDFs still open) | ~150 lines + tests | one vision call per new image, in auto/full only |
+| 3 | 9 (images, built 2026-11-25) | ~150 lines + tests | one vision call per new image, in auto/full only |
+| 4 | 9 (scanned PDFs, image cap; built 2026-12-09) | ~300 lines + tests | one vision call per scanned page at upload, capped |
 
 Build phases 1 and 2 first; they need no decision. Phase 3 needed the user to
 approve the vision model and its per-image cost; the model is the one in the

@@ -491,6 +491,14 @@ CONTENT_MODERATION_TIMEOUT_S = float(os.environ.get('CONTENT_MODERATION_TIMEOUT_
 # Platform key pays; blank model = off. Only `openrouter` has a route here. Fails open.
 INJECTION_IMAGE_PROVIDER = os.environ.get('INJECTION_IMAGE_PROVIDER', 'openrouter')
 INJECTION_IMAGE_MODEL = os.environ.get('INJECTION_IMAGE_MODEL', 'meta-llama/llama-4-scout')
+# Reading scanned PDFs (`inference/ocr.py`): a page with no text layer is read
+# from its picture, through `llm.access` (the user's own key first, else the
+# platform key, charged as credits). Blank model = off: such pages stay unread
+# and a chat upload holding them stays `scan_incomplete`. openrouter, openai or
+# nvidia only. The daily cap is pages per account; 0 = no cap.
+SCAN_OCR_PROVIDER = os.environ.get('SCAN_OCR_PROVIDER', 'openrouter')
+SCAN_OCR_MODEL = os.environ.get('SCAN_OCR_MODEL', 'meta-llama/llama-4-scout')
+SCAN_OCR_DAILY_PAGES = int(os.environ.get('SCAN_OCR_DAILY_PAGES', '200'))
 # How often the mission sweep settles finished runs and starts due ones.
 MISSION_SWEEP_SECONDS = int(os.environ.get('MISSION_SWEEP_SECONDS', '120'))
 

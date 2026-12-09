@@ -588,9 +588,33 @@ INJECTION_CHECK_CONCURRENCY = 4
 #: Verdicts kept in memory, least recently used out first.
 INJECTION_CHECK_CACHE_ENTRIES = 512
 #: Raw images a turn sends to the vision injection check
-#: (`moderation.image_injection_check`). The first ones in the turn are checked;
-#: the rest are not, and the turn logs it.
-INJECTION_CHECK_MAX_IMAGES = 4
+#: (`moderation.image_injection_check`). A turn with more raw images than this
+#: is tainted without any call (`chat/turn/agent.py::check_raw_images`): an image
+#: nothing read is not trusted. A turn carries at most about five (images come
+#: from the last five messages, one per upload marker, `history._ATTACHMENT_LOOKBACK`),
+#: so in practice every raw image is read and the cap bounds the worst case.
+INJECTION_CHECK_MAX_IMAGES = 8
+
+# ==================== Scanned PDFs (inference/ocr.py) ====================
+# A page with no text layer is read from its picture by a vision model. Every
+# cap here makes the reading incomplete when it bites, never silently short.
+#: Scanned pages read from one document. Past it the rest are unread.
+SCAN_OCR_MAX_PAGES = 20
+#: Images one scanned page may hold (a scan is one, sometimes a few strips).
+#: A page with more is not read: it is a figure page, not a scan.
+SCAN_OCR_MAX_IMAGES_PER_PAGE = 4
+#: Longest side of a page picture sent to the model, after shrinking.
+SCAN_OCR_IMAGE_MAX_SIDE = 2000
+#: A decoded page image larger than this is not read (a memory bound).
+SCAN_OCR_IMAGE_MAX_PIXELS = 40_000_000
+#: Reply tokens per page. A dense page is about 1,000; a reply that reaches the
+#: cap was cut, so the page counts as read in part.
+SCAN_OCR_PAGE_MAX_TOKENS = 2_000
+#: Page reads in flight at once for one document.
+SCAN_OCR_CONCURRENCY = 4
+#: Seconds the whole document may take. A chat upload waits for it, so it stays
+#: under a proxy's 60-second read timeout; pages still unread then are unread.
+SCAN_OCR_DOCUMENT_TIMEOUT_S = 45
 
 # ==================== Change log (logs/changes.py, docs/UNDO_PLAN.md §6) ====================
 #: Rows (one per touched target) one change set may hold. Past it a change is

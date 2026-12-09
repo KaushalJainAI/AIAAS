@@ -8,8 +8,9 @@ feeds it the raw images of a turn. The pipeline runs it only in auto/full, after
 the text checks found nothing, and a hit taints the turn as `upload`.
 
 These tests pin: what is sent (the picture, as a data URL, under the policy);
-the answer format; the cache by image hash; the cap of four images a turn; the
-fail-open paths; and that ask and review never call it, nor a blank model.
+the answer format; the cache by image hash; the cap on images a turn (every
+image up to it is read, and a turn past it is tainted with no call, 2026-12-09);
+the fail-open paths; and that ask and review never call it, nor a blank model.
 
 No test reaches a real model. The checker and the chat model are scripted at
 the HTTP client (`llm.testing`), so the request each one is sent is built and
@@ -35,6 +36,7 @@ from chat.turn.agent import check_raw_images
 from chat.turn.pipeline import TurnRequest, run_chat_turn
 from core.safety import moderation
 from llm.testing import always, fail, hang, provider_error, scripted_model, text
+from workflow_backend import thresholds
 
 User = get_user_model()
 
@@ -263,17 +265,32 @@ class CheckRawImagesTests(_Media, SimpleTestCase):
         self.assertIn(_encoded(HIT_PICTURE), _sent_picture(model.requests[1]))
         self.assertTrue(_sent_picture(model.requests[0]).startswith("data:image/png;base64,"))
 
-    def test_only_the_first_four_images_are_checked(self):
+    def test_every_image_up_to_the_cap_is_checked(self):
         model = self.enterContext(scripted_model(always(lambda _r: text("no"))))
+        cap = thresholds.INJECTION_CHECK_MAX_IMAGES
         images = [_image(self.media, f"p{i}.png", _picture(f"page {i}".encode()))
-                  for i in range(5)]
+                  for i in range(cap)]
 
         found = self.run_check(images)
 
         self.assertIsNone(found)
-        self.assertEqual(len(model.requests), 4)
-        self.assertNotIn(_encoded(_picture(b"page 4")),
-                         "".join(_sent_picture(r) for r in model.requests))
+        self.assertEqual(len(model.requests), cap)
+        # The last one too: before 2026-12-09 the fifth image went unread.
+        self.assertIn(_encoded(_picture(f"page {cap - 1}".encode())),
+                      "".join(_sent_picture(r) for r in model.requests))
+
+    def test_past_the_cap_the_turn_is_tainted_without_a_call(self):
+        model = self.enterContext(scripted_model(always(lambda _r: text("no"))))
+        cap = thresholds.INJECTION_CHECK_MAX_IMAGES
+        images = [_image(self.media, f"p{i}.png", _picture(f"page {i}".encode()))
+                  for i in range(cap + 1)]
+
+        found = self.run_check(images)
+
+        # An image nothing read is not trusted; checking the rest would not
+        # change that, so nothing is spent.
+        self.assertEqual(found, turn_agent.UNCHECKED_IMAGES)
+        self.assertEqual(model.requests, [])
 
     def test_a_hit_on_a_later_image_is_found(self):
         self.enterContext(scripted_model(_answers_hit_for(HIT_PICTURE)))
@@ -415,6 +432,18 @@ class PipelineImageCheckTests(_Media, TestCase):
         self._run()
 
         self.assertEqual(len(self.checks()), 1)
+
+    def test_more_images_than_the_check_reads_taint_the_turn(self):
+        self.verdict = "no"
+        images = tuple(
+            _image(self.media, f"many{i}.png", _picture(f"many {i}".encode()))
+            for i in range(thresholds.INJECTION_CHECK_MAX_IMAGES + 1))
+        self.attach.return_value = (images, "", "")
+
+        turn = self._run()
+
+        self.assertEqual(turn.initial_taint, "upload")
+        self.assertEqual(self.checks(), [])
 
 
 class VisionModelPinTests(SimpleTestCase):
