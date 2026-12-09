@@ -14,7 +14,9 @@
     "test:integration": "node scripts/vitest.mjs run -c vitest.integration.config.ts",
     "test:e2e": "playwright test",
     "test:e2e:free": "playwright test --grep-invert @live",
-    "test:e2e:live": "playwright test --grep @live"
+    "test:e2e:live": "playwright test --grep @live",
+    "contract:sync": "python ../contract/sync_contract.py",
+    "contract:check": "python ../contract/sync_contract.py --check"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.3.1",
@@ -84,6 +86,7 @@
     "globals": "^17.12.0",
     "jsdom": "^30.1.0",
     "msw": "^2.15.0",
+    "openapi-typescript": "^7.13.0",
     "tailwindcss-animate": "^1.0.7",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.70.0",

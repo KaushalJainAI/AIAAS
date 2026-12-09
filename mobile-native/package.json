@@ -44,7 +44,9 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "contract:sync": "python ../contract/sync_contract.py",
+    "contract:check": "python ../contract/sync_contract.py --check"
   },
   "private": true
 }

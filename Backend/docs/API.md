@@ -44,6 +44,10 @@ called out here once.
   `password_reset 10/day` ( aggressive — see audit report).
 - **Docs** (`/api/schema/`, `/api/docs/`, `/api/redoc/`, `swagger.json`, `openapi.json`)
   are **admin-only** (`IsAdminUser`) — deliberately, so the API contract isn't public.
+  The committed contract both frontends type against is generated, not served:
+  `contract/openapi.json` plus `src/api/generated.ts` in each frontend, regenerated
+  by `python contract/sync_contract.py` in the same change as a route/serializer
+  change (CI fails on drift). See `contract/README.md` (repo root).
 - **Health**: `GET /api/health/` — public, static JSON.
 
 ## Test coverage by app (as of 2026-08-18)

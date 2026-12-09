@@ -58,6 +58,14 @@ jobs:
       - name: Import contracts
         run: lint-imports
 
+      # The committed API contract must match what the backend generates
+      # today (contract/README.md). --schema-only needs no Node; the TS
+      # copies are checked by the full local --check.
+      - name: Contract drift check
+        env:
+          DJANGO_SETTINGS_MODULE: workflow_backend.settings.test
+        run: python ../contract/sync_contract.py --check --schema-only
+
       # CI=true makes a missing provider recording fail instead of skipping
       # (llm/recorded.py).
       - name: Run tests

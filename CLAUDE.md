@@ -384,6 +384,13 @@ rule names.
 - **Pinned twins change together**: the cron wording (`lib/cron.ts` ↔
   `agents/triggers.py`), the effort ladder, the shipped default model in three places,
   and the model-id table below ↔ its test.
+- **The API contract is generated, never hand-edited**: `contract/openapi.json`
+  (drf-spectacular) and the identical TS copies at
+  `better-n8n-frontend/src/api/generated.ts` and `mobile-native/src/api/generated.ts`
+  regenerate with `python contract/sync_contract.py` (`npm run contract:sync` in
+  either frontend) in the same change as any route/serializer change — a CI step
+  fails on drift. New API code types against `generated.ts`; existing hand-written
+  types migrate when touched. See `contract/README.md`.
 - **Layers**: `Backend/.importlinter` contracts must pass; `office/` imports nothing but
   `workflow_backend.thresholds`.
 - **Frontend**: only `src/api/` calls the backend; `useSocket` is the only WebSocket
