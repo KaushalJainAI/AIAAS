@@ -99,15 +99,11 @@ def _recipients(context: Dict) -> list[str] | None:
 
 
 def _recipient_allowed(to: str, allowed: list[str]) -> bool:
-    """Exact match, or an `@domain` entry matching that email domain. An
-    allowlist that needs globbing to be useful is one nobody can audit."""
-    if to in allowed:
-        return True
-    lower = to.lower()
-    return any(
-        entry.startswith('@') and lower.endswith(entry.lower())
-        for entry in allowed
-    )
+    """Exact match, or an `@domain` entry matching that email domain. One rule
+    for every allowlist: `core/safety/outbound.py::recipient_allowed`."""
+    from core.safety.outbound import recipient_allowed
+
+    return recipient_allowed(to, allowed)
 
 
 def _unattended(context: Dict) -> bool:
@@ -400,6 +396,12 @@ async def message_send(args: Dict, context: Dict) -> str:
         if not _recipient_allowed(to, allowed):
             return json.dumps({
                 'error': f'{to} is not on this run\'s recipient allowlist.'})
+    from core.safety import outbound
+
+    # An eval reaches a real channel only for recipients on the eval allowlist.
+    refused = outbound.eval_refusal(context, [to])
+    if refused:
+        return json.dumps({'error': refused})
     refused = _check_rate(
         context, to,
         await alimit(context, 'message_send', 'maxPerRun'),
@@ -408,8 +410,6 @@ async def message_send(args: Dict, context: Dict) -> str:
         return json.dumps({'error': refused})
     # One floor across every channel and every run: content policy, a daily
     # cap per account, and an AI disclosure on unreviewed messages.
-    from core.safety import outbound
-
     refused = await sync_to_async(outbound.check)(user_id, body)
     if refused:
         return json.dumps({'error': refused})

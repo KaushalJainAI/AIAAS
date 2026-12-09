@@ -26,7 +26,7 @@ import shlex
 import time
 from typing import Any, Dict
 
-from .agents import worker_caller
+from .agents import delegator_attended, worker_caller
 from .registry import tool
 
 from workflow_backend.background import release_db
@@ -534,6 +534,9 @@ async def _launch_one(*, parent_thread, bucket, task_id, title, item, worker,
                 # A worker started from a tainted turn starts tainted too.
                 inherited_taint=context.get('tainted_by') or None,
                 change_parent_id=change_parent_id,
+                # A task of a watched chat is watched: its sends wait in the
+                # send window (`agents.grants.is_attended`).
+                attended=delegator_attended(context),
             )
             if run.awaiting_approval:
                 # Still live: the lead keeps waiting for this worker, and the

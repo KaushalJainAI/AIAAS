@@ -484,7 +484,23 @@ def worker_caller(context: Dict, default: str = "orchestrator") -> tuple[str, st
     """
     if context.get("caller") == "eval":
         return "eval", str(context.get("record_intents") or "run")
+    if default == "chat" and not delegator_attended(context):
+        # `run_agent` starts its worker as `chat`, a person's own request. A
+        # schedule, trigger or mission (or a worker of one) has no person
+        # there, so its worker is an `orchestrator` run: it needs
+        # `allow_unattended`, meets the recipient allowlist and the AI
+        # disclosure, and its sends are not held for nobody.
+        return "orchestrator", "run"
     return default, "run"
+
+
+def delegator_attended(context: Dict) -> bool:
+    """Whether a person watches the run or chat turn making this call, which
+    is what a worker it starts inherits (`agents.grants.is_attended`). A
+    context with no caller is a chat turn, as `TurnContext.caller` defaults."""
+    from agents.grants import is_attended
+
+    return is_attended(str(context.get("caller") or "chat"), context.get("attended"))
 
 
 def _agent_search_limit(args: Dict, max_results: int) -> int:
@@ -1252,6 +1268,9 @@ async def invoke_subagent(args: Dict, context: Dict) -> str:
             share_solutions=bool(context.get("share_solutions")),
             inherited_taint=inherited_taint,
             change_parent_id=change_parent_id,
+            # A worker of a watched chat is watched: its sends wait in the
+            # send window, as the chat's own would.
+            attended=delegator_attended(context),
         )
         return WorkerResult(
             index=index, task=task, answer=run.answer or "",

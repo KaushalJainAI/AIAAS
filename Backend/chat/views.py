@@ -372,6 +372,13 @@ async def stop_message_stream(request, session_id: str):
     message = None
     try:
         session = await get_session(session_id, user)
+        # The stop is written on the chat before anything else, so a send this
+        # chat (or a worker it started) queued in the send window is cancelled
+        # when its timer fires. The run registry cannot carry it: the next turn
+        # on this chat replaces the entry, and a restart empties it.
+        from django.utils import timezone
+
+        await ChatSession.objects.filter(pk=session.pk).aupdate(stopped_at=timezone.now())
         message = await persist_interrupted_answer(
             session, user, runs.partial_answer(run), runs.last_plan(run)
         )

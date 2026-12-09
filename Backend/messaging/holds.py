@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from datetime import timedelta
 
 from asgiref.sync import sync_to_async
@@ -50,13 +51,18 @@ def hold_seconds() -> int:
 
 
 def should_hold(context: dict) -> bool:
-    """True when a person is watching this send, so it waits for them to cancel."""
-    from agents.grants import UNATTENDED_CALLERS
+    """True when a person is watching this send, so it waits for them to cancel.
 
-    # Nobody watches an eval, and a held send would land after the run that
-    # asked for it had ended. Evals keep the immediate send they always had.
-    caller = context.get('caller')
-    if caller in UNATTENDED_CALLERS or caller == 'eval':
+    Watched means `agents.grants.is_attended`: a chat turn or a run a person
+    started, and a worker started from one of those (`context['attended']`,
+    passed down by the delegation tools). Schedules, triggers and missions send
+    at once. Nobody watches an eval, and a held send would land after the run
+    that asked for it had ended, so evals send at once too (they meet their own
+    recipient allowlist instead, `core/safety/outbound.py::eval_refusal`).
+    """
+    from agents.grants import is_attended
+
+    if not is_attended(str(context.get('caller') or ''), context.get('attended')):
         return False
     return hold_seconds() > 0 and bool(context.get('user_id'))
 
@@ -134,8 +140,15 @@ async def _stop_reason(row) -> str:
 
     Three things stop a hold: the account is paused (`UserProfile.paused_until`
     in the future, set by `/pause`), the agent run that queued it was
-    cancelled, or the chat turn that queued it was stopped. A run or turn that
-    ended normally is not a reason: the hold is 20 s and outlives many turns.
+    cancelled, or a chat turn was stopped after it was queued, in the chat that
+    queued it or in the chat whose worker queued it. A run or turn that ended
+    normally is not a reason: the hold is 20 s and outlives many turns.
+
+    The chat stop is read from `ChatSession.stopped_at`, which the stop route
+    writes. The in-process run registry is only a second look (it also sees a
+    hold whose insert finished just after the stop): its entry is replaced by
+    the next turn on the same chat and is gone after a restart, so on its own it
+    could lose a stop.
     """
     from core.models import UserProfile
 
@@ -144,6 +157,8 @@ async def _stop_reason(row) -> str:
         return 'Not sent: all runs are paused for this account.'
     if row.execution_id and await _run_cancelled(row.execution_id):
         return 'Not sent: the run that queued it was stopped.'
+    if await _chat_stopped_since(row):
+        return 'Not sent: the chat turn that queued it was stopped.'
     if row.chat_session_id:
         from chat.turn import runs as chat_runs
 
@@ -151,6 +166,33 @@ async def _stop_reason(row) -> str:
         if run is not None and run.user_id == row.user_id and run.status == 'stopped':
             return 'Not sent: the chat turn that queued it was stopped.'
     return ''
+
+
+def _uuid_or_none(value: str):
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+async def _chat_stopped_since(row) -> bool:
+    """True when the person pressed Stop, at or after this hold was queued, in
+    the chat it came from: the chat itself (`chat_session_id` is the chat's id
+    for a chat turn) or the chat its run worked for (`ExecutionLog.chat_session`,
+    for a worker). The owner is matched too, so nobody else's stop counts."""
+    from django.db.models import Q
+
+    from chat.models import ChatSession
+
+    where = Q()
+    if (session_id := _uuid_or_none(row.chat_session_id)) is not None:
+        where |= Q(pk=session_id)
+    if (execution_id := _uuid_or_none(row.execution_id)) is not None:
+        where |= Q(agent_runs__execution_id=execution_id)
+    if not where:
+        return False
+    return await ChatSession.objects.filter(
+        where, user_id=row.user_id, stopped_at__gte=row.created_at).aexists()
 
 
 async def _run_cancelled(execution_id: str) -> bool:

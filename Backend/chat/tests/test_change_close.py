@@ -244,6 +244,45 @@ class FinalMessageTests(ChangeCase):
         self.assertFalse(ChangeSet.objects.filter(
             chat_message_id=outcome.user_message.id, status='open').exists())
 
+    def test_a_turn_that_dies_after_the_model_answered_still_closes_its_set(self):
+        # An unusual error between the model's answer and the save of the reply
+        # (here the payer lookup) used to leave the set `open`, so the chat read
+        # as "still running" to the undo until the idle window passed.
+        async def changing_tool(name, args, context) -> str:
+            await sync_to_async(changes.record_untracked)(
+                label='Changed a thing', external=False, effect='reversible')
+            return json.dumps({'ok': True})
+
+        async def broken_payer(**_kwargs):
+            raise RuntimeError('payer lookup failed')
+
+        with patch('chat.tools.execute_tool', changing_tool), \
+                patch('llm.access.payer', broken_payer), \
+                self.assertRaises(RuntimeError):
+            self._run('change it', script=tool_then_answer(
+                'web_search', {'query': 'q'}, 'Changed it.'))
+
+        user_message = ChatMessage.objects.filter(session=self.chat, role='user').get()
+        sets = ChangeSet.objects.filter(chat_message=user_message)
+        self.assertEqual(sets.count(), 1)
+        self.assertEqual(sets.get().status, 'closed')
+
+    def test_a_turn_that_dies_before_the_model_runs_closes_its_set_too(self):
+        # A set can exist before the graph runs (a write recorded under the
+        # turn's message). A failure before `run_turn` must close it as well.
+        def seed_fails(*_args, **_kwargs):
+            message = ChatMessage.objects.filter(session=self.chat, role='user').last()
+            ChangeSet.objects.create(user=self.user, owner_kind='chat',
+                                     chat_message=message, status='open')
+            raise RuntimeError('seed failed')
+
+        with patch('chat.turn.pipeline._seed_intent_tool', sync_to_async(seed_fails)), \
+                self.assertRaises(RuntimeError):
+            self._run('hello', script=[text('Hi there.')])
+
+        self.assertFalse(ChangeSet.objects.filter(status='open').exists())
+        self.assertEqual(ChangeSet.objects.filter(status='closed').count(), 1)
+
     def test_a_turn_that_changed_nothing_has_no_changes_key(self):
         with patch('chat.tools.execute_tool', self._inert_tool):
             outcome = self._run('hello', script=[text('Hi there.')])

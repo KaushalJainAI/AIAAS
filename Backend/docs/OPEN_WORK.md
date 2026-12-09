@@ -6,7 +6,7 @@ doc. Last reviewed 2026-11-25.
 
 ## Built, not yet checked
 
-- **Undo** (built 2026-11-25, undeployed). Not checked by hand in a browser or on a phone. Open: an adapter refusal (for example the WhatsApp 24-hour window) shows about 20 seconds late as a failed hold; a chat turn that dies on an unusual error leaves its change set `open`; Google reversals, redo, code-workspace changes and calendar holds are out of scope. [UNDO_PLAN](UNDO_PLAN.md) §10.
+- **Undo** (built 2026-11-25, undeployed). Not checked by hand in a browser or on a phone. Open: an adapter refusal (for example the WhatsApp 24-hour window) shows about 20 seconds late as a failed hold; Google reversals, redo, code-workspace changes and calendar holds are out of scope. [UNDO_PLAN](UNDO_PLAN.md) §10.
 - **Preview pane and browser** (built 2026-11-17, undeployed). Not checked in a real browser. Production has no browser engine, so the browser tools stay hidden there. [PREVIEW_PANE_AND_BROWSER_PLAN](PREVIEW_PANE_AND_BROWSER_PLAN.md)
 - **Team knowledge K0–K7** (built 2026-11-11, undeployed). Not checked in a browser. [ORG_KNOWLEDGE_PLAN](ORG_KNOWLEDGE_PLAN.md)
 - **Security review fixes S1–S11** (built, undeployed). S10 is a housekeeping step for the owner. [SECURITY_REVIEW_FIX_PLAN](SECURITY_REVIEW_FIX_PLAN.md)
@@ -33,9 +33,6 @@ doc. Last reviewed 2026-11-25.
 
 ## Found in the 2026-11-25 reviews
 
-- **Evals send for real, with no AI disclosure and no allowlist,** outside the environment suites. Never held, because an eval has no one watching. A decision for the owner. [SAFETY_AND_GUARDRAILS](SAFETY_AND_GUARDRAILS.md) (send window)
-- **Workers started from chat never hold a send.** They call as `orchestrator`, which counts as unattended, so a send a person is watching goes out at once. Decide whether they should hold. [UNDO_PLAN](UNDO_PLAN.md) §11 Q2
-- **A reused session key can hide a stop.** A new chat turn on the same session key can hide an earlier stop from the hold check (`messaging/holds.py::_stop_reason`). [SAFETY_AND_GUARDRAILS](SAFETY_AND_GUARDRAILS.md) (send window)
 - **OCR of scanned PDFs.** A PDF with no text layer taints the turn but is never read. [INJECTION_GAPS_PLAN](INJECTION_GAPS_PLAN.md)
 - **Vision injection check: hit rate unmeasured.** The labelled run (clean and planted screenshots) is a paid model run and needs the owner's go-ahead. [INJECTION_GAPS_PLAN](INJECTION_GAPS_PLAN.md) Phase 3
 

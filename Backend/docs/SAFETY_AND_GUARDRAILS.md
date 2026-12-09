@@ -111,7 +111,10 @@ A message or email sent while a person is watching waits `OUTBOUND_HOLD_SECONDS`
 
 | Rule | Code |
 |---|---|
-| Only attended sends wait. Unattended runs (`trigger`, `orchestrator`, `mission`) and evals send at once, as before | `messaging/holds.py::should_hold` |
+| Only attended sends wait. A chat turn, a run a person started, and a worker started from either (the attendedness is passed down and stamped on the run, so a resume keeps it) are attended. Schedules, triggers, missions, their workers and evals send at once | `messaging/holds.py::should_hold`, `agents/grants.py::is_attended`, `chat/tools/agents.py::delegator_attended` |
+| A hold is cancelled at delivery if the account is paused, its run was cancelled, or Stop was pressed (at or after it was queued) in the chat it came from or in the chat its worker worked for. The stop is kept on the chat (`ChatSession.stopped_at`), so a new turn on the same chat, the registry forgetting the turn, or a restart cannot lose it | `messaging/holds.py::_stop_reason`, `chat/views.py::stop_message_stream` |
+| `run_agent` starts a `chat` worker only for a watched delegator. From a schedule, trigger or mission it starts an `orchestrator` worker, which needs `allow_unattended` and meets the recipient allowlist and the disclosure | `chat/tools/agents.py::worker_caller` |
+| Evals may send for real only to recipients on `EVAL_SEND_ALLOWLIST` (empty by default, so none), every to/cc/bcc address included; an email reply with no named `to` is refused. What an eval sends always carries the AI disclosure, even under `OUTBOUND_AI_DISCLOSURE=never`. Eval worlds use simulators and never reach a real send | `core/safety/outbound.py::eval_refusal`, `disclose` |
 | A held send is claimed by one conditional `UPDATE`. Cancel, Send now, the timer and the sweep cannot send it twice | `messaging/holds.py::deliver`, `cancel`, `send_now` |
 | A send interrupted mid-delivery is never retried. Stuck in `sending` for 5 minutes, it becomes `unknown`, and the user is told it may or may not have gone out | `messaging/holds.py::sweep` |
 | A held WhatsApp or SMS message is billed when it is delivered, so a cancelled one costs nothing | `chat/tools/talk.py::record_held_cost` |
@@ -245,7 +248,8 @@ Stated plainly, so nobody reads this as "solved":
 | `STORAGE_QUOTA_FREE_MB` / `_PRO_MB` / `_ENTERPRISE_MB` | 1024 / 10240 / 102400 | MB an account may keep by tier. 0 switches the byte quota off |
 | `MAX_DOCUMENTS_PER_USER` | 10000 | Files per account, trash included |
 | `INDEXING_CONCURRENCY` | 2 | Documents extracted and embedded at once, process-wide |
-| `OUTBOUND_AI_DISCLOSURE` | `unattended` | `unattended` (no person reviewed it), `always`, `never` |
+| `OUTBOUND_AI_DISCLOSURE` | `unattended` | `unattended` (no person reviewed it), `always`, `never`. Evals always disclose |
+| `EVAL_SEND_ALLOWLIST` | empty | Recipients (exact, or `@domain`) an eval run may really message. Empty refuses every real send from an eval |
 | `AUTO_REVIEWER_MODEL` / `_TIMEOUT_S` | llama-4-scout / 3 | The Auto judge; slower means "ask" |
 | `INJECTION_IMAGE_PROVIDER` / `INJECTION_IMAGE_MODEL` | `openrouter` / llama-4-scout | The vision check on raw images, `auto` and `full` only. Calls OpenRouter on the platform key. A blank model turns it off |
 | `MCP_ALLOW_STDIO` | False in production | Local-process MCP servers |
