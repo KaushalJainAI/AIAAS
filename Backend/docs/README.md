@@ -51,7 +51,7 @@ one line, so you do not have to open the file to see where it stands.
 | [EVALUATION_PRODUCTION_PLAN.md](EVALUATION_PRODUCTION_PLAN.md) | Making evals production-grade | Implemented 2026-09-19. Paid runs pending |
 | [EVAL_ENVIRONMENTS_PLAN.md](EVAL_ENVIRONMENTS_PLAN.md) | Judge-built test worlds for evals | E-1–E-5 built 2026-09-24. E-6 paid runs pending |
 | [EVAL_EXPANSION_PLAN.md](EVAL_EXPANSION_PLAN.md) | Eval datasets for every agent | Partly built. Per-agent datasets and chat removal not built |
-| [ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN.md](ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN.md) | Faster agent orchestration | Mostly shipped. Open items at the end |
+| [ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN.md](ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN.md) | Faster agent orchestration | Mostly shipped; cache fix, speculative reads and on-demand connector tools built 2026-12-09 (H-195), cache fix not yet confirmed live. Open items at the end |
 | [CONCURRENCY_LAG_FIX_PLAN.md](CONCURRENCY_LAG_FIX_PLAN.md) | Server concurrency and lag | Phases 0–5 built 2026-09-24. Phase 6 open |
 | [AGENT_CONFIG_IMPROVEMENT_PLAN.md](AGENT_CONFIG_IMPROVEMENT_PLAN.md) | Audit and rebuild of agent settings | Built 2026-09-18. Browser click-through pending |
 | [SECURITY_REVIEW_FIX_PLAN.md](SECURITY_REVIEW_FIX_PLAN.md) | The whole-project security review and its fixes | Built (S1–S11, N1–N8), undeployed |
@@ -61,7 +61,7 @@ one line, so you do not have to open the file to see where it stands.
 | [RUN_VISIBILITY_AND_REMINDERS_PLAN.md](RUN_VISIBILITY_AND_REMINDERS_PLAN.md) | Run visibility and reminder fixes | Built, undeployed. Phase C manual checks not recorded |
 | [ACTIVITY_PAGE_PLAN.md](ACTIVITY_PAGE_PLAN.md) | The Activity page | Built 2026-09-28. Missions are a section of it |
 | [UNDO_PLAN.md](UNDO_PLAN.md) | Undo a chat message or run, and a short hold on sends | Built 2026-11-25 (gap fixes H-181), undeployed, not checked by hand |
-| [INJECTION_GAPS_PLAN.md](INJECTION_GAPS_PLAN.md) | Closing the injection gaps: one envelope tag across a pause, scanning raw files and images | Phases 1–3 built 2026-11-24/25. Scanned-PDF OCR open |
+| [INJECTION_GAPS_PLAN.md](INJECTION_GAPS_PLAN.md) | Closing the injection gaps: one envelope tag across a pause, scanning raw files and images | Phases 1–3 built 2026-11-24/25; Phase 4, scanned-PDF reading, built 2026-12-09 (H-193). Accuracy unmeasured |
 | [PREVIEW_PANE_AND_BROWSER_PLAN.md](PREVIEW_PANE_AND_BROWSER_PLAN.md) | Tabbed side pane (phone and desktop), and the agent's browser | Built 2026-11-17 (phases 0–10), undeployed. Paid proof run pending |
 | [CONNECTOR_CATALOGUE_PLAN.md](CONNECTOR_CATALOGUE_PLAN.md) | Retire custom MCP servers; one catalogue, a "Get started" panel, a conformance check | Proposed 2026-11-23. Phases 0, 9 and 10 built; the rest not started |
 | [CONNECTOR_CATALOGUE.md](CONNECTOR_CATALOGUE.md) | Every planned connector: engine, what we need, the user's setup steps | Research list (2026-11-23) |
@@ -69,7 +69,15 @@ one line, so you do not have to open the file to see where it stands.
 | [CHATGPT_PLAN_PROVIDER_PLAN.md](CHATGPT_PLAN_PROVIDER_PLAN.md) | "Continue with ChatGPT" provider | Built 2026-10-11. Never run against a real account |
 | [COMPUTE_ISOLATION_PLAN.md](COMPUTE_ISOLATION_PLAN.md) | A private machine per user | Proposed (for discussion). Nothing built |
 | [MOBILE_APP_PLAN.md](MOBILE_APP_PLAN.md) | The React Native (Expo) mobile app | Built and bundling. Not run on a device |
-| [UI_REDESIGN_PLAN.md](UI_REDESIGN_PLAN.md) | The UI redesign | Proposed 2026-11-11. Not started |
+| [UI_REDESIGN_PLAN.md](UI_REDESIGN_PLAN.md) | The UI redesign | Proposed 2026-11-11. B3 and B12 built 2026-12-09 (H-194); the rest not started |
 | [RECENT_PAGES_PLAN.md](RECENT_PAGES_PLAN.md) | Jump back to the pages you last used (recent-apps style) | Proposed 2026-11-26. Not built |
 | [KEYBOARD_SHORTCUTS_PLAN.md](KEYBOARD_SHORTCUTS_PLAN.md) | Standard keyboard shortcuts across the web app | Proposed 2026-11-26. Not built |
+| [IMPROVEMENT_SPRINT_2026_12.md](IMPROVEMENT_SPRINT_2026_12.md) | The parallel improvement sprint of 2026-12-09: four workstreams, how they were merged, what is open | Built 2026-12-09 (H-192..H-195), undeployed, not checked by hand |
+| [FLOW_TESTS_PLAN.md](FLOW_TESTS_PLAN.md) | Filmed Playwright tests, one per user flow, phone and desktop, in CI | Proposed 2026-12-09 |
+| [DEPLOY_PIPELINE_PLAN.md](DEPLOY_PIPELINE_PLAN.md) | Backups off the server, immutable images, migrate-then-start, health gate, rollback | Proposed 2026-12-09 |
+| [DEV_SETUP_PLAN.md](DEV_SETUP_PLAN.md) | One command to a seeded local app; every missing setting named at once | Proposed 2026-12-09 |
+| [PROOF_RUNS_PLAN.md](PROOF_RUNS_PLAN.md) | A feature status table, and the paid runs that would measure the unproven features | Proposed 2026-12-09. Runs need the owner's go-ahead |
+| [SPRINT_FOLLOWUPS_PLAN.md](SPRINT_FOLLOWUPS_PLAN.md) | The small gaps the December sprint left behind | Proposed 2026-12-09 |
+| [GAP_REGISTER_TRIAGE_PLAN.md](GAP_REGISTER_TRIAGE_PLAN.md) | Re-check the ~140 open app-flow gaps (26 High) against today's code, then fix the Highs by mechanism | Proposed 2026-12-09 |
+| [NEXT_WORK_PROMPT.md](NEXT_WORK_PROMPT.md) | A ready-to-paste prompt that runs the five plans above as workstreams | Written 2026-12-09 |
 | [APP_FLOW_GAP_REVIEW.md](APP_FLOW_GAP_REVIEW.md) | The app-flow review, as a gap register | C19 fixed 2026-11-16. The rest open |

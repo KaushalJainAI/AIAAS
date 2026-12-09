@@ -56,6 +56,10 @@ doc. Last reviewed 2026-12-09.
 - **Compute isolation:** which provider runs a private machine per user (D1), and the owner questions in §6. [COMPUTE_ISOLATION_PLAN](COMPUTE_ISOLATION_PLAN.md)
 - **Concurrency:** Phase 6 (more than one process), only if measurements call for it. Phase 5 helps only after the server is resized. [CONCURRENCY_LAG_FIX_PLAN](CONCURRENCY_LAG_FIX_PLAN.md)
 
+## Next round
+
+The next steps are written as five plans (proposed 2026-12-09): [FLOW_TESTS_PLAN](FLOW_TESTS_PLAN.md), [DEPLOY_PIPELINE_PLAN](DEPLOY_PIPELINE_PLAN.md), [DEV_SETUP_PLAN](DEV_SETUP_PLAN.md), [PROOF_RUNS_PLAN](PROOF_RUNS_PLAN.md), [SPRINT_FOLLOWUPS_PLAN](SPRINT_FOLLOWUPS_PLAN.md), [GAP_REGISTER_TRIAGE_PLAN](GAP_REGISTER_TRIAGE_PLAN.md). [NEXT_WORK_PROMPT](NEXT_WORK_PROMPT.md) starts them.
+
 ## Gaps register
 
-The app-flow review's gaps have a status column: [APP_FLOW_GAP_REVIEW](APP_FLOW_GAP_REVIEW.md).
+The app-flow review's gaps have a status column: [APP_FLOW_GAP_REVIEW](APP_FLOW_GAP_REVIEW.md). On 2026-12-09 about 140 were still marked open (26 High, 66 Med, 47 Low), some of them already fixed; [GAP_REGISTER_TRIAGE_PLAN](GAP_REGISTER_TRIAGE_PLAN.md) re-checks and closes them.
