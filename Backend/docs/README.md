@@ -31,6 +31,7 @@ below).** Read it before you pick up a plan.
 | [ENGINEERING_DECISIONS.md](ENGINEERING_DECISIONS.md) | The hardest problems and why each was solved the way it was |
 | [API.md](API.md) | Every HTTP route: access, cost, tables touched. **Update it when you change a route.** |
 | [OPEN_WORK.md](OPEN_WORK.md) | Everything still not done, across all plans, in one list |
+| [FEATURE_STATUS.md](FEATURE_STATUS.md) | One row per major feature: built / checked by hand / filmed / deployed / measured, with the proof for each cell. Dated 2026-12-10 |
 
 ## Plans
 
@@ -76,7 +77,7 @@ one line, so you do not have to open the file to see where it stands.
 | [FLOW_TESTS_PLAN.md](FLOW_TESTS_PLAN.md) | Filmed Playwright tests, one per user flow, phone and desktop, in CI | Proposed 2026-12-09 |
 | [DEPLOY_PIPELINE_PLAN.md](DEPLOY_PIPELINE_PLAN.md) | Backups off the server, immutable images, migrate-then-start, health gate, rollback | Proposed 2026-12-09 |
 | [DEV_SETUP_PLAN.md](DEV_SETUP_PLAN.md) | One command to a seeded local app; every missing setting named at once | Proposed 2026-12-09 |
-| [PROOF_RUNS_PLAN.md](PROOF_RUNS_PLAN.md) | A feature status table, and the paid runs that would measure the unproven features | Proposed 2026-12-09. Runs need the owner's go-ahead |
+| [PROOF_RUNS_PLAN.md](PROOF_RUNS_PLAN.md) | A feature status table, and the paid runs that would measure the unproven features | Proposed 2026-12-09. Part A (the table) done 2026-12-10; Part B runs 1–7 each await the owner's go-ahead |
 | [SPRINT_FOLLOWUPS_PLAN.md](SPRINT_FOLLOWUPS_PLAN.md) | The small gaps the December sprint left behind | Proposed 2026-12-09 |
 | [GAP_REGISTER_TRIAGE_PLAN.md](GAP_REGISTER_TRIAGE_PLAN.md) | Re-check the ~140 open app-flow gaps (26 High) against today's code, then fix the Highs by mechanism | Proposed 2026-12-09 |
 | [NEXT_WORK_PROMPT.md](NEXT_WORK_PROMPT.md) | A ready-to-paste prompt that runs the five plans above as workstreams | Written 2026-12-09 |
