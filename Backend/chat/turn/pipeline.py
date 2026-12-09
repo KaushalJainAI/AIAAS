@@ -1396,6 +1396,47 @@ def _combine_payers(so_far: str, this_turn: str) -> str:
     return "mixed"
 
 
+class _CostBreakdown:
+    """A turn's cost, part by part (`metadata.cost_breakdown`).
+
+    One row per kind, summed: `answer` (the model loop, context folds
+    included), `follow_ups` (the suggested next questions), `tools` (tools
+    that charged for themselves, e.g. a generated image) and `side_calls`
+    (model calls made inside tools, e.g. the vision witness). Each row keeps
+    its own `cost_source`, so a billed answer beside an estimated witness reads
+    as exactly that. A kind that cost nothing and used no tokens is left out.
+    """
+
+    def __init__(self) -> None:
+        self._rows: dict[str, dict[str, Any]] = {}
+
+    def add(self, kind: str, cost, source: str, tokens: int, model: str) -> None:
+        row = self._rows.setdefault(kind, {
+            "kind": kind, "cost": Decimal("0"), "sources": [], "tokens": 0, "models": [],
+        })
+        row["cost"] += Decimal(str(cost or 0))
+        row["sources"].append(source or "unpriced")
+        row["tokens"] += int(tokens or 0)
+        if model and model not in row["models"]:
+            row["models"].append(model)
+
+    def parts(self) -> list[dict[str, Any]]:
+        from llm.pricing import quantize_usd
+
+        out = []
+        for row in self._rows.values():
+            if row["cost"] == 0 and row["tokens"] == 0:
+                continue
+            out.append({
+                "kind": row["kind"],
+                "cost_usd": str(quantize_usd(row["cost"])),
+                "cost_source": combine_sources(row["sources"]),
+                "tokens": row["tokens"],
+                "models": row["models"][:3],
+            })
+        return out
+
+
 @sync_to_async
 def _price_turn(model_id: str, usage):
     """What this turn cost, and how much we trust the figure.
@@ -1519,6 +1560,12 @@ async def _persist_answer(
     # written, so the message carries its own cost rather than having one
     # inferred later from a session-level rate that may since have changed.
     cost, cost_source = await _price_turn(session.llm_model, result.usage)
+    # The same figure, part by part, for the receipt's breakdown: which share
+    # was the answer, the follow-up suggestions, a tool that charged for
+    # itself, a second model reading an image. Built from exactly the sums
+    # below, so the parts always add up to `cost_usd`.
+    breakdown = _CostBreakdown()
+    breakdown.add("answer", cost, cost_source, result.tokens, session.llm_model or "")
     extra_tokens = 0
     for usage in extra_usage:
         if usage.is_empty:
@@ -1530,16 +1577,21 @@ async def _persist_answer(
         cost += extra_cost
         cost_source = combine_sources([cost_source, extra_source])
         extra_tokens += usage.total or usage.billable_total
+        breakdown.add("follow_ups", extra_cost, extra_source,
+                      usage.total or usage.billable_total, turn.model or "")
     from . import side_calls
 
     # Tools that spend money themselves (a generated image). Recorded by the
     # tool's side effect; priced by the provider, not by our token table.
     for entry in (result.metadata or {}).get("tool_costs") or []:
         try:
-            cost += Decimal(str(entry.get("cost_usd") or 0))
+            entry_cost = Decimal(str(entry.get("cost_usd") or 0))
         except (ArithmeticError, ValueError):
             continue
-        cost_source = combine_sources([cost_source, entry.get("cost_source") or "estimated"])
+        cost += entry_cost
+        entry_source = entry.get("cost_source") or "estimated"
+        cost_source = combine_sources([cost_source, entry_source])
+        breakdown.add("tools", entry_cost, entry_source, 0, str(entry.get("model") or ""))
 
     for call in side_calls.collected():
         # Each on its own model: the witness is a different, cheaper model
@@ -1549,6 +1601,10 @@ async def _persist_answer(
         cost += call_cost
         cost_source = combine_sources([cost_source, call_source])
         extra_tokens += call.usage.total or call.usage.billable_total
+        breakdown.add("side_calls", call_cost, call_source,
+                      call.usage.total or call.usage.billable_total, call.model)
+    if parts := breakdown.parts():
+        metadata["cost_breakdown"] = parts
 
     # Whose money `cost` is. Resolved the way `preflight` resolved the key this
     # turn actually used, so the label cannot disagree with the call.

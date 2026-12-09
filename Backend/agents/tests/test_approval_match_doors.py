@@ -142,3 +142,56 @@ class InboxRespondMatchTests(_DoorBase):
             ToolPermission.objects.get(user=self.user).match,
             {'to': 'vendor@example.com'},
         )
+
+
+class EditedArgumentsDoorTests(_DoorBase):
+    """`edited_arguments` on both agent doors (B3): checked before anything moves."""
+
+    def test_agent_approve_files_a_valid_edit_and_resumes(self):
+        edited = {**ARGS, 'subject': 'Invoice 42'}
+        with patch('agents.agent.hitl.resolve_request', new=AsyncMock()), \
+             patch('agents.agent.runtime.resume_agent_run',
+                   new=AsyncMock(return_value='exec-9')) as resume:
+            response = self.client.post(
+                f'/api/orchestrator/agents/{self.agent.id}/approve/',
+                {'thread_id': 'thread-1', 'call_id': 'call-1',
+                 'edited_arguments': edited}, format='json',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        resume.assert_awaited_once()
+        written = self.graph.aupdate_state.await_args.args[1]['metadata']
+        self.assertEqual(written['edited_tool_args'], {'call-1': edited})
+
+    def test_agent_approve_refuses_an_edit_with_a_standing_scope(self):
+        with patch('agents.agent.runtime.resume_agent_run', new=AsyncMock()) as resume:
+            response = self.client.post(
+                f'/api/orchestrator/agents/{self.agent.id}/approve/',
+                {'thread_id': 'thread-1', 'call_id': 'call-1', 'scope': 'session',
+                 'edited_arguments': {**ARGS, 'subject': 'x'}}, format='json',
+            )
+
+        self.assertEqual(response.status_code, 400)
+        resume.assert_not_awaited()
+        self.assertNothingApproved()
+
+    def test_the_inbox_refuses_an_edit_that_adds_an_argument(self):
+        row = HITLRequest.objects.create(
+            user=self.user, execution=self.log, node_id='call-1',
+            request_type='approval', title='Send email · Gmail', message='Send email.',
+            context_data={'tool': 'gmail_send_message', 'call_id': 'call-1',
+                          'thread_id': 'thread-1', 'agent_id': self.agent.id},
+        )
+        with patch('agents.agent.runtime.resume_agent_run', new=AsyncMock()) as resume:
+            response = self.client.post(
+                f'/api/orchestrator/hitl/{row.request_id}/respond/',
+                {'action': 'approve',
+                 # Not in `gmail_send_message`'s schema, and not sent by the model.
+                 'edited_arguments': {**ARGS, 'send_as': 'ceo@example.com'}}, format='json',
+            )
+
+        self.assertEqual(response.status_code, 400)
+        resume.assert_not_awaited()
+        row.refresh_from_db()
+        self.assertEqual(row.status, 'pending')
+        self.assertNothingApproved()
