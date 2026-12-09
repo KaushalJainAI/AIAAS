@@ -65,7 +65,11 @@ agent ──► tools ──► curate ──► steering ──► agent ... (u
 1. **agent**: send the conversation to the model. It answers, or asks for
    one or more tools.
 2. **tools**: run those tools. Safe ones (`parallel=True`) run at the same
-   time. Risky ones may pause for approval first.
+   time. Risky ones may pause for approval first. A read that nothing would
+   gate may already have started while the model's reply was still streaming
+   (`chat/turn/speculation.py`); this step then takes its finished result
+   instead of running it again. That only happens when *every* call in the
+   reply qualified, so a batch with a gated call runs exactly as before.
 3. **curate**: shrink the oldest part if the conversation is getting too
    long (see `CONTEXT_LIFECYCLE.md`).
 4. **steering**: add anything you typed while it worked.
@@ -126,6 +130,18 @@ Follow-up questions come from a small separate call after the answer
 The clock, and anything else that changes every turn, goes into a separate
 "context update" message near the end, so the provider can reuse its cache
 of the prompt. Your saved memories are the one exception: they change rarely.
+Inside a turn the same rule holds pass to pass: the first pass's trailing
+notes (pace, plan) stay frozen in place, so every request begins with the
+whole previous one less its own trailing notes. Every call also carries one
+opaque key per conversation (`session_id` on OpenRouter), so the provider
+keeps the conversation on one upstream cache. The `[Latency]` line's
+`head=... kept=k/n` says whether a request repeated the previous one's start;
+`chat/tests/test_prompt_prefix.py` pins all of this.
+
+**Connector tools can wait to be loaded** (`CHAT_DEFERRED_CONNECTOR_TOOLS`,
+off by default). When on, chat sees connected accounts by name in the context
+update and calls `load_tools` before using one; until then their tools are
+neither offered nor accepted (`chat/tools/connections.py`).
 
 **Memory off means no earlier messages, not "don't save".** Messages are
 always saved. With memory off the model just does not see earlier turns;

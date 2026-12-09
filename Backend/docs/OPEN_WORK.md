@@ -14,13 +14,13 @@ doc. Last reviewed 2026-11-25.
 - **UX overhaul** (Phases 0–11 and 13 built 2026-11-19, undeployed). Not checked on a real phone or with a live agent run. [UX_OVERHAUL_PLAN](UX_OVERHAUL_PLAN.md)
 - **Agent config, specialists, schedules, tool configuration.** Browser click-throughs and acceptance checks are not recorded. [AGENT_CONFIG_IMPROVEMENT_PLAN](AGENT_CONFIG_IMPROVEMENT_PLAN.md), [SPECIALIST_AGENTS_PLAN](SPECIALIST_AGENTS_PLAN.md), [SCHEDULES_SIMPLIFICATION_PLAN](SCHEDULES_SIMPLIFICATION_PLAN.md), [TOOL_CONFIGURATION_PLAN](TOOL_CONFIGURATION_PLAN.md)
 - **Sheets formulas.** Check in a browser that `=1+1` shows 2 without a reload. [OFFICE_SUITE_PLAN](OFFICE_SUITE_PLAN.md)
+- **Orchestrator latency** (built 2026-12-09, undeployed): the prompt-cache fix (OpenRouter `session_id`, frozen first-pass notes), speculative read dispatch, and on-demand connector tools (off). Open: confirm `cached>0` on a live call, decide the connector switch from a measured run, read the `[Latency] speculative` gain in production. [ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN](ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN.md)
 - **Mobile app.** Not yet run on a device. Also open: voice input and read-aloud, the "Allow for this chat" approval scope, `eas init`, the DeviceToken route, and Google connect (needs the website deployed). [MOBILE_APP_PLAN](MOBILE_APP_PLAN.md), [mobile-native/PARITY.md](../../mobile-native/PARITY.md)
 
 ## Not built yet
 - **Code tab.** `/code` opens a placeholder page (`better-n8n-frontend/src/pages/Code.tsx`). The real tab needs a workspace engine, and `Backend/workspaces/engine.py` raises on every call. [CODING_AGENTS_PLAN](CODING_AGENTS_PLAN.md)
 - **Run-view upgrades** (live view, P8). [PLATFORM_CAPABILITIES_PLAN](PLATFORM_CAPABILITIES_PLAN.md)
 - **Admission-wait telemetry.** The backend sends `workflow_queued` (`agents/agent/stream.py`), but no screen reads it yet. [ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN](ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN.md)
-- **Orchestrator latency.** The `cached=0` prefix chase, Phase 7 (on-demand loading and warming), Phase 8 Problem B (speculative dispatch). [ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN](ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN.md)
 - **Evals.** Remove chat from the agent page so evals are owned by the orchestrator; starter-kit coverage for every agent type; the create-dataset wizard. [EVAL_EXPANSION_PLAN](EVAL_EXPANSION_PLAN.md)
 - **Solution memory.** The S5 benchmark suite; a per-org choice of capture model. [SOLUTION_MEMORY_PLAN](SOLUTION_MEMORY_PLAN.md)
 - **Team knowledge, later items.** Share agents with an org, topic owners, export before deleting an org. [ORG_KNOWLEDGE_PLAN](ORG_KNOWLEDGE_PLAN.md)
@@ -48,6 +48,7 @@ doc. Last reviewed 2026-11-25.
 
 ## Paid runs (needs the owner's go-ahead)
 
+- The prompt-cache check: a two-turn chat on `deepseek/deepseek-v4.1-flash`, reading `cached=` and `kept=` on `it>=1`. [ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN](ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN.md)
 - Eval baseline, judge calibration, and proof that the smoke deploy gate works. [EVALUATION_PRODUCTION_PLAN](EVALUATION_PRODUCTION_PLAN.md)
 - E-6 proof runs of judge-built test worlds. [EVAL_ENVIRONMENTS_PLAN](EVAL_ENVIRONMENTS_PLAN.md)
 - The `work-code-team` benchmark (also needs the workspace engine). [CODING_AGENTS_PLAN](CODING_AGENTS_PLAN.md)
