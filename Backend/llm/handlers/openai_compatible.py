@@ -359,6 +359,14 @@ class OpenAICompatibleLLMNode(BaseNodeHandler):
     #: OpenAI-shaped. Getting this wrong bills every cached token twice, or not
     #: at all, with no error either way. See `llm/usage.py`.
     usage_convention: str = DEFAULT_CONVENTION
+    #: The body field that names a conversation for the provider's prompt
+    #: cache, or None to send nothing. A provider routes requests that share
+    #: the key to the same cache: OpenRouter's `session_id` pins one upstream
+    #: provider from the first request (without it, stickiness starts only
+    #: after a cache hit, so a request that landed on another upstream never
+    #: gets one), and OpenAI's `prompt_cache_key` steers prefix routing. The
+    #: value is `config["cache_key"]`, an opaque hash (`llm.access.cache_key_for`).
+    cache_key_field: str | None = None
 
     # ── overridable hooks ──
 
@@ -402,6 +410,8 @@ class OpenAICompatibleLLMNode(BaseNodeHandler):
             if self.supports_stream_usage:
                 payload["stream_options"] = {"include_usage": True}
         payload.update(self.reasoning_payload(config.get("effort")))
+        if self.cache_key_field and (key := config.get("cache_key")):
+            payload[self.cache_key_field] = str(key)
         if tools := self._tools_for(config):
             payload["tools"] = tools
             if config.get("tool_choice"):

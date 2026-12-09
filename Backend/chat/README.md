@@ -47,6 +47,7 @@ Design: [`docs/CHAT_AGENT.md`](../docs/CHAT_AGENT.md). Context lifecycle:
 | `turn/prune.py` | Deletes old chat checkpoint rows |
 | `turn/extraction.py` | Fallback parser for models that write tool calls as text instead of native tool calls |
 | `turn/side_calls.py` | Model calls a turn makes outside its own loop (for example, follow-up questions). Priced into the turn's cost |
+| `turn/speculation.py` | Starts a read while the model is still writing its reply, and hands the result to the tools step (orchestrator latency plan, Phase 8B) |
 | `turn/steering.py` | Messages sent to a running turn |
 | `turn/edits.py` | Checks a person's edit of a paused tool call before it is approved: same tool, only arguments it takes, same kinds of value, approved once |
 | `turn/todos.py` | The run's plan: `update_todos`, with history. `settle()` turns any step still `doing` into "not finished" when a turn ends, so a saved plan never looks busy |
@@ -85,6 +86,7 @@ Design: [`docs/CHAT_AGENT.md`](../docs/CHAT_AGENT.md). Context lifecycle:
 | `memory.py`, `conversation.py`, `planning.py` | What the assistant remembers, searching this chat, the plan |
 | `media.py`, `voice.py`, `vision.py` | Images, speech, questions about an image |
 | `code.py`, `compute.py`, `workspace.py` | Coding (grant `shell`) and compute (grant `compute`). Need a workspace engine, so not offered until one exists |
+| `connections.py` | `load_tools`: connector tools loaded on demand in chat, when `CHAT_DEFERRED_CONNECTOR_TOOLS` is on (off by default) |
 | `runs.py`, `missions.py`, `esign.py`, `eval_manager.py`, `internal.py`, `clock.py` | Smaller tools: runs, missions, e-sign, eval management (chat only), internal, clock |
 | `permissions.py`, `describe.py`, `tool_output.py` | Approval policy, the sentence on an approval card, and capping big results |
 | `registry.py` | The `@tool` declaration. `trusted_output=True` marks a tool whose result is only ours, so it is not enclosed as third-party text |

@@ -184,7 +184,7 @@ class GraphIntegrationTests(SimpleTestCase):
         # It rides as a trailing system message in history instead.
         source = inspect.getsource(agent_mod.agent_node)
         self.assertIn("todos.render", source)
-        self.assertIn('history.append', source)
+        self.assertIn('history.extend(notes)', source)
 
 
 class TransparencyTests(SimpleTestCase):

@@ -199,6 +199,11 @@ def normalize(raw: Any, convention: Convention = DEFAULT_CONVENTION) -> TokenUsa
     cached_read = _int(details.get("cached_tokens")) if isinstance(details, dict) else 0
     # Anthropic's spelling, and what OpenRouter forwards for Anthropic models.
     cached_read = cached_read or _int(raw.get("cache_read_input_tokens"))
+    # DeepSeek's own spelling (`prompt_cache_hit_tokens` + `..._miss_tokens`
+    # = `prompt_tokens`, so inclusive), which an endpoint passing DeepSeek's
+    # usage through unchanged reports instead of the OpenAI field. Read so the
+    # `[Latency]` line's `cached=` is not a zero by spelling.
+    cached_read = cached_read or _int(raw.get("prompt_cache_hit_tokens"))
     cached_write = _int(raw.get("cache_creation_input_tokens"))
 
     out_details = raw.get("completion_tokens_details")

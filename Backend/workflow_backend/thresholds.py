@@ -552,6 +552,20 @@ MAX_CONCURRENT_RUNS_TOTAL = _int_env('RUNS_TOTAL_LIMIT', 12)
 #: indistinguishable, from the outside, from one that is running.
 ADMISSION_WAIT_SECONDS = _int_env('ADMISSION_WAIT_SECONDS', 120)
 
+# ── Orchestrator latency, Phases 7 and 8B (2026-12-09) ──
+#: Start a read-only call as soon as its arguments finish streaming, while the
+#: rest of the model's reply is still arriving (`chat/turn/speculation.py`).
+#: 0 turns it off. Only calls nothing would gate are started early, and a call
+#: the finished reply does not confirm is cancelled.
+SPECULATIVE_TOOL_DISPATCH = bool(_int_env('SPECULATIVE_TOOL_DISPATCH', 1))
+#: Chat offers connector tools (Gmail, Drive, an MCP server...) only after the
+#: model asks for them with `load_tools`; until then the context update lists
+#: the connections by name. Off by default: it shrinks the first request, but a
+#: turn that uses a connector pays one more model round trip, and once prompt
+#: caching works a stable list is cheap. Turn on only after a measured run
+#: (`[Latency] prompt=` on a fresh session, and an eval that uses connectors).
+CHAT_DEFERRED_CONNECTOR_TOOLS = bool(_int_env('CHAT_DEFERRED_CONNECTOR_TOOLS', 0))
+
 #: How many publicly shared agents the unauthenticated catalogue returns.
 #: Capped because DRF's pagination never applies to `@api_view` function views
 #: and this one is reachable with no account at all — an unbounded list is a

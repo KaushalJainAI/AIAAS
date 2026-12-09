@@ -23,6 +23,7 @@ import json
 import logging
 import secrets
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Awaitable, Callable, Sequence, TypedDict
 from uuid import uuid4
@@ -55,7 +56,7 @@ from decimal import Decimal
 from llm import access as llm
 from llm.citations import merge_sources, resolve_citation_spans
 from llm.usage import EMPTY_USAGE, TokenUsage
-from . import checkpoints, pace, prompts, reasoning_note, todos
+from . import checkpoints, pace, prompts, reasoning_note, speculation, todos
 from .events import Event, EventSink, null_sink
 from llm.access import (
     Completion,
@@ -467,6 +468,17 @@ class TurnContext:
     def max_tokens(self) -> int:
         return _MAX_TOKENS_BY_INTENT.get(self.intent, _DEFAULT_MAX_TOKENS)
 
+    @property
+    def cache_key(self) -> str | None:
+        """The conversation's prompt-cache key: one per session, every pass and
+        every turn alike, so the provider keeps it on one upstream cache."""
+        return llm.cache_key_for(self.session_id)
+
+
+#: `metadata` key holding the first pass's trailing notes, re-sent in place on
+#: every later pass so the request prefix only ever grows (see `agent_node`).
+OPENING_NOTES_KEY = "opening_notes"
+
 
 def iteration_limit(intent: str) -> int:
     """Bounded but generous tool-iteration cap for the given intent."""
@@ -845,6 +857,8 @@ def _seat_attachments(
     turn: TurnContext,
     messages: Sequence[BaseMessage],
     history: list[dict[str, Any]],
+    *,
+    offset: int = 0,
 ) -> tuple[list[dict[str, Any]], list[Any]]:
     """Where this pass's raw attachments ride: `(history, attachments_for_prompt)`.
 
@@ -864,7 +878,9 @@ def _seat_attachments(
     )
     if first is None or first == len(messages) - 1:
         return history, attachments
-    at = len(turn.history) + len(to_wire(messages[:first]))
+    # `offset`: entries between the turn's history and the transcript (the
+    # first pass's frozen notes, see `agent_node`).
+    at = len(turn.history) + offset + len(to_wire(messages[:first]))
     if at >= len(history):
         return history, attachments
     entry = history[at]
@@ -895,6 +911,7 @@ async def _run_model(
     attachments: Sequence[Any],
     timings: dict[str, int] | None = None,
     tool_choice: str | None = None,
+    speculator: "speculation.Speculator | None" = None,
 ) -> Completion:
     """
     Call the model, streaming content to the sink as it arrives.
@@ -932,6 +949,7 @@ async def _run_model(
                 tool_choice=tool_choice,
                 history=history,
                 attachments=list(attachments),
+                cache_key=turn.cache_key,
             ):
                 # Any chunk counts, not only a content one: a turn that opens
                 # with reasoning or with a tool call has already proved the
@@ -940,7 +958,12 @@ async def _run_model(
                 if timings is not None and "ttft_ms" not in timings:
                     timings["ttft_ms"] = int((time.monotonic() - call_started) * 1000)
 
-                match accumulator.add(chunk):
+                kind = accumulator.add(chunk)
+                if kind == "tool_calls" and speculator is not None:
+                    # A call whose arguments are complete starts now, while
+                    # the rest of the reply streams (`speculation.py`).
+                    speculator.observe(accumulator.partial_calls())
+                match kind:
                     case "content" if not accumulator.has_tool_calls:
                         # A copied `<reasoning-summary>` block is never shown.
                         shown = echo.feed(chunk.get("content", ""))
@@ -1027,6 +1050,60 @@ async def _run_model(
     return completion
 
 
+#: The last request each conversation sent, as `(head, message digests)`, for
+#: the `[Latency]` line's prefix report. Process-local and bounded on purpose:
+#: it is a diagnostic, nothing reads it to decide anything, and a restart
+#: costs one line saying `kept=-`.
+_LAST_REQUEST: "OrderedDict[str, tuple[str, tuple[str, ...]]]" = OrderedDict()
+_LAST_REQUEST_MAX = 512
+
+
+def _digest(value: Any) -> str:
+    import hashlib
+
+    raw = json.dumps(value, sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.blake2b(raw.encode("utf-8"), digest_size=6).hexdigest()
+
+
+def prefix_report(
+    session_id: str,
+    *,
+    system_message: str,
+    tools: list[dict] | None,
+    history: Sequence[dict[str, Any]],
+    prompt: str,
+) -> str:
+    """`head=<digest> kept=<k>/<n>`: did this request repeat the last one's start?
+
+    A provider serves a prefix from cache only while it is byte-identical to a
+    request it has seen, and `cached=0` alone cannot say whose fault a miss
+    is. `head` digests the system prompt and the tool list, which every
+    request of a conversation should share; a new head inside one
+    conversation means our own prefix moved. `kept` counts how many of the
+    previous request's messages this one begins with: all of them on the
+    pass after a first pass, all but the trailing notes after that, and the
+    replayed history across turns. A high `kept` with `cached=0` is the
+    provider's side (routing, cache build time); a low one is ours.
+    """
+    head = _digest([system_message, tools or []])
+    digests = tuple(_digest(entry) for entry in (*history, {"role": "user", "content": prompt}))
+    previous = _LAST_REQUEST.pop(session_id, None)
+    _LAST_REQUEST[session_id] = (head, digests)
+    while len(_LAST_REQUEST) > _LAST_REQUEST_MAX:
+        _LAST_REQUEST.popitem(last=False)
+    if previous is None:
+        return f"head={head} kept=-"
+    last_head, last = previous
+    if last_head != head:
+        return f"head={head}(moved) kept=0/{len(last)}"
+    kept = 0
+    for mine, theirs in zip(digests, last):
+        if mine != theirs:
+            break
+        kept += 1
+    return f"head={head} kept={kept}/{len(last)}"
+
+
 def _log_latency(
     turn: TurnContext,
     *,
@@ -1036,6 +1113,7 @@ def _log_latency(
     timings: dict[str, int],
     elapsed_ms: int,
     completion: Completion,
+    prefix: str = "",
 ) -> None:
     """One line per model call, saying where the wall clock actually went.
 
@@ -1056,7 +1134,7 @@ def _log_latency(
     ttft = timings.get("ttft_ms")
     logger.info(
         "[Latency] it=%d tools=%dms(n=%d) ttft=%sms total=%dms "
-        "prompt=%d cached=%d(%d%%) out=%d model=%s/%s effort=%s",
+        "prompt=%d cached=%d(%d%%) out=%d model=%s/%s effort=%s%s",
         iteration,
         tools_ms,
         len(tools or ()),
@@ -1069,6 +1147,7 @@ def _log_latency(
         turn.provider,
         turn.model,
         turn.effort or "-",
+        f" {prefix}" if prefix else "",
     )
 
 
@@ -1135,13 +1214,27 @@ async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
     prior, prompt = _split_transcript(
         state["messages"], at_limit=at_limit, out_of_time=out_of_time,
     )
-    history = list(turn.history) + prior
+    # The first pass's trailing notes, frozen where that pass sent them: after
+    # the turn's history and before the question. Re-sent unchanged on every
+    # later pass, so each request begins with the whole of the first one and
+    # the question (with any recall block or file text it carries) stays in the
+    # provider's cached prefix. Without them the question moved up one slot on
+    # pass two, and everything from it onwards was read uncached again. Stale
+    # by design: a later pass's own notes come last and the newest one wins.
+    opening = (list(state.get("metadata", {}).get(OPENING_NOTES_KEY) or [])
+               if iteration else [])
+    history = list(turn.history) + opening + prior
     # Where the transcript ends and this pass's trailing notes begin, so an
     # overflow retry can rebuild the transcript and keep the notes.
     transcript_end = len(history)
     # Raw files go on the question inside the transcript from the second pass
     # on, so they stay in the cached prefix; see `_seat_attachments`.
-    history, prompt_attachments = _seat_attachments(turn, state["messages"], history)
+    history, prompt_attachments = _seat_attachments(
+        turn, state["messages"], history, offset=len(opening),
+    )
+    # This pass's trailing notes (plan, budget, plan nudge), in that order.
+    # Collected and appended together below, after the tool list is known.
+    notes: list[dict[str, Any]] = []
 
     # The plan, re-read rather than merely written. A list the model records and
     # never sees again is theatre: it writes one, feels organised, and proceeds
@@ -1151,7 +1244,7 @@ async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
     # go in the system prompt: it changes on most turns, and the system prompt
     # is the cached prefix for the whole session.
     if (plan := todos.render(state.get("metadata", {}).get("todos") or [])):
-        history.append({"role": "system", "content": plan})
+        notes.append({"role": "system", "content": plan})
 
     # The budget, said out loud. A cap the model only meets when tools vanish
     # cannot shape how it spends the rounds before that. Same trailing shape as
@@ -1161,7 +1254,7 @@ async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
         budget = (pace.render(tier, iteration, limit) if tier
                   else pace.render_run(iteration, limit))
         if budget:
-            history.append({"role": "system", "content": budget})
+            notes.append({"role": "system", "content": budget})
 
     # The last permitted iteration must answer, not call a tool. It used to say
     # so by sending no tools at all — but the tool list is part of the request
@@ -1194,7 +1287,8 @@ async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
             reminder = todos.nudge(
                 state.get("metadata", {}).get("todos") or [], iteration)
             if reminder:
-                history.append({"role": "system", "content": reminder})
+                notes.append({"role": "system", "content": reminder})
+    history.extend(notes)
 
     started = time.monotonic()
     timings: dict[str, int] = {}
@@ -1212,17 +1306,33 @@ async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
     from llm import budget as llm_budget
 
     turn.memo["context:tools_tokens"] = llm_budget.tools_tokens(tools)
-    await release_db()
-    completion = await _call_model(
-        effective, prompt=prompt, history=history, tools=tools, timings=timings,
-        tool_choice=tool_choice, attachments=prompt_attachments,
+    # Before the call, so the report describes the request as first sent
+    # (an overflow retry below sends a shorter one on purpose).
+    prefix = prefix_report(
+        turn.session_id, system_message=turn.system_message, tools=tools,
+        history=history, prompt=prompt,
     )
+    speculator = _speculator(turn, state, tools, tool_choice=tool_choice,
+                             at_limit=at_limit)
+    await release_db()
+    try:
+        completion = await _call_model(
+            effective, prompt=prompt, history=history, tools=tools, timings=timings,
+            tool_choice=tool_choice, attachments=prompt_attachments,
+            speculator=speculator,
+        )
+    except BaseException:
+        if speculator is not None:
+            speculator.stop("the model call raised")
+        raise
 
     # The provider refused the request as too long. `_run_model` has already
     # learned the real window, so compact the transcript to fit it and try once
     # more — a long run should not die on a limit we can work inside.
     curated: list[BaseMessage] = []
     if completion.overflow:
+        if speculator is not None:
+            speculator.stop("the request overflowed")
         await turn.sink(Event.STATUS, {
             "phase": "curating",
             "message": "Too long for this model — condensing earlier steps and retrying...",
@@ -1238,8 +1348,10 @@ async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
         prior, prompt = _split_transcript(
             messages, at_limit=at_limit, out_of_time=out_of_time,
         )
-        history = list(turn.history) + prior + history[transcript_end:]
-        history, prompt_attachments = _seat_attachments(turn, messages, history)
+        history = list(turn.history) + opening + prior + history[transcript_end:]
+        history, prompt_attachments = _seat_attachments(
+            turn, messages, history, offset=len(opening),
+        )
         failed = completion
         completion = await _call_model(
             effective, prompt=prompt, history=history, tools=tools, timings=timings,
@@ -1258,7 +1370,7 @@ async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
     _log_latency(
         effective, iteration=iteration, tools=tools, tools_ms=tools_ms,
         timings=timings, elapsed_ms=int((time.monotonic() - started) * 1000),
-        completion=completion,
+        completion=completion, prefix=prefix,
     )
 
     calls, content = completion.tool_calls, completion.content or ""
@@ -1271,6 +1383,10 @@ async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
         calls = ()
     if not calls and content and not at_limit:
         calls, content = await _recover_text_tool_calls(content, turn, tools)
+    if speculator is not None:
+        # Kept only if the finished reply asks for exactly what was started;
+        # `tools_node` claims them. Anything else is cancelled here.
+        speculation.stash(turn.memo, speculator.confirm(list(calls)))
 
     # The turn is about to end with nothing to show: the model asked for a tool
     # on the pass where tools were withheld (its text was already moved to
@@ -1307,6 +1423,11 @@ async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
     # interleaving) keeps the numbering the prompt gave the model intact when a
     # web_search result is already in the list.
     meta = dict(state.get("metadata", {}))
+    if iteration == 0:
+        # Frozen for the passes after this one (see `opening` above). Always
+        # written on the first pass, empty included, so a later pass never
+        # re-sends notes from an earlier turn of the same checkpoint.
+        meta[OPENING_NOTES_KEY] = notes
     if completion.citations:
         # Spans are resolved against the text that is actually being saved:
         # OpenAI's are character offsets, Gemini's are UTF-8 byte offsets, and
@@ -1387,12 +1508,14 @@ async def _call_model(
     timings: dict[str, int],
     attachments: Sequence[Any],
     tool_choice: str | None = None,
+    speculator: "speculation.Speculator | None" = None,
 ) -> Completion:
     """`_run_model` with the failures a turn survives turned into replies."""
     try:
         return await _run_model(
             turn, prompt=prompt, history=history, tools=tools, timings=timings,
             attachments=attachments, tool_choice=tool_choice,
+            speculator=speculator,
         )
     except LLMUserActionable:
         # Deliberately not caught: no credential, no credit, or a model that no
@@ -2216,6 +2339,9 @@ class _Batch:
     outcomes: dict[str, tuple[str, str, int]] = field(default_factory=dict)
     #: call id -> the companion image-strip task started beside a web search.
     companions: dict[str, asyncio.Task] = field(default_factory=dict)
+    #: Calls started while the reply was still streaming, waiting to be
+    #: claimed by pass 3 (`speculation.py`). Empty unless the whole batch was.
+    early: list = field(default_factory=list)
 
 
 def _tool_context(turn: TurnContext, state: AgentState) -> dict[str, Any]:
@@ -2479,9 +2605,22 @@ async def tools_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
         answers=dict(meta.get("question_answers", {}) or {}),
     )
 
-    await _settle_gates(batch)
-    await _plan_calls(batch)
-    await _dispatch_calls(batch)
+    # Calls the model's reply started early (`speculation.py`), used only when
+    # the whole batch was: a batch holding any other call runs exactly as it
+    # did before, every approval settled before anything is dispatched.
+    early = speculation.take(turn.memo)
+    if early and not speculation.covers(early, batch.calls):
+        speculation.cancel(early)
+        early = []
+    batch.early = early
+    try:
+        await _settle_gates(batch)
+        await _plan_calls(batch)
+        await _dispatch_calls(batch)
+    finally:
+        # An interrupt in pass 1 (the node re-runs from the top on resume and
+        # dispatches normally), or anything pass 3 did not claim.
+        speculation.cancel(batch.early)
     results = await _record_results(batch)
     # A plan or a delegation is the model saying this is a long job. Judged on
     # the calls that actually ran, so a refused one promotes nothing.
@@ -2642,25 +2781,97 @@ async def _plan_calls(batch: _Batch) -> None:
 
 async def _dispatch_one(batch: _Batch, call: ToolCall, arguments: dict) -> tuple[str, str, int]:
     """Run one call. Returns (output, status, duration_ms); never raises."""
+    return await _run_call(
+        batch.tool_context, batch.dispatch, call, arguments,
+        # The person's answer to an `ask_user` card, and whether a
+        # manager's decision about its worker came from the person.
+        answered=call.id in batch.answers,
+        user_answer=batch.answers.get(call.id),
+        decided_by_user=call.id in batch.decided,
+    )
+
+
+def _speculator(
+    turn: TurnContext,
+    state: AgentState,
+    tools: list[dict] | None,
+    *,
+    tool_choice: str | None,
+    at_limit: bool,
+) -> "speculation.Speculator | None":
+    """The early-start watcher for this pass's reply, or None when it is off.
+
+    Off on the last pass (nothing may be called), for evals (what an eval
+    measures must not depend on timing), and when nothing offered qualifies.
+    The run's gates are read here exactly as `tools_node` reads them.
+    """
+    from workflow_backend import thresholds
+
+    if (not thresholds.SPECULATIVE_TOOL_DISPATCH or not tools or at_limit
+            or tool_choice is not None or turn.record_intents):
+        return None
+    offered = frozenset(
+        (t.get("function") or {}).get("name", "") for t in tools if isinstance(t, dict))
+    if not any(speculation.qualifies_by_declaration(name, offered) for name in offered):
+        return None
+    from chat import tools as tool_registry
+
+    sensitive, policy = _approval_rules(turn)
+    dispatch = turn.tool_dispatch or tool_registry.execute_chat_tool
+    # Built on the first early start only: it scans the transcript, and most
+    # replies start nothing.
+    built: dict[str, dict[str, Any]] = {}
+
+    def context() -> dict[str, Any]:
+        if "ctx" not in built:
+            built["ctx"] = _tool_context(turn, state)
+        return built["ctx"]
+
+    async def run(name: str, arguments: dict, call_id: str) -> tuple[str, str, int]:
+        return await _run_call(
+            context(), dispatch, ToolCall(id=call_id, name=name, arguments=arguments),
+            arguments,
+        )
+
+    todos_now = list(state.get("metadata", {}).get("todos") or [])
+    return speculation.Speculator(
+        offered=offered, sensitive=frozenset(sensitive), policy=policy, run=run,
+        context=lambda: {**context(), "todos": todos_now},
+    )
+
+
+async def _run_call(
+    tool_context: dict[str, Any],
+    dispatch: Any,
+    call: ToolCall,
+    arguments: dict,
+    *,
+    answered: bool = False,
+    user_answer: Any = None,
+    decided_by_user: bool = False,
+) -> tuple[str, str, int]:
+    """One call through `dispatch`, journaled and timed; never raises.
+
+    The single door for running a tool from the loop: pass 3, and a call
+    started early while the reply streams (`speculation.py`), both come here.
+    """
     # Its own copy of the context. `call_id` used to be written onto the
     # single shared dict immediately before each dispatch, which is exactly
     # the field a concurrent sibling would overwrite — and
     # `invoke_subagent` reads it to record which tool call spawned a
     # worker, so a race there misattributes whole runs.
-    ctx = {**batch.tool_context, "call_id": call.id,
-           # The person's answer to an `ask_user` card, and whether a
-           # manager's decision about its worker came from the person.
-           "answered": call.id in batch.answers,
-           "user_answer": batch.answers.get(call.id),
-           "decided_by_user": call.id in batch.decided}
+    ctx = {**tool_context, "call_id": call.id,
+           "answered": answered,
+           "user_answer": user_answer,
+           "decided_by_user": decided_by_user}
     from chat.tools.registry import timeout_of
     from logs import changes
 
     # Always bind, None included (D18): a child run that awaits inline (an
     # eval, or `invoke_subagent`'s worker) must never record into the parent's
-    # change set. The owner is read from the batch, so one call here is one
+    # change set. The owner is read from the context, so one call here is one
     # binding and the unbind below restores whatever was bound before.
-    owner = batch.tool_context.get("change_owner")
+    owner = tool_context.get("change_owner")
     binding = None
     if owner:
         binding = changes.Binding(
@@ -2679,7 +2890,7 @@ async def _dispatch_one(batch: _Batch, call: ToolCall, arguments: dict) -> tuple
         started = time.monotonic()
         try:
             async with asyncio.timeout(limit):
-                output = await batch.dispatch(call.name, arguments, ctx)
+                output = await dispatch(call.name, arguments, ctx)
             status = "completed"
         except asyncio.TimeoutError:
             status = "failed"
@@ -2846,12 +3057,27 @@ async def _dispatch_calls(batch: _Batch) -> None:
                     _fetch_companion_images(arguments["query"])
                 )
 
+    reached = time.monotonic()
+    head_start_ms: list[int] = []
+
+    async def _run(call: ToolCall, arguments: dict) -> tuple[str, str, int]:
+        # A call the reply started early, with exactly these arguments, is
+        # taken as finished work; anything else is dispatched here. Both went
+        # through the same door (`_run_call`).
+        item = speculation.claim(batch.early, call.name, arguments) if batch.early else None
+        if item is not None:
+            outcome = await item.task
+            if outcome is not None:
+                head_start_ms.append(min(outcome[2], int((reached - item.started) * 1000)))
+                return outcome
+        return await _dispatch_one(batch, call, arguments)
+
     try:
         if len(concurrent) > 1:
             logger.info("[Tools] iter=%d dispatching %d calls in parallel: %s",
                         batch.iteration, len(concurrent), [c.name for c, _ in concurrent])
             gathered = await asyncio.gather(
-                *(_dispatch_one(batch, c, a) for c, a in concurrent)
+                *(_run(c, a) for c, a in concurrent)
             )
             batch.outcomes.update({c.id: o for (c, _), o in zip(concurrent, gathered)})
         else:
@@ -2859,7 +3085,14 @@ async def _dispatch_calls(batch: _Batch) -> None:
 
         for call, arguments in serial:
             logger.info("[Tools] iter=%d %s(%s)", batch.iteration, call.name, sorted(arguments))
-            batch.outcomes[call.id] = await _dispatch_one(batch, call, arguments)
+            batch.outcomes[call.id] = await _run(call, arguments)
+        if head_start_ms:
+            # What overlapping the stream bought: per call, the part of its run
+            # that happened before the reply finished. The plan's measure for
+            # Phase 8B, which it expected to be a few hundred milliseconds.
+            logger.info("[Latency] speculative it=%d used=%d/%d head_start=%dms",
+                        batch.iteration, len(head_start_ms), len(batch.planned),
+                        max(head_start_ms))
     finally:
         # Never leave a companion running past the dispatches: pass 4 awaits
         # each one it needs, and anything unneeded (a declined call, a
@@ -3951,6 +4184,9 @@ async def run_turn(
             # nothing at all. Read it from the result, which is where it now lives.
             awaiting_approval = bool(final.get("__interrupt__"))
     finally:
+        # A read started early and never claimed must not outlive the turn
+        # (`speculation.py`); normally `tools_node` already took them all.
+        speculation.discard(turn.memo)
         # A run that paused is not over: its prepared fold waits for the approval
         # and is settled when the run really ends. Every other ending settles
         # here, on the error and cancel paths too, so no fold spend is dropped.
@@ -3972,6 +4208,8 @@ async def run_turn(
     # saved with the message, so it does not carry the tag out.
     result_metadata = dict(final.get("metadata", dict(metadata or {})))
     result_metadata.pop("untrusted_tag", None)
+    # Prompt plumbing for the next pass, never a fact about the answer.
+    result_metadata.pop(OPENING_NOTES_KEY, None)
     return TurnResult(
         answer=answer,
         thinking=final.get("thinking", ""),

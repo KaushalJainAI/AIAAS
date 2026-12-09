@@ -1134,6 +1134,12 @@ async def _run_chat_turn(
             f"{context_update}\n\n{command_resolution.context_block}"
             if context_update else command_resolution.context_block
         )
+    # Connections whose tools wait for `load_tools` (Phase 7, off by default).
+    # Here and never in the system prompt: the list changes as they are loaded.
+    from chat.tools import connections as _connections
+
+    if (waiting := await _connections.context_block(user.id, str(session.id))):
+        context_update = f"{context_update}\n\n{waiting}" if context_update else waiting
     if context_update:
         wire_history.append({"role": "system", "content": context_update})
 

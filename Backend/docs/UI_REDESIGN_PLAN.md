@@ -73,6 +73,6 @@ on its own first.
 
 ## Open
 
-- **B3 and B12** — built 2026-12-09 (H-XXX-ux in `DESIGN_HISTORY.md`), not
+- **B3 and B12** — built 2026-12-09 (H-194 in `DESIGN_HISTORY.md`), not
   checked by hand in a browser; the mobile app does not offer either yet.
 - **Not started** — nothing in the file is built.
