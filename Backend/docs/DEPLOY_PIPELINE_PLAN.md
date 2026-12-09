@@ -1,7 +1,17 @@
 # A deploy that cannot half-fail, with backups off the server
 
-Status: proposed 2026-12-09. Nothing built. Every step that touches production
-needs the owner's go-ahead at the time it is done.
+Status: proposed 2026-12-09. **Phases 2–3 code done 2026-12-10** (branch
+`feature/deploy-pipeline`, not merged, not deployed, no production change):
+`scripts/deploy.sh` implements the fixed order below with `--dry-run`, the
+backend image ships `pg_dump` so step 1's `backup_db` works on Postgres,
+`boot` keeps its migrate (see Phase 2 note), the tracked prod compose pins
+`DEBUG`/`CORS_ALLOW_ALL_ORIGINS` to `False`, and `.env.example` is labelled
+local-only. **Phase 1 (off-server backups, bucket, cron, disk snapshots,
+restore test) is awaiting the owner's go-ahead** and nothing in it has been
+touched. Phase 3's `check_env` command itself lands via `feature/dev-setup`;
+this branch only calls it (step 0 locally, again in the step-3 one-off
+container against the production env). Every step that touches production
+still needs the owner's go-ahead at the time it is done.
 
 ## Why
 
@@ -52,6 +62,26 @@ down until someone restores by hand. The pattern below comes from
 - Rollback = run the script with the previous tag. A migration is undone only
   by restoring the dump (keep migrations forward-only).
 
+Built (2026-12-10, code only): `scripts/deploy.sh` from the dev machine —
+step 0 `check_env` (local call), step 1 `backup_db` in the running backend
+printing the backup id, step 2 pull the three images by SHA tag and write a
+compose override pinning them (the server compose file is never edited, and
+the repo prod file with its own TLS service is never run on the shared VM),
+step 3 `check_env` + `migrate` as one-off containers (stop on failure, old
+app still running), step 4 start backend/frontend/sandbox only, step 5 health
+check with a timeout and automatic rollback to the previous tag, then record
+the tag in `~/aiaas/.deployed-tag`. `--dry-run` prints every command and
+executes nothing. The pure tag logic (`valid_tag`, `parse_tag_file`,
+`resolve_tags`) is sourceable and tested (`workflow_backend/tests/
+test_deploy_script.py`, plus `bash -n` and a manual dry-run; shellcheck was
+not available on the dev machine). `manage.py boot` was **not** stripped of
+its migrate: local compose has no other migrate step and a crash restart
+must never serve against an unexpected schema, so boot's migrate stays as
+the safety net and the step-3 one-off is the deploy-time source of truth
+(DEPLOYMENT.md §4). One transition note: step 1 needs `pg_dump` in the
+*running* backend image (now installed by the Dockerfile); an older running
+image stops at step 1, safely, and is deployed past by hand once (DEPLOYMENT.md §3).
+
 ### Phase 3: settings checked before start
 
 - A `manage.py check_env` that reads every setting the deployment needs and
@@ -61,6 +91,15 @@ down until someone restores by hand. The pattern below comes from
   CORS to True (compose overrides them; fix the file), and plan the
   `SECRET_KEY` rotation (it logs everyone out: do it in a quiet hour, announce
   it).
+
+Built here (2026-12-10, tracked files only): `docker-compose.prod.yml` now
+pins `CORS_ALLOW_ALL_ORIGINS: "False"` in `environment:` next to the existing
+`DEBUG: "False"` pin — the settings default alone did not win, because the
+server `.env` arrives via `env_file` and set it `True` (see DEPLOYMENT.md §5).
+`Backend/.env.example` is labelled a local-development template, not the
+production env. The server's real `.env` is **not** edited by any of this; it
+remains an owner step, as does the `SECRET_KEY` rotation, whose quiet-hour
+plan is now written in DEPLOYMENT.md §5. Nothing has been rotated.
 
 ### Phase 4: previews per pull request (optional)
 

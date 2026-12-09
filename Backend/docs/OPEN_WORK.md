@@ -38,8 +38,8 @@ doc. Last reviewed 2026-12-09.
 
 - **Backups stay on the VM.** The nightly dump and uploads are not copied off the VM, and there is no disk snapshot schedule. [DEPLOYMENT.md](../../DEPLOYMENT.md) §7
 - **Backups are world-readable** on the VM.
-- **`SECRET_KEY` is short.** Rotating it logs everyone out, so plan the rotation.
-- **`.env` still sets `DEBUG` and CORS to True.** Compose overrides both, but fix the file so it is not wrong. [DEPLOYMENT.md](../../DEPLOYMENT.md) §5
+- **`SECRET_KEY` is short.** Rotating it logs everyone out. The quiet-hour rotation plan is written (DEPLOYMENT.md §5); doing it is still an owner step, and it has not been done.
+- **Server `.env` still sets `DEBUG` and CORS to True.** The tracked prod compose now pins both `False` in `environment:`, so they do not reach the app, but fix the server file itself so it is not wrong. [DEPLOYMENT.md](../../DEPLOYMENT.md) §5
 
 ## Paid runs (needs the owner's go-ahead)
 
