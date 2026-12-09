@@ -506,10 +506,24 @@ class AgentRunStream:
         """The run is waiting for an admission slot. Best-effort like every
         frame here: a run must not fail because nobody could be told it is
         waiting, and `workflow_start` on admission is still the signal that
-        it began executing."""
+        it began executing.
+
+        The frame usually goes out before the browser has subscribed (it is
+        sent as the 202 is returned), so the state is also kept where the run
+        list and detail can read it (`logs/queued.py`) until the run is
+        admitted or gives up."""
+        from logs import queued
+        from workflow_backend.thresholds import ADMISSION_WAIT_SECONDS
+
+        await queued.amark(self.execution_id, wait_seconds=ADMISSION_WAIT_SECONDS)
         await self._safe(self._broadcaster.workflow_queued(self.execution_id))
 
     async def run_started(self, goal: str) -> None:
+        from logs import queued
+
+        # Admitted: no longer waiting. Cleared before the frame, so a client
+        # that refetches on `workflow_start` reads `queued: false`.
+        await queued.aclear(self.execution_id)
         # A resumed run continues an execution that already has steps. Starting
         # the counter at zero again would give two rows the same `order`, and
         # the projection orders by it — the trace would come back interleaved.
@@ -536,6 +550,10 @@ class AgentRunStream:
 
     async def run_finished(self, *, status: str, answer: str,
                            duration_ms: int) -> None:
+        from logs import queued
+
+        # A run that never got a slot ends here without ever starting.
+        await queued.aclear(self.execution_id)
         # The last turn's decision is only knowable once the run ends: the model
         # that "answered" may in fact have paused for approval, or failed.
         if status in ('paused', 'failed'):

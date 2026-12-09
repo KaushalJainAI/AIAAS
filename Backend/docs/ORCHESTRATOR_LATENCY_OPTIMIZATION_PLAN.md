@@ -29,6 +29,11 @@ TTFT. Real production measurements exist; see below.
   (curation fold, follow-ups) pass `effort="none"`.
 - **Admission limits env-configurable** (`RUNS_PER_USER_LIMIT`,
   `RUNS_TOTAL_LIMIT`, `ADMISSION_WAIT_SECONDS`).
+- **Admission-wait telemetry** (2026-12-09): besides the `workflow_queued`
+  frame, a run waiting for a slot is marked in the cache (`logs/queued.py`)
+  until it is admitted or gives up, so the run list, run detail and Activity
+  live feed say `queued` even to a page that loaded after the frame went out.
+  The web shows it as "Waiting for a slot".
 - **Per-turn memoisation** of MCP descriptors; warm Redis cache with
   background refresh; `[Latency] pre-model` instrumentation.
 
@@ -59,8 +64,6 @@ TTFT. Real production measurements exist; see below.
 
 ## Open
 
-- **Admission-wait telemetry in the run stream** (queued vs executing) —
-  the one Phase-5 item not shipped.
 - **`cached=0` prefix chase** — diff serialized requests between
   iterations and find what moves.
 - **Phase 7 — on-demand loading with speculative warming** — open.

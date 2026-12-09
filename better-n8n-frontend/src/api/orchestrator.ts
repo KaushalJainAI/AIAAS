@@ -44,6 +44,8 @@ export interface HITLRequest {
   detail?: HITLDetail | null;
   /** An `ask_user` question's shape (kind, options, bounds); see `lib/question`. */
   question?: unknown;
+  /** An approval's call arguments, for "Edit before approving" (B3). Null on other rows. */
+  args?: Record<string, unknown> | null;
 }
 
 /**
@@ -75,6 +77,12 @@ export interface HITLResponse {
   /** An option label, a number, a list of options or a sentence. */
   response?: string | number | string[];
   data?: Record<string, unknown>;
+  /**
+   * With `approve` only: the person's edit of the paused call (B3). Approved
+   * once; the server refuses an edit that adds arguments the tool does not
+   * take or changes a value's kind, and the agent's scopes still apply.
+   */
+  edited_arguments?: Record<string, unknown>;
 }
 
 export const orchestratorService = {

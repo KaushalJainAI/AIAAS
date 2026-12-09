@@ -167,6 +167,18 @@ export interface ChatStreamState {
   agentRun: LiveAgentRun | null;
   /** The latest command card (mission, status, cost, findings, confirm). */
   commandCard: LiveCommandCard | null;
+  /**
+   * What the running turn has spent so far (`turn_usage`, B12): cumulative,
+   * replaced on every frame. Null until the first model call answers.
+   */
+  turnUsage: LiveTurnUsage | null;
+}
+
+/** The running turn's spend so far, as the last `turn_usage` frame said. */
+export interface LiveTurnUsage {
+  tokens: number;
+  costUsd: string;
+  costSource: string;
 }
 
 const EMPTY: ChatStreamState = {
@@ -191,6 +203,7 @@ const EMPTY: ChatStreamState = {
   pendingQuestion: null,
   agentRun: null,
   commandCard: null,
+  turnUsage: null,
 };
 
 type Action =
@@ -335,6 +348,16 @@ function reduceEvent(state: ChatStreamState, event: StreamEvent): ChatStreamStat
         },
       };
     }
+    case 'turn_usage':
+      // Cumulative on the server, so the latest frame replaces the last.
+      return {
+        ...state,
+        turnUsage: {
+          tokens: num(event.tokens) ?? 0,
+          costUsd: str(event.cost_usd),
+          costSource: str(event.cost_source),
+        },
+      };
     case 'command_card':
       return {
         ...state,

@@ -242,6 +242,10 @@ async def agent_approve(request, agent_id: int):
             # subset of the paused call's own arguments. Refused before the
             # call is approved, so a bad narrowing leaves the run paused.
             match=request.data.get('match') or None,
+            # The person's edit of the paused call (B3): approved once, and
+            # checked against the call in the checkpoint before anything is
+            # written. Whether it may run is the dispatch doors' decision.
+            arguments=request.data.get('edited_arguments'),
         )
     except ApprovalRefused as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)

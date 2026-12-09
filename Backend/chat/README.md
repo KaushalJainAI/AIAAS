@@ -48,6 +48,7 @@ Design: [`docs/CHAT_AGENT.md`](../docs/CHAT_AGENT.md). Context lifecycle:
 | `turn/extraction.py` | Fallback parser for models that write tool calls as text instead of native tool calls |
 | `turn/side_calls.py` | Model calls a turn makes outside its own loop (for example, follow-up questions). Priced into the turn's cost |
 | `turn/steering.py` | Messages sent to a running turn |
+| `turn/edits.py` | Checks a person's edit of a paused tool call before it is approved: same tool, only arguments it takes, same kinds of value, approved once |
 | `turn/todos.py` | The run's plan: `update_todos`, with history. `settle()` turns any step still `doing` into "not finished" when a turn ends, so a saved plan never looks busy |
 | `turn/pace.py` | quick, standard or deep, and the budget the model is told about |
 | `turn/limits.py` | The orchestrator's limits, as one account has set them |

@@ -32,6 +32,7 @@ from workflow_backend.thresholds import (
 )
 
 from . import changes
+from .queued import queued_ids
 from .models import AgentStep, AgentTurn, ChangeSet, ExecutionLog, SubAgentRevision
 
 _STEP_FIELDS = (
@@ -411,9 +412,16 @@ def execution_page(
     page = paginate_keyset(qs.select_related('subagent', 'revision'),
                            limit=limit, cursor=cursor)
 
+    # Which of this page's live runs are still waiting for a slot: one cache
+    # round trip, and only for rows that could be (`logs/queued.py`).
+    waiting = queued_ids(
+        row.execution_id for row in page.items if row.status == 'running')
     return {
         "count": total,
-        "results": [_execution_row(row) for row in page.items],
+        "results": [
+            _execution_row(row, queued=str(row.execution_id) in waiting)
+            for row in page.items
+        ],
         "limit": limit,
         "next_cursor": page.next_cursor,
         "has_more": page.has_more,
@@ -434,13 +442,16 @@ def _agent_name(execution: ExecutionLog) -> str | None:
     return f'{name} (deleted)' if name else None
 
 
-def _execution_row(execution: ExecutionLog) -> dict[str, Any]:
+def _execution_row(execution: ExecutionLog, *, queued: bool = False) -> dict[str, Any]:
     return {
         "id": execution.id,
         "execution_id": str(execution.execution_id),
         "workflow_id": execution.subagent_id,
         "workflow_name": _agent_name(execution),
         "status": execution.status,
+        # `running` covers a run still waiting for an admission slot; this
+        # says which. True only while it waits (`logs/queued.py`).
+        "queued": queued,
         "trigger_type": execution.trigger_type,
         "caller": execution.caller,
         "mission_id": execution.mission_id,
@@ -585,7 +596,11 @@ def execution_detail(user, execution_id: str) -> dict[str, Any] | None:
     orphans = [_step_row(s) for s in steps_by_turn.get(None, [])]
 
     detail = {
-        **_execution_row(execution),
+        **_execution_row(
+            execution,
+            queued=execution.status == 'running'
+            and bool(queued_ids([execution.execution_id])),
+        ),
         "credits_used": execution.credits_used,
         "supervision_level": execution.supervision_level,
         "failure_category": execution.failure_category,

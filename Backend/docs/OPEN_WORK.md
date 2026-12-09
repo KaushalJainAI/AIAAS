@@ -13,21 +13,20 @@ doc. Last reviewed 2026-12-09.
 - **ChatGPT plan provider** (built 2026-10-11). Never run against a real account. Also open: a per-user concurrent-call cap, the `reasoning.encrypted_content` round trip, 503 retry, and the hosted-site consent screen. [CHATGPT_PLAN_PROVIDER_PLAN](CHATGPT_PLAN_PROVIDER_PLAN.md)
 - **UX overhaul** (Phases 0–11 and 13 built 2026-11-19, undeployed). Not checked on a real phone or with a live agent run. [UX_OVERHAUL_PLAN](UX_OVERHAUL_PLAN.md)
 - **Agent config, specialists, schedules, tool configuration.** Browser click-throughs and acceptance checks are not recorded. [AGENT_CONFIG_IMPROVEMENT_PLAN](AGENT_CONFIG_IMPROVEMENT_PLAN.md), [SPECIALIST_AGENTS_PLAN](SPECIALIST_AGENTS_PLAN.md), [SCHEDULES_SIMPLIFICATION_PLAN](SCHEDULES_SIMPLIFICATION_PLAN.md), [TOOL_CONFIGURATION_PLAN](TOOL_CONFIGURATION_PLAN.md)
+- **Approval and cost UX** (built 2026-12-09, undeployed): edit a request before approving it (B3), the running turn's cost (B12), a cost breakdown on each reply, and "Waiting for a slot" on queued runs. Not checked by hand in a browser; the mobile app does not draw any of it yet ([mobile-native/PARITY.md](../../mobile-native/PARITY.md)). [UI_REDESIGN_PLAN](UI_REDESIGN_PLAN.md)
 - **Sheets formulas.** Check in a browser that `=1+1` shows 2 without a reload. [OFFICE_SUITE_PLAN](OFFICE_SUITE_PLAN.md)
 - **Mobile app.** Not yet run on a device. Also open: voice input and read-aloud, the "Allow for this chat" approval scope, `eas init`, the DeviceToken route, and Google connect (needs the website deployed). [MOBILE_APP_PLAN](MOBILE_APP_PLAN.md), [mobile-native/PARITY.md](../../mobile-native/PARITY.md)
 
 ## Not built yet
 - **Code tab.** `/code` opens a placeholder page (`better-n8n-frontend/src/pages/Code.tsx`). The real tab needs a workspace engine, and `Backend/workspaces/engine.py` raises on every call. [CODING_AGENTS_PLAN](CODING_AGENTS_PLAN.md)
 - **Run-view upgrades** (live view, P8). [PLATFORM_CAPABILITIES_PLAN](PLATFORM_CAPABILITIES_PLAN.md)
-- **Admission-wait telemetry.** The backend sends `workflow_queued` (`agents/agent/stream.py`), but no screen reads it yet. [ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN](ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN.md)
 - **Orchestrator latency.** The `cached=0` prefix chase, Phase 7 (on-demand loading and warming), Phase 8 Problem B (speculative dispatch). [ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN](ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN.md)
 - **Evals.** Remove chat from the agent page so evals are owned by the orchestrator; starter-kit coverage for every agent type; the create-dataset wizard. [EVAL_EXPANSION_PLAN](EVAL_EXPANSION_PLAN.md)
 - **Solution memory.** The S5 benchmark suite; a per-org choice of capture model. [SOLUTION_MEMORY_PLAN](SOLUTION_MEMORY_PLAN.md)
 - **Team knowledge, later items.** Share agents with an org, topic owners, export before deleting an org. [ORG_KNOWLEDGE_PLAN](ORG_KNOWLEDGE_PLAN.md)
 - **Vision agent.** `ask_vision` on a PDF page or a chart page (needs a PDF rasterizer; a scanned PDF's text is already read at upload, `inference/ocr.py`); lift `chat/vision/` into a shared `perception/` package. [VISION_AGENT](VISION_AGENT.md)
-- **Agent config.** The draft switch needs a data migration; a per-message cost breakdown. [AGENT_CONFIG_IMPROVEMENT_PLAN](AGENT_CONFIG_IMPROVEMENT_PLAN.md)
+- **Agent config.** The draft switch needs a data migration. [AGENT_CONFIG_IMPROVEMENT_PLAN](AGENT_CONFIG_IMPROVEMENT_PLAN.md)
 - **Specialists.** Screenshots to `ask_vision`; charts inside `.docx`. [SPECIALIST_AGENTS_PLAN](SPECIALIST_AGENTS_PLAN.md)
-- **UI redesign.** B3 (edit a request before approving it) and B12 (live turn cost) are deferred. [UI_REDESIGN_PLAN](UI_REDESIGN_PLAN.md)
 - **Schedules.** Optional Phase 5 (the same claim-then-run fix for the other sweeps). [SCHEDULES_SIMPLIFICATION_PLAN](SCHEDULES_SIMPLIFICATION_PLAN.md)
 - **Connector catalogue.** Phases 1–8 and 11–14 not started (0, 9 and 10 are built). Each of the 23 API cards needs a live `connector_check` with a test key. Cal.com's per-operation `cal-api-version` values are declared in `calcom.json` (from Cal.com's reference, 2026-11-25) and still need that live check. [CONNECTOR_CATALOGUE_PLAN](CONNECTOR_CATALOGUE_PLAN.md), [DESIGN_HISTORY.md](../../DESIGN_HISTORY.md) (H-179)
 

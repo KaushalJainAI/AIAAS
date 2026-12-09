@@ -29,7 +29,7 @@ import RunControls from '../runs/RunControls';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { useLiveRun } from '../../hooks/useLiveRun';
 import RunDetail from './RunDetail';
-import { StatusDot, StatusPill, when } from './bits';
+import { StatusDot, StatusPill, runStatus, when } from './bits';
 
 /** Statuses whose detail can still change, so an open run keeps refreshing. */
 const LIVE_STATUSES = new Set(['running', 'pending', 'paused']);
@@ -418,7 +418,7 @@ export default function HistoryList({ pendingCount }: { pendingCount: number }) 
             <span className="font-medium text-sm flex-1 truncate">
               {detail?.workflow_name ?? 'Linked run'}
             </span>
-            {detail && <StatusPill status={detail.status} />}
+            {detail && <StatusPill status={runStatus(detail)} />}
             <button onClick={() => setOpenId(null)}
               className="text-[12px] text-muted-foreground hover:text-foreground">
               Close
@@ -506,7 +506,7 @@ export default function HistoryList({ pendingCount }: { pendingCount: number }) 
                       <Target className="w-3 h-3" />#{run.mission_id}
                     </span>
                   )}
-                  <span className="w-28 shrink-0"><StatusDot status={run.status} /></span>
+                  <span className="w-28 shrink-0"><StatusDot status={runStatus(run)} /></span>
                   <span className="text-[12px] text-muted-foreground w-24 text-right">{CALLER_LABELS[run.caller] ?? run.trigger_type}</span>
                   <span
                     className={cn(

@@ -40,6 +40,7 @@ from rest_framework.response import Response
 from logs.models import ExecutionLog
 
 from . import queries
+from .queued import queued_ids
 
 #: Nothing returns an unbounded list. Per-kind caps feed a global cap; the
 #: response says `truncated` rather than looking complete.
@@ -73,6 +74,9 @@ def _agent_run_items(user) -> list[dict[str, Any]]:
         .select_related('subagent', 'revision')
         .order_by('-created_at')[:LIVE_LIMIT]
     )
+    # Runs still waiting for an admission slot (`logs/queued.py`), one cache
+    # round trip for the list.
+    waiting = queued_ids(log.execution_id for log in rows if log.status == 'running')
     items = []
     for log in rows:
         guards = (getattr(log.subagent, 'guardrails', None) or {}) if log.subagent_id else {}
@@ -93,6 +97,8 @@ def _agent_run_items(user) -> list[dict[str, Any]]:
             'id': str(log.execution_id),
             'title': queries._agent_name(log) or 'Agent run',
             'status': log.status,
+            # Opened but not admitted yet: the box is at its run limit.
+            'queued': str(log.execution_id) in waiting,
             'started_at': _iso(started),
             'elapsed_s': _elapsed_s(started),
             'spend_rupees': rupees_for(log.tokens_used),

@@ -1356,14 +1356,20 @@ async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
         except Exception:  # noqa: BLE001
             logger.exception("[Agent] on_model_turn observer raised")
 
+    total_tokens = state.get("total_tokens", 0) + completion.tokens
+    usage = state.get("usage", EMPTY_USAGE) + completion.usage
+    # The meter on the running turn (B12): after every model call, the whole
+    # turn so far, so the person sees spend while it happens.
+    await _report_spend(turn, usage, total_tokens, meta)
+
     return {
         # Overflow compaction first: the replacements carry the ids they
         # replace, so `add_messages` substitutes them in place, and the new
         # turn lands after them exactly as it would have.
         "messages": [*curated, message],
         "thinking": thinking,
-        "total_tokens": state.get("total_tokens", 0) + completion.tokens,
-        "usage": state.get("usage", EMPTY_USAGE) + completion.usage,
+        "total_tokens": total_tokens,
+        "usage": usage,
         "provider_error": completion.error,
         "empty_reason": empty_reason,
         # Carried explicitly: `meta` is a copy, so an update that omitted it
@@ -2201,6 +2207,9 @@ class _Batch:
     answers: dict[str, Any]
     #: call id -> (decision, reason) the person gave on an `answer_subagent` card.
     decided: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: call id -> the arguments the model proposed, for calls the person edited
+    #: before approving (B3). The call itself already carries the edit.
+    edited: dict[str, dict] = field(default_factory=dict)
     #: (call, arguments) for every call that will be dispatched, in call order.
     planned: list[tuple[ToolCall, dict]] = field(default_factory=list)
     #: call id -> (output, status, duration_ms).
@@ -2390,6 +2399,39 @@ def _audit(batch: _Batch, name: str, arguments: dict) -> dict | None:
         return None
 
 
+#: `metadata` key for the person's edits to paused calls: {call_id: arguments}.
+#: Written by `approve_tool_call` from outside the graph, like the approval
+#: itself, so it survives the interrupt's rollback.
+EDITED_ARGS_KEY = "edited_tool_args"
+
+
+def _calls_with_edits(
+    raw_calls: Sequence[dict], meta: dict, approved: set[str],
+) -> tuple[list[ToolCall], dict[str, dict]]:
+    """The batch's calls, with a person's approved edits already in them (B3).
+
+    Substituted here, before pass 1, so the edited arguments are the ones every
+    later check sees: the gates, the plan, and the two dispatch doors
+    (`AgentToolbox.dispatch` / `execute_chat_tool`) and the tool's own scope
+    checks. An edit is honoured only for a call that is also approved — an
+    edit is part of an approval, never a way round one.
+
+    Returns (calls, {call id: the arguments the model proposed}).
+    """
+    edits = meta.get(EDITED_ARGS_KEY) or {}
+    calls: list[ToolCall] = []
+    originals: dict[str, dict] = {}
+    for raw in raw_calls:
+        proposed = dict(raw.get("args") or {})
+        edit = edits.get(raw["id"]) if isinstance(edits, dict) else None
+        if isinstance(edit, dict) and raw["id"] in approved:
+            originals[raw["id"]] = proposed
+            calls.append(ToolCall(id=raw["id"], name=raw["name"], arguments=dict(edit)))
+        else:
+            calls.append(ToolCall(id=raw["id"], name=raw["name"], arguments=proposed))
+    return calls, originals
+
+
 async def tools_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     """Execute every tool the last assistant turn asked for, in four passes.
 
@@ -2418,12 +2460,12 @@ async def tools_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
     # A hit taints the turn exactly as a pattern hit does.
     if tool_context["tainted_by"] is None and tool_context["autonomy"] in ("auto", "full"):
         tool_context["tainted_by"] = await _model_taint(state)
+    approved = set(meta.get("approved_tool_calls", []) or [])
+    calls, edited = _calls_with_edits(last.tool_calls, meta, approved)
     batch = _Batch(
         turn=turn,
-        calls=[
-            ToolCall(id=raw["id"], name=raw["name"], arguments=dict(raw.get("args") or {}))
-            for raw in last.tool_calls
-        ],
+        calls=calls,
+        edited=edited,
         meta=meta,
         trace=list(state.get("tool_trace", [])),
         iteration=_turn_number(state["messages"]),
@@ -2433,7 +2475,7 @@ async def tools_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
         policy=policy,
         dispatch=turn.tool_dispatch or tool_registry.execute_chat_tool,
         rejected=dict(meta.get("rejected_tool_calls", {}) or {}),
-        approved=set(meta.get("approved_tool_calls", []) or []),
+        approved=approved,
         answers=dict(meta.get("question_answers", {}) or {}),
     )
 
@@ -2578,6 +2620,10 @@ async def _plan_calls(batch: _Batch) -> None:
         entry = {"tool": call.name, "args": arguments, "iteration": batch.iteration,
                  "thought": batch.reasoning, "summary": batch.reasoning,
                  "call_id": call.id}
+        # The person changed this call before approving it; the steps panel
+        # says so, and `args` above is what actually ran.
+        if call.id in batch.edited:
+            entry["edited"] = True
         # Filed under the plan step in progress when the call was made, so the
         # plan can show what each step actually did. The plan as it stood at
         # the start of this batch: an `update_todos` in the same batch applies
@@ -2889,8 +2935,15 @@ async def _record_results(batch: _Batch) -> list[ToolMessage]:
         # character. Anything trimmed is stored and named in what comes back.
         model_output = await tool_output.bound(
             call.name, output, {**batch.tool_context, "call_id": call.id})
+        content = enclose_result(turn, call.name, model_output)
+        if call.id in batch.edited:
+            # Our sentence, so outside the untrusted envelope: the model must
+            # know the call it asked for is not the call that ran.
+            from .edits import model_note
+
+            content = f"{model_note(batch.edited[call.id], call.arguments)}\n\n{content}"
         results.append(ToolMessage(
-            content=enclose_result(turn, call.name, model_output),
+            content=content,
             tool_call_id=call.id, name=call.name,
         ))
     return results
@@ -3028,6 +3081,59 @@ async def _summariser_for(turn: TurnContext):
     summarise.model_id = model
 
     return summarise
+
+
+def _price_running(
+    model: str, usage: TokenUsage, meta: dict, side: Sequence[Any] = (),
+) -> tuple[Decimal, str]:
+    """The turn's spend so far, priced the way `_persist_answer` will price it.
+
+    The model loop on the turn's model, plus what tools charged for themselves
+    (`tool_costs`) and model calls made inside tools (`side_calls`, the vision
+    witness). Follow-up questions and a pending context fold come after and are
+    not in it: the saved message's figure is the final one. Sync: pricing reads
+    the model registry.
+    """
+    from llm.pricing import combine_sources, cost_for_usage
+
+    cost, source = (Decimal("0"), "unpriced") if usage.is_empty else cost_for_usage(model or "", usage)
+    sources = [source] if not usage.is_empty else []
+    for entry in meta.get("tool_costs") or []:
+        try:
+            cost += Decimal(str(entry.get("cost_usd") or 0))
+        except (ArithmeticError, ValueError):
+            continue
+        sources.append(entry.get("cost_source") or "estimated")
+    for call in side:
+        call_cost, call_source = cost_for_usage(call.model, call.usage)
+        cost += call_cost
+        sources.append(call_source)
+    return cost, combine_sources(sources) if sources else "unpriced"
+
+
+async def _report_spend(turn: TurnContext, usage: TokenUsage, tokens: int, meta: dict) -> None:
+    """Send the running turn's spend so far as a `turn_usage` frame (B12).
+
+    Chat only: an agent run's sink drops the frame, so pricing it there would
+    be a registry read per step for nobody (`approval_queue` marks an agent
+    run). Never raises — a meter must not break the turn it is metering.
+    """
+    if turn.sink is null_sink or turn.approval_queue:
+        return
+    try:
+        from llm.pricing import quantize_usd
+
+        from . import side_calls
+
+        # Read here, in the turn's own context, and handed over: the pricing
+        # runs in a worker thread.
+        side = side_calls.collected()
+        cost, source = await sync_to_async(_price_running)(turn.model, usage, meta, side)
+        await turn.sink(Event.TURN_USAGE, {
+            "tokens": int(tokens), "cost_usd": str(quantize_usd(cost)), "cost_source": source,
+        })
+    except Exception:  # noqa: BLE001
+        logger.exception("[Agent] Could not report the turn's running cost")
 
 
 @sync_to_async
@@ -3480,6 +3586,37 @@ def _checked_match(
     return clean
 
 
+def _checked_edit(
+    arguments: Any, *, scope: str, match: Any, snapshot, call_id: str,
+) -> dict[str, Any] | None:
+    """A person's edit to the paused call, checked, or ApprovalRefused (B3).
+
+    Only a call in the *latest* assistant turn can be edited: that is the turn
+    `tools_node` is paused on, and an edit filed against an older call would
+    be a row nothing ever reads. The tool and its proposed arguments come from
+    the checkpoint, never from the client. Returns None when nothing changed.
+    """
+    if arguments is None:
+        return None
+    from .edits import EditRefused, checked_edit, tool_schema
+
+    messages = (snapshot.values or {}).get("messages", []) if snapshot.values else []
+    last = messages[-1] if messages else None
+    pending = None
+    if isinstance(last, AIMessage):
+        pending = next((c for c in last.tool_calls or [] if c.get("id") == call_id), None)
+    if pending is None:
+        raise ApprovalRefused("That call is no longer waiting for an approval.")
+    name = pending.get("name") or ""
+    try:
+        return checked_edit(
+            arguments, tool=name, original=pending.get("args") or {},
+            schema=tool_schema(name), scope=scope, match=match,
+        )
+    except EditRefused as exc:
+        raise ApprovalRefused(str(exc)) from exc
+
+
 async def _remember_narrowed(
     *, user_id: int, tool_name: str, session_key: str, match: dict[str, Any],
 ) -> None:
@@ -3508,6 +3645,7 @@ async def approve_tool_call(
     thread_id: str, call_id: str, *, remember: bool = False,
     scope: str = "", session_key: str = "", user_id: int | None = None,
     match: dict[str, Any] | None = None,
+    arguments: dict[str, Any] | None = None,
 ) -> None:
     """
     Record a user's approval so the paused run can resume past it.
@@ -3553,6 +3691,14 @@ async def approve_tool_call(
     It is checked against the paused call before anything is written, and
     refused with ApprovalRefused when it is not a subset of that call's
     arguments, or when the scope is not `session`.
+
+    `arguments` is the person's edit of the paused call (B3): the call runs
+    with these instead of the model's. Checked by `edits.checked_edit` before
+    anything is written (same tool, only arguments it takes, same kinds of
+    value, size cap, scope `once` only) and filed in `metadata` beside the
+    approval. Whether the edited call may *run* is not decided here: it is
+    substituted before `tools_node`'s passes, so the dispatch doors and the
+    tool's own scope checks judge it exactly as they judge the model's.
     """
     scope = scope or ("always" if remember else "once")
     if scope not in ("once", "session", "always"):
@@ -3565,6 +3711,9 @@ async def approve_tool_call(
     narrowed = _checked_match(
         match, scope=scope, user_id=user_id, snapshot=snapshot, call_id=call_id,
     )
+    edited = _checked_edit(
+        arguments, scope=scope, match=match, snapshot=snapshot, call_id=call_id,
+    )
     if not snapshot.values:
         logger.warning("[HITL] No state for thread %s; approval ignored", thread_id)
         return
@@ -3574,6 +3723,11 @@ async def approve_tool_call(
     if call_id not in approved:
         approved.append(call_id)
     meta["approved_tool_calls"] = approved
+    if edited is not None:
+        edits = dict(meta.get(EDITED_ARGS_KEY) or {})
+        edits[call_id] = edited
+        meta[EDITED_ARGS_KEY] = edits
+        logger.info("[HITL] %s edited before approval on thread %s", call_id, thread_id)
     await get_graph().aupdate_state(config, {"metadata": meta})
 
     if scope == "once" or user_id is None:

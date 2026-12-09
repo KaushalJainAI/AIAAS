@@ -13,6 +13,7 @@ import {
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { clearChatDraft, useChatDraft } from '@/hooks/useChatDraft';
 import ThinkingTimer from './ThinkingTimer';
+import LiveTurnCost from './LiveTurnCost';
 import {
   Loader2,
   X,
@@ -1080,6 +1081,8 @@ export default function StandaloneChat() {
      * refuses anything that is not a subset of the paused call's arguments.
      */
     match?: Record<string, unknown>,
+    /** The person's edit of the request (B3); approved once. */
+    edited?: Record<string, unknown>,
   ) => {
     if (!conversationId || !pendingToolCall) return;
 
@@ -1107,6 +1110,7 @@ export default function StandaloneChat() {
           {
             approvalScope: scope,
             approvalMatch: scope === 'session' ? match : undefined,
+            editedArguments: edited,
           },
         ),
       { intent: activeIntent },
@@ -2320,6 +2324,7 @@ export default function StandaloneChat() {
                             <span key={statusMessage} className="inline-block text-[15px] font-semibold text-foreground/80 animate-fade-in">{statusMessage}</span>
                           </span>
                           <ThinkingTimer active={isLoading} />
+                          <LiveTurnCost usage={live.turnUsage} />
                         </div>
                         {live.thinking && (
                           <button

@@ -179,24 +179,31 @@ class ChatSessionViewSet(viewsets.ModelViewSet):
 
 # ── Sending messages ─────────────────────────────────────────────────────────
 
+def _checked_approval_requested(payload) -> bool:
+    """Whether the body asks for an approval that must be checked up front."""
+    return isinstance(payload, dict) and bool(
+        payload.get("match") or payload.get("edited_arguments") is not None)
+
+
 async def _apply_narrowed_approval(session, user, payload) -> str | None:
-    """Record a narrowed approval before the turn starts; return the refusal.
+    """Record a narrowed or edited approval before the turn starts; return the refusal.
 
     `run_chat_turn` approves through `approve_tool_call` but has no notion of
-    `match`, so a narrowed approval is written here first, by the same
-    function. The turn's own approve then finds the call already approved and
-    the session rule already in place: both writes are idempotent. Refused
-    here, the turn never starts and the card stays paused.
+    `match` or of an edit (B3), so such an approval is written here first, by
+    the same function. The turn's own approve then finds the call already
+    approved, the session rule and the edit already in place: both writes are
+    idempotent. Refused here, the turn never starts and the card stays paused.
 
     Memory-off sessions get a throwaway checkpoint id per request (see
     `pipeline._thread_id`), so no paused call can be found under it and the
-    narrowing is refused. That is the safe answer.
+    narrowing or edit is refused. That is the safe answer.
     """
-    if not isinstance(payload, dict):
+    if not _checked_approval_requested(payload):
         return None
     match = payload.get("match")
+    edited = payload.get("edited_arguments")
     approval = (payload.get("approve_tool_call") or "").strip()
-    if not match or not approval:
+    if not approval:
         return None
     try:
         await approve_tool_call(
@@ -205,7 +212,8 @@ async def _apply_narrowed_approval(session, user, payload) -> str | None:
             scope=str(payload.get("approval_scope") or "").strip().lower(),
             session_key=str(session.id),
             user_id=user.id,
-            match=match,
+            match=match or None,
+            arguments=edited,
         )
     except ApprovalRefused as exc:
         return str(exc)
@@ -263,9 +271,9 @@ async def send_message_stream(request, session_id: str):
 
     payload = json_body(request)
 
-    # A narrowed approval is refused before the stream starts, so the client
-    # gets a plain 400 it can show on the card instead of a dead turn.
-    if isinstance(payload, dict) and payload.get("match"):
+    # A narrowed or edited approval is refused before the stream starts, so
+    # the client gets a plain 400 it can show on the card instead of a dead turn.
+    if _checked_approval_requested(payload):
         session = await get_session(session_id, user)
         refusal = await _apply_narrowed_approval(session, user, payload)
         if refusal is not None:

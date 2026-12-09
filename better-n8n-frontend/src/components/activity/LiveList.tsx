@@ -19,7 +19,7 @@ import evalsService from '../../api/evals';
 import { chatService, logsService } from '../../api';
 import { cn } from '../../lib/utils';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
-import { StatusPill, elapsed, when } from './bits';
+import { StatusPill, elapsed, runStatus, when } from './bits';
 
 function errorText(err: unknown, fallback: string): string {
   const data = (err as { response?: { data?: { error?: string } } }).response?.data;
@@ -96,7 +96,7 @@ function LiveRow({ item }: { item: LiveItem }) {
         </p>
       </div>
       {item.kind === 'agent_run'
-        ? <StatusPill status={item.status} />
+        ? <StatusPill status={runStatus(item)} />
         : <span className="text-[11px] text-muted-foreground capitalize shrink-0">{item.status}</span>}
       <div className="flex items-center gap-1.5 shrink-0">
         {actions.map(({ id, label }) => {

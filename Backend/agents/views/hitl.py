@@ -107,6 +107,8 @@ async def respond_to_hitl(request, request_id: str):
                     # Narrowed approvals ("applies to this vendor"). Refused
                     # before anything is approved, so the row stays pending.
                     match=request.data.get('match') or None,
+                    # An edit of the paused call (B3), approved once.
+                    arguments=request.data.get('edited_arguments'),
                 )
             except ApprovalRefused as exc:
                 return Response({'error': str(exc)}, status=400)
