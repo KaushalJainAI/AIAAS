@@ -288,8 +288,19 @@ def _all_recipients(args: Dict) -> list[str]:
     `to` (a reply, whose recipient is read from the original only at send)."""
     if not (args.get("to") or "").strip():
         return []
-    fields = [args.get(key) or "" for key in ("to", "cc", "bcc")]
-    return [addr for _name, addr in getaddresses(fields) if addr]
+    # Parse each field on its own, never the three joined in one call:
+    # Python 3.12's strict `getaddresses` expects one parsed address per
+    # field (plus one per comma) and discards the whole list as [('', '')]
+    # when the count disagrees — joining ['bob@example.com', '', ''] parses
+    # to 2 entries, not the expected 3, so an ordinary to-only send looked
+    # recipient-less and an eval send was refused for the wrong reason.
+    recipients = []
+    for key in ("to", "cc", "bcc"):
+        value = args.get(key) or ""
+        if value.strip():
+            recipients.extend(
+                addr for _name, addr in getaddresses([value]) if addr)
+    return recipients
 
 
 async def _compose(args: Dict, context: Dict) -> dict[str, Any]:
