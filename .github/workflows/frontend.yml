@@ -9,10 +9,16 @@ on:
     branches: [main, develop]
     paths:
       - "better-n8n-frontend/**"
+      - "Backend/e2e/**"
+      - "Backend/requirements.txt"
+      - "Backend/workflow_backend/settings/e2e.py"
       - ".github/workflows/frontend.yml"
   pull_request:
     paths:
       - "better-n8n-frontend/**"
+      - "Backend/e2e/**"
+      - "Backend/requirements.txt"
+      - "Backend/workflow_backend/settings/e2e.py"
       - ".github/workflows/frontend.yml"
 
 concurrency:
@@ -57,3 +63,83 @@ jobs:
 
       - name: Build
         run: npx vite build
+
+  # Filmed flow tests (Backend/docs/FLOW_TESTS_PLAN.md): the ten user flows
+  # in better-n8n-frontend/tests/e2e/flows/ against the real backend with
+  # the model scripted at the wire (Backend/e2e/) — no paid provider call
+  # is reachable from this job (network guard + hard-set fake keys). Both
+  # viewports, every run filmed; videos and BUGS.md are uploaded as
+  # artifacts (14 days) and never committed. No retries: a flaky flow is
+  # fixed or marked test.fail(), never silently retried.
+  flows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      E2E_FLOWS: "1"
+      E2E_API_URL: http://localhost:8765
+      E2E_API_TARGET: http://localhost:8765
+      DJANGO_SETTINGS_MODULE: workflow_backend.settings.e2e
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: better-n8n-frontend/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: Backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: pip install -r ../Backend/requirements.txt
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      # One command migrates, seeds, installs the scripted model and the
+      # network guard, and serves on 8765. Wait on the login endpoint —
+      # boot (migrate + seed) takes a minute or two, and a fixed sleep
+      # would either waste it or race it.
+      - name: Start the scripted-model backend
+        working-directory: Backend
+        run: |
+          nohup python -u manage.py e2e_serve --fresh --port 8765 > ../e2e-backend.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf -o /dev/null -X POST http://127.0.0.1:8765/api/auth/login/ \
+                 -H 'Content-Type: application/json' \
+                 -d '{"email":"flow@e2e.test","password":"Flow-e2e-2026!"}'; then
+              echo "backend ready after ${i}0s"; exit 0
+            fi
+            sleep 5
+          done
+          echo "backend did not come up; log tail:"
+          tail -50 ../e2e-backend.log
+          exit 1
+
+      # Playwright's webServer starts vite; E2E_API_TARGET (job env) points
+      # its proxy at the scripted backend above.
+      - name: Run flows (phone + desktop, filmed)
+        run: npx playwright test --project=phone --project=desktop
+
+      - name: Backend log on failure
+        if: failure()
+        run: tail -100 ../e2e-backend.log || true
+
+      - name: Upload flow videos, traces and BUGS.md
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flow-test-results
+          path: |
+            better-n8n-frontend/test-results/
+            better-n8n-frontend/BUGS.md
+            better-n8n-frontend/playwright-report/
+          retention-days: 14
+          if-no-files-found: warn
