@@ -74,6 +74,7 @@ one line, so you do not have to open the file to see where it stands.
 | [RECENT_PAGES_PLAN.md](RECENT_PAGES_PLAN.md) | Jump back to the pages you last used (recent-apps style) | Proposed 2026-11-26. Not built |
 | [KEYBOARD_SHORTCUTS_PLAN.md](KEYBOARD_SHORTCUTS_PLAN.md) | Standard keyboard shortcuts across the web app | Proposed 2026-11-26. Not built |
 | [IMPROVEMENT_SPRINT_2026_12.md](IMPROVEMENT_SPRINT_2026_12.md) | The parallel improvement sprint of 2026-12-09: four workstreams, how they were merged, what is open | Built 2026-12-09 (H-192..H-195), undeployed, not checked by hand |
+| [IMPROVEMENT_ROUND_2.md](IMPROVEMENT_ROUND_2.md) | Round 2 (2026-12-10): the six sprint follow-up plans — flow tests, gap triage, sprint follow-ups, dev setup, deploy pipeline, feature status — how each lead ran, interruptions/takeovers, merge log, what is still gated | Built 2026-12-10 (H-196..H-201), undeployed; CI fixes in flight |
 | [FLOW_TESTS_PLAN.md](FLOW_TESTS_PLAN.md) | Filmed Playwright tests, one per user flow, phone and desktop, in CI | Proposed 2026-12-09 |
 | [DEPLOY_PIPELINE_PLAN.md](DEPLOY_PIPELINE_PLAN.md) | Backups off the server, immutable images, migrate-then-start, health gate, rollback | Proposed 2026-12-09 |
 | [DEV_SETUP_PLAN.md](DEV_SETUP_PLAN.md) | One command to a seeded local app; every missing setting named at once | Proposed 2026-12-09 |
