@@ -60,6 +60,30 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/auth/account/:
+    delete:
+      operationId: api_auth_account_destroy
+      description: 'DELETE: erase the account, after password confirmation (U2).'
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/auth/account/export/:
+    get:
+      operationId: api_auth_account_export_retrieve
+      description: 'GET: the whole account as one JSON download (U2).'
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          description: No response body
   /api/auth/api-keys/:
     get:
       operationId: api_auth_api_keys_list
