@@ -496,6 +496,14 @@ BROWSER_FRAME_TTL_SECONDS=3600     # How long the last browser picture stays vie
 OUTBOUND_DAILY_CAP=100             # Messages an account's agents may send per 24 h, all channels
 OUTBOUND_HOLD_SECONDS=20           # Seconds an attended send waits so the person can cancel it; 0 = send at once
 OUTBOUND_HOLD_SWEEP_SECONDS=15     # Beat interval for the sweep that delivers held sends whose timer was lost
+WEBHOOK_RUNS_PER_HOUR=60           # Per-trigger webhook starts per hour; over it returns 429 (agents/views/triggers.py)
+WEBHOOK_MAX_LIVE_RUNS=3            # Live runs one webhook trigger may have at once
+CHAT_MAX_LIVE_RUNS=4               # Live delegated runs one conversation may start at once (agents/agent/runtime.py)
+VIDEO_POLL_SWEEP_SECONDS=30        # In-process imagine video-poll sweep interval (prod runs no Celery)
+INDEXING_STALL_SWEEP_SECONDS=300   # Stuck-document re-queue sweep interval (inference)
+ESIGN_CALLBACK_BASE_URL=           # Base URL for e-sign callback links; blank = feature off (chat/tools/esign.py)
+ESIGN_EXPIRY_DAYS=30               # Days an e-sign envelope stays valid before the expiry sweep closes it
+ESIGN_SWEEP_SECONDS=86400        # Beat interval for the e-sign expiry sweep
 CHANGE_HISTORY_DAYS=               # Days a change set is kept for undo; blank = RECYCLE_BIN_RETENTION_DAYS
 CHANGE_SET_SWEEP_SECONDS=86400     # Beat interval for the purge of old change sets (logs/changes.py)
 OUTBOUND_AI_DISCLOSURE=unattended  # AI line on sent messages: unattended | always | never (evals always)
