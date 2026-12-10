@@ -146,3 +146,5 @@ bash.exe.stackdump
 # Stray logs, and dated benchmark scorecards (only reports/latest.md is kept)
 *.log.err
 Backend/eval/benchmarks/reports/20*.md
+# The flow tests' throwaway database, checkpoints and uploads (settings/e2e.py)
+Backend/.e2e/
