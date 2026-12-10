@@ -59,6 +59,7 @@ export function parseApproval(event: SseEvent): PendingApproval | null {
     return label ? [{ label, value: str(field.value) }] : [];
   });
   const effect = str(detail.effect);
+  const args = obj(event.args);
   return {
     callId,
     tool,
@@ -69,6 +70,7 @@ export function parseApproval(event: SseEvent): PendingApproval | null {
     effect: effect === 'read' || effect === 'reversible' || effect === 'irreversible' ? effect : undefined,
     leavesWorkspace: detail.leaves_workspace === true,
     firstContact: detail.first_contact === true,
+    ...(Object.keys(args).length ? { args } : {}),
   };
 }
 

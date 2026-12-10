@@ -67,6 +67,11 @@ class AgentApproveSerializer(serializers.Serializer):
         choices=['once', 'session', 'always'], required=False, default='',
         allow_blank=True,
     )
+    #: The person's edit of the paused call (B3): the full arguments object
+    #: to run instead of the model's. Declared here so the API docs and the
+    #: generated contract carry it, not only the chat and Inbox doors; checked
+    #: against the call in the checkpoint by `approve_tool_call` either way.
+    edited_arguments = serializers.DictField(required=False)
 
     def validate(self, attrs):
         """Resolve the two spellings into one answer.
@@ -245,7 +250,7 @@ async def agent_approve(request, agent_id: int):
             # The person's edit of the paused call (B3): approved once, and
             # checked against the call in the checkpoint before anything is
             # written. Whether it may run is the dispatch doors' decision.
-            arguments=request.data.get('edited_arguments'),
+            arguments=serializer.validated_data.get('edited_arguments'),
         )
     except ApprovalRefused as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)

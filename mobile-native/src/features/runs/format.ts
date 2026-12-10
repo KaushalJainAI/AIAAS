@@ -110,6 +110,37 @@ export function costQualifier(source: CostSource | '' | null | undefined): strin
   return '';
 }
 
+/**
+ * What each part of a reply's cost is, in words (`metadata.cost_breakdown`).
+ * Mirrors `better-n8n-frontend/src/lib/cost.ts`; an unknown kind shows its
+ * own name rather than nothing.
+ */
+const COST_PART_LABEL: Record<string, string> = {
+  answer: 'Answer',
+  follow_ups: 'Suggested follow-ups',
+  tools: 'Tools that charge',
+  side_calls: 'Other models',
+};
+
+export function costPartLabel(kind: string): string {
+  return COST_PART_LABEL[kind] ?? kind;
+}
+
+/** A part of a reply's cost as one line: "Answer · ₹0.012 estimated · 1,200 tokens". */
+export function describeCostPart(part: {
+  kind: string;
+  cost_usd: string;
+  cost_source: CostSource | '' | null | undefined;
+  tokens?: number;
+  models?: string[];
+}): string {
+  const figure = `${formatCostInr(part.cost_usd, part.cost_source)} ${costQualifier(part.cost_source)}`.trim();
+  const bits = [costPartLabel(part.kind), figure];
+  if (part.tokens) bits.push(`${part.tokens.toLocaleString()} tokens`);
+  if (part.kind !== 'answer' && part.models?.length) bits.push(part.models.join(', '));
+  return bits.join(' · ');
+}
+
 /** A rupee value as a number, for charts. Unpriced and missing values are zero. */
 export function inrValue(costUsd: string | number | null | undefined): number {
   const parsed = typeof costUsd === 'number' ? costUsd : parseFloat(costUsd ?? '');

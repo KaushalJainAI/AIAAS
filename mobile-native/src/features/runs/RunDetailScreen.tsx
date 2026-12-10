@@ -137,7 +137,9 @@ export function RunDetailScreen({ executionId }: { executionId: string }) {
           <View style={styles.row}>
             <StatusPill status={d.status} />
             <Text style={[typography.caption, styles.grow, { color: colors.mutedText, textAlign: 'right' }]} numberOfLines={1}>
-              {CALLER_LABEL[d.caller] ?? d.trigger_type}
+              {d.queued && d.status === 'running'
+                ? 'Waiting for a slot'
+                : (CALLER_LABEL[d.caller] ?? d.trigger_type)}
             </Text>
           </View>
           <Fact label="Started" value={formatWhen(d.started_at ?? d.created_at)} />

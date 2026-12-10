@@ -173,7 +173,14 @@ class PendingSend(models.Model):
         ('failed', 'Failed'),         # the provider refused; nothing went out
         ('unknown', 'Unknown'),       # stuck in `sending`; may or may not have gone (D14)
     ]
-    TOOL_CHOICES = [('message_send', 'Message'), ('gmail_send_message', 'Email')]
+    TOOL_CHOICES = [
+        ('message_send', 'Message'),
+        ('gmail_send_message', 'Email'),
+        ('calendar_create_event', 'Calendar invite'),
+        ('calendar_update_event', 'Calendar change'),
+        ('calendar_delete_event', 'Calendar cancellation'),
+        ('calendar_respond_to_event', 'Calendar reply'),
+    ]
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
@@ -194,6 +201,12 @@ class PendingSend(models.Model):
     error = models.TextField(blank=True, default='')
     chat_session_id = models.CharField(max_length=100, blank=True, default='')
     execution_id = models.CharField(max_length=64, blank=True, default='')
+    #: When the send tool began queueing this send, captured before any of the
+    #: database work that precedes the insert. `created_at` is when the row
+    #: landed, which can be after a Stop pressed in between; the stop check
+    #: at delivery compares against this moment instead (sprint follow-up 3).
+    #: Null on rows queued before the column existed: those read created_at.
+    queued_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

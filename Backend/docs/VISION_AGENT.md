@@ -126,13 +126,13 @@ instead of laundering it into a clean number.
 ## Phases and open items
 
 - **Phase 1 (done):** images, chat, end to end, on NIM.
-- **Phase 2 (open):** visual documents — chart pages and questions about a
-  PDF page need a rasterizer (`pypdfium2`; `pymupdf` is AGPL) to reach the
-  witness or `nemotron-parse`. Deliberately separated so Phase 1 did not block
-  on it. Since 2026-12-09 a scanned PDF's *text* is read at upload without one
-  (`inference/ocr.py`: the scan's own page image, taken out with pypdf, read by
-  `SCAN_OCR_MODEL` through `llm.access`), so the knowledge base and the chat
-  model get its words; asking the witness about a page is still this phase.
+- **Phase 2 (PDF pages done 2026-12-10; chart pages open):** questions about
+  a PDF page: `ask_vision` takes a 1-based `page`, rendered to a picture with
+  pypdfium2 (`inference/ocr.py::render_pdf_page`; `pymupdf` is AGPL) and sent
+  to the witness in `history`. The same render reads vector-drawn pages for
+  OCR at upload. Chart pages reaching `nemotron-parse` remain open. Since
+  2026-12-09 a scanned PDF's *text* is read at upload from its own page images
+  (`SCAN_OCR_MODEL` through `llm.access`).
 - **Phase 3 (open):** lift `chat/vision/` into a shared `perception/`
   package so agent runs, not only chat, can hand media to a text-only model.
 - **Tool calling is not checked.** `AIModel.supports_tool_calling` is stored,

@@ -5,7 +5,7 @@ The mobile app (`mobile-native/`) aims to do everything the web app
 place it does not, so nobody has to rediscover them. Update it when you close a
 gap or open a new one.
 
-Last checked: 2026-11-13. **Nothing here has been run on a real phone yet**,
+Last checked: 2026-12-10. **Nothing here has been run on a real phone yet**,
 so expect layout and behaviour bugs that this list does not know about.
 
 ## How each area is served
@@ -22,14 +22,7 @@ so expect layout and behaviour bugs that this list does not know about.
 - **Voice input** and **read aloud** in chat: they need audio recording and
   playback packages, which are not installed.
 - **"Allow for this chat"** approval scope: the approval card offers
-  *Approve once* and *Decline* only.
-- **Edit a request before approving it** (B3, web 2026-12-09): the chat card
-  and the Inbox do not offer *Edit*. The server takes an optional
-  `edited_arguments` beside an approval; the bodies the app sends are
-  unchanged and still valid.
-- **Running cost of a turn** (`turn_usage` frames), the **cost breakdown** on a
-  finished reply (`metadata.cost_breakdown`) and the **"Waiting for a slot"**
-  run state (`queued` on runs and Activity live items): not drawn yet.
+  *Approve once*, *Edit* and *Decline* only.
 - **Staff-only model catalogue tools** (refresh the catalogue, edit fallbacks)
   and the **accent colour** picker in Settings.
 - **Tools → My tools** (custom API and database tools from the Tools page).
@@ -43,6 +36,21 @@ so expect layout and behaviour bugs that this list does not know about.
   findings-detail and pause/resume command cards.
 - **Run detail** does not draw the files, charts or team-task lanes stored on a
   run (`output_data`).
+## Approval edits, costs and queued runs
+
+At parity (2026-12-10). The chat approval card and the Inbox request screen
+offer **Edit** before approving (B3): the same field logic as the web
+(`src/features/chat/argumentsEdit.ts`, mirrored from
+`better-n8n-frontend/src/lib/argumentsEdit.ts`), sent as `edited_arguments`
+beside the approval, exactly the web's body (`src/features/chat/
+ArgumentEditor.tsx`, `useChatTurn.approve`). The running turn's cost folds
+from `turn_usage` frames and reads "₹… so far" under the live turn; a finished
+reply with more than one cost part lists its `metadata.cost_breakdown` lines
+(`src/features/runs/format.ts::describeCostPart`, mirroring the web's
+`lib/cost.ts`). A run waiting for a slot (`queued` on runs, run detail and
+Activity live items) says **Waiting for a slot** instead of the running
+spinner. Typechecked and linted; not run on a device.
+
 ## Undo changes
 
 At parity. A chat answer whose `metadata.changes.total` is above zero shows

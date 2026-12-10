@@ -810,7 +810,7 @@ def _image_bytes(path: str) -> bytes:
 UNCHECKED_IMAGES = "more raw images than the injection check reads"
 
 
-async def check_raw_images(attachments: Sequence[Any]) -> str | None:
+async def check_raw_images(attachments: Sequence[Any], *, fail_closed: bool = False) -> str | None:
     """Why this turn's raw images taint it, or None.
 
     The answer is the quote from an image that addresses an AI, or
@@ -822,6 +822,12 @@ async def check_raw_images(attachments: Sequence[Any]) -> str | None:
     `prepare_attachments` returned, so a described image (a pointer, never shown)
     is not read here. Nothing is read from disk when the check is off.
     The caller runs it only in auto/full (chat/turn/pipeline.py).
+
+    `fail_closed` (a `full` turn, owner's decision 2026-12-10): a check that
+    produced no verdict — timeout, provider error, unreadable reply, an image
+    that could not be read from disk — taints the turn instead of passing.
+    The person asked for no gates in `full`, but an unread image is not the
+    same as a read-and-clean one; `auto` keeps failing open, as calibrated.
     """
     from core.safety import moderation
 
@@ -843,14 +849,18 @@ async def check_raw_images(attachments: Sequence[Any]) -> str | None:
         path = att.file.path if hasattr(att.file, "path") else att.file.name
         if not validate_attachment_path(path):
             logger.warning("[Attachments] not checking %s: path outside the media root", name)
+            if fail_closed:
+                return moderation.IMAGE_CHECK_FAILED
             continue
         try:
             data = await asyncio.to_thread(_image_bytes, path)
         except OSError as exc:
             logger.warning("[Attachments] cannot read %s for the injection check: %s", name, exc)
+            if fail_closed:
+                return moderation.IMAGE_CHECK_FAILED
             continue
         inputs.append((data, image_mime_for(getattr(att, "filename", "") or path)))
-    return await moderation.first_image_injection(inputs)
+    return await moderation.first_image_injection(inputs, fail_closed=fail_closed)
 
 
 def _seat_attachments(

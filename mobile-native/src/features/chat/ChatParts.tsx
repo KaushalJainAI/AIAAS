@@ -13,7 +13,9 @@ import { Text } from '../../components/Text';
 import { fontFamily } from '../../fonts';
 import { UndoChangesLink } from '../changes/UndoChangesLink';
 import { radius, spacing, typography, useTheme } from '../../theme';
+import { describeCostPart, formatCostInr, costQualifier } from '../runs/format';
 import { AgentRunCard, AnswerExtras, BlockedNotice } from './AnswerExtras';
+import { ArgumentEditor } from './ArgumentEditor';
 import { CommandCard } from './CommandCard';
 import { parseBrowser } from './frames';
 import { PlanList } from './PlanList';
@@ -72,6 +74,42 @@ export function ThinkingBlock({ text, live }: { text: string; live: boolean }) {
   );
 }
 
+/** "₹0.012 estimated" from a `turn_usage` frame, as the web's LiveTurnCost writes it. */
+function liveCostFigure(usage: { costUsd: string; costSource: string }): string {
+  const source = usage.costSource as Parameters<typeof formatCostInr>[1];
+  return `${formatCostInr(usage.costUsd, source)} ${costQualifier(source)}`.trim();
+}
+
+interface CostPartLine {
+  kind: string;
+  cost_usd: string;
+  cost_source: string;
+  tokens?: number;
+  models?: string[];
+}
+
+/** `metadata.cost_breakdown`, read defensively; a malformed part is dropped. */
+function parseCostParts(raw: unknown): CostPartLine[] {
+  if (!Array.isArray(raw)) return [];
+  const parts: CostPartLine[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const part = item as Record<string, unknown>;
+    const kind = typeof part.kind === 'string' ? part.kind : '';
+    if (!kind) continue;
+    parts.push({
+      kind,
+      cost_usd: typeof part.cost_usd === 'string' ? part.cost_usd : '',
+      cost_source: typeof part.cost_source === 'string' ? part.cost_source : '',
+      tokens: typeof part.tokens === 'number' ? part.tokens : undefined,
+      models: Array.isArray(part.models)
+        ? part.models.filter((m): m is string => typeof m === 'string')
+        : undefined,
+    });
+  }
+  return parts;
+}
+
 /** The assistant's answer: reasoning, text, then everything the turn produced. */
 function AnswerBody({
   content,
@@ -104,7 +142,7 @@ export function MessageBubble({
   onLongPress?: (message: ChatMessage) => void;
   onReviewSolution?: Parameters<typeof AnswerExtras>[0]['onReviewSolution'];
 }) {
-  const { spacing: s } = useTheme();
+  const { colors, spacing: s } = useTheme();
   const meta = message.metadata ?? {};
   const pressable = Boolean(onLongPress);
   const wrap = (node: ReactNode) =>
@@ -156,6 +194,24 @@ export function MessageBubble({
         />
       ) : null}
       {meta.changes && meta.changes.total > 0 ? <UndoChangesLink setId={meta.changes.set_id} /> : null}
+      {(() => {
+        // The breakdown, as the web's receipt splits it: only when the cost
+        // has more than one part (sprint follow-up 6).
+        const parts = parseCostParts(meta.cost_breakdown);
+        if (parts.length <= 1) return null;
+        return (
+          <View style={{ gap: 2 }}>
+            {parts.map((part) => (
+              <Text key={part.kind} style={[typography.caption, { color: colors.mutedText }]}>
+                {describeCostPart({
+                  ...part,
+                  cost_source: part.cost_source as Parameters<typeof describeCostPart>[0]['cost_source'],
+                })}
+              </Text>
+            ))}
+          </View>
+        );
+      })()}
     </View>,
   );
 }
@@ -163,13 +219,17 @@ export function MessageBubble({
 export function ApprovalCard({
   approval,
   onApprove,
+  onApproveEdited,
   onDeny,
 }: {
   approval: PendingApproval;
   onApprove: () => void;
+  /** Approves the person's edit of the paused call (B3), when args are known. */
+  onApproveEdited?: (edited: Record<string, unknown>) => void;
   onDeny: () => void;
 }) {
   const { colors, spacing: s, radius: r } = useTheme();
+  const [editing, setEditing] = useState(false);
   const warnings: string[] = [];
   if (approval.leavesWorkspace) warnings.push('This sends something outside your workspace.');
   if (approval.firstContact) warnings.push('First time this agent writes to them.');
@@ -203,15 +263,34 @@ export function ApprovalCard({
             {w}
           </Text>
         ))}
+        {editing && approval.args && onApproveEdited ? (
+          <ArgumentEditor
+            args={approval.args}
+            onSubmit={onApproveEdited}
+            onCancel={() => setEditing(false)}
+          />
+        ) : null}
       </View>
-      <View style={[styles.actions, { borderTopColor: colors.border, padding: s.md }]}>
-        <View style={{ flex: 1 }}>
-          <Button title={approval.actionLabel} onPress={onApprove} />
+      {editing && approval.args && onApproveEdited ? null : (
+        <View style={[styles.actions, { borderTopColor: colors.border, padding: s.md }]}>
+          <View style={{ flex: 1 }}>
+            <Button title={approval.actionLabel} onPress={onApprove} />
+          </View>
+          {approval.args && onApproveEdited ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Edit before approving"
+              onPress={() => setEditing(true)}
+              style={styles.textAction}
+            >
+              <Text style={[typography.label, { color: colors.mutedText }]}>Edit</Text>
+            </Pressable>
+          ) : null}
+          <Pressable accessibilityRole="button" accessibilityLabel="Decline" onPress={onDeny} style={styles.textAction}>
+            <Text style={[typography.label, { color: colors.mutedText }]}>Decline</Text>
+          </Pressable>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Decline" onPress={onDeny} style={styles.textAction}>
-          <Text style={[typography.label, { color: colors.mutedText }]}>Decline</Text>
-        </Pressable>
-      </View>
+      )}
     </View>
   );
 }
@@ -362,7 +441,7 @@ export function LiveTurn({
   onCancelCommand,
 }: {
   state: TurnState;
-  onApprove: (callId: string) => void;
+  onApprove: (callId: string, edited?: Record<string, unknown>) => void;
   onReject: (callId: string) => void;
   onSkip: (callId: string) => void;
   onAnswer: (callId: string, value: string | number | string[]) => void;
@@ -389,6 +468,11 @@ export function LiveTurn({
       {state.active && state.status && !idle ? (
         <Text style={[typography.caption, { color: colors.mutedText }]}>{state.status}</Text>
       ) : null}
+      {state.turnUsage ? (
+        <Text style={[typography.caption, { color: colors.mutedText }]}>
+          {`${liveCostFigure(state.turnUsage)} so far`}
+        </Text>
+      ) : null}
       <AnswerExtras
         sources={state.sources}
         images={state.images}
@@ -412,6 +496,7 @@ export function LiveTurn({
         <ApprovalCard
           approval={approval}
           onApprove={() => onApprove(approval.callId)}
+          onApproveEdited={(edited) => onApprove(approval.callId, edited)}
           onDeny={() => onReject(approval.callId)}
         />
       ) : null}

@@ -22,6 +22,11 @@ run by the send tools after the user's approval and before the provider call:
   discloses.
 * **Evals** may send for real only to recipients on `EVAL_SEND_ALLOWLIST`
   (empty by default, so none): `eval_refusal`.
+* **Calendar invites are sends** (2026-12-10): a calendar write that emails
+  attendees meets this floor and the send window in `chat/tools/google/
+  calendar.py`, like a message. The generic API caller is not a send — it
+  has no recipient to check — but an eval may not write through it at all
+  (`chat/tools/apicaller.py::call_api`).
 """
 from __future__ import annotations
 

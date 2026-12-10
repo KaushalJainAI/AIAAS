@@ -7,6 +7,16 @@ attendees**, and an email already delivered to a colleague is not undone by
 deleting the event. That is the question `effect` answers — what happens if
 nobody was asked — so `auto` autonomy still stops before any of them.
 
+**Invites are sends** (sprint follow-up 1, owner's decision 2026-12-10). A
+write that emails attendees (`send_updates` other than `none`) goes through
+the same floor as a message: `core/safety/outbound.py`'s content/daily-cap
+check and the eval recipient allowlist, and — while a person is watching —
+the 20-second send window in `messaging/holds.py`, so an invite can be
+cancelled before it leaves. An eval that cannot name every recipient (an
+update or cancellation notifies whoever is on the event, which the args do
+not say) is refused, as an email reply with no `to` is. An event with no
+attendees, or `send_updates: 'none'`, notifies nobody and is not a send.
+
 Times are passed through as the model gives them (RFC 3339, or `YYYY-MM-DD` for
 an all-day event) rather than parsed here. Google's parser is the one whose
 answer counts, and a second one in front of it can only disagree.
@@ -18,6 +28,10 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict
 from urllib.parse import quote
+
+from asgiref.sync import sync_to_async
+
+from workflow_backend.background import spawn
 
 from tools_config.overlay import alimit
 
@@ -221,6 +235,52 @@ _EVENT_FIELDS = {
 }
 
 
+def _send_updates(args: Dict) -> str:
+    return str(args.get("send_updates") or "all").strip().lower()
+
+
+def _attendees(args: Dict) -> list[str]:
+    return [str(a).strip() for a in args.get("attendees") or [] if str(a).strip()]
+
+
+def _begin(context: Dict) -> None:
+    """Stamp when this write began, for the send window's stop check."""
+    from django.utils import timezone
+
+    context['queued_at'] = timezone.now()
+
+
+async def _send_floor(context: Dict, text: str) -> str | None:
+    """`outbound.check`: the content floor and the account's daily cap."""
+    from core.safety import outbound
+
+    return await sync_to_async(outbound.check)(context.get("user_id"), text)
+
+
+async def _queue_invite(tool_name: str, args: Dict, context: Dict, label: str):
+    """Queue this invite in the send window. The row, or None when nobody
+    is watching (the caller then goes at once)."""
+    from messaging import holds
+
+    if not holds.should_hold(context):
+        return None
+    row = await sync_to_async(holds.create)(
+        context["user_id"], tool_name, {'args': args}, label, context)
+    spawn(holds.deliver_after(row.id, holds.hold_seconds()), name=f'hold:{row.id}')
+    return row
+
+
+def _queued_json(row, what: str) -> str:
+    from messaging import holds
+
+    return json.dumps({
+        "status": "queued", "queued": True, "hold_id": row.id,
+        "send_at": row.send_at.isoformat(),
+        "text": f"{what} will go out in {holds.hold_seconds()} s. "
+                "The user can cancel it until then.",
+    })
+
+
 def _event_body(args: Dict, *, partial: bool) -> dict[str, Any]:
     body: dict[str, Any] = {}
     for key in ("summary", "description", "location"):
@@ -261,6 +321,28 @@ def _event_body(args: Dict, *, partial: bool) -> dict[str, Any]:
 }, sensitive=True, effect="irreversible", connector=CONNECTOR)
 @handles_google_errors
 async def calendar_create_event(args: Dict, context: Dict) -> str:
+    _begin(context)
+    from core.safety import outbound
+
+    recipients = _attendees(args)
+    notifies = bool(recipients) and _send_updates(args) != "none"
+    if notifies:
+        refused = outbound.eval_refusal(context, recipients)
+        if refused:
+            return json.dumps({"status": "error", "error": refused})
+    refused = await _send_floor(
+        context, f"{args.get('summary') or ''} {args.get('description') or ''}".strip())
+    if refused:
+        return json.dumps({"status": "error", "error": refused})
+    if notifies:
+        label = "Invite to " + ", ".join(recipients[:3])
+        row = await _queue_invite("calendar_create_event", args, context, label)
+        if row is not None:
+            return _queued_json(row, "The invitation")
+    return json.dumps(await _create_event(args, context))
+
+
+async def _create_event(args: Dict, context: Dict) -> dict[str, Any]:
     body = _event_body(args, partial=False)
     params: dict[str, Any] = {"sendUpdates": args.get("send_updates") or "all"}
     if args.get("add_meet_link"):
@@ -275,7 +357,7 @@ async def calendar_create_event(args: Dict, context: Dict) -> str:
         context, "POST", f"{API}/calendars/{_calendar_id(args)}/events",
         params=params, json=body,
     )
-    return json.dumps({"status": "success", **_event_summary(e)})
+    return {"status": "success", **_event_summary(e)}
 
 
 @tool({
@@ -301,17 +383,42 @@ async def calendar_create_event(args: Dict, context: Dict) -> str:
 }, sensitive=True, effect="irreversible", connector=CONNECTOR)
 @handles_google_errors
 async def calendar_update_event(args: Dict, context: Dict) -> str:
+    _begin(context)
     event_id = (args.get("event_id") or "").strip()
     if not event_id:
         return "Error: 'event_id' is required."
-    body = _event_body(args, partial=True)
-    if not body:
+    if not _event_body(args, partial=True):
         return "Error: give at least one field to change."
+    from core.safety import outbound
+
+    notifies = _send_updates(args) != "none"
+    if notifies:
+        # Who is notified is who is on the event, which the args may not say:
+        # an eval must name them (an update naming attendees must name only
+        # allowlisted ones), exactly as an email's recipients must be named.
+        refused = outbound.eval_refusal(context, _attendees(args))
+        if refused:
+            return json.dumps({"status": "error", "error": refused})
+    refused = await _send_floor(
+        context, f"{args.get('summary') or ''} {args.get('description') or ''}".strip())
+    if refused:
+        return json.dumps({"status": "error", "error": refused})
+    if notifies:
+        label = f"Calendar update to {event_id}"
+        row = await _queue_invite("calendar_update_event", args, context, label)
+        if row is not None:
+            return _queued_json(row, "The update notice")
+    return json.dumps(await _update_event(args, context))
+
+
+async def _update_event(args: Dict, context: Dict) -> dict[str, Any]:
+    event_id = (args.get("event_id") or "").strip()
+    body = _event_body(args, partial=True)
     e = await send_json(
         context, "PATCH", f"{API}/calendars/{_calendar_id(args)}/events/{quote(event_id)}",
         params={"sendUpdates": args.get("send_updates") or "all"}, json=body,
     )
-    return json.dumps({"status": "success", **_event_summary(e)})
+    return {"status": "success", **_event_summary(e)}
 
 
 @tool({
@@ -333,25 +440,49 @@ async def calendar_update_event(args: Dict, context: Dict) -> str:
 }, sensitive=True, effect="irreversible", connector=CONNECTOR)
 @handles_google_errors
 async def calendar_respond_to_event(args: Dict, context: Dict) -> str:
+    _begin(context)
     event_id = (args.get("event_id") or "").strip()
     response = args.get("response")
     if not event_id or response not in ("accepted", "declined", "tentative"):
         return "Error: 'event_id' and a 'response' of accepted, declined or tentative are required."
+    # An RSVP always notifies the organizer: a send, held while watched.
+    # The eval allowlist is checked in the core, once the event names who
+    # else is on it.
+    refused = await _send_floor(context, f"Calendar response: {response}")
+    if refused:
+        return json.dumps({"status": "error", "error": refused})
+    row = await _queue_invite(
+        "calendar_respond_to_event", args, context, f"Calendar reply to {event_id}")
+    if row is not None:
+        return _queued_json(row, "Your reply")
+    return json.dumps(await _respond_to_event(args, context))
+
+
+async def _respond_to_event(args: Dict, context: Dict) -> dict[str, Any]:
+    event_id = (args.get("event_id") or "").strip()
+    response = args.get("response")
     url = f"{API}/calendars/{_calendar_id(args)}/events/{quote(event_id)}"
     e = await get_json(context, url)
     attendees = e.get("attendees") or []
     mine = [a for a in attendees if a.get("self")]
     if not mine:
-        return json.dumps({
+        return {
             "error": "The user is not an attendee of that event, so there is nothing to respond to.",
             "code": "bad_request",
-        })
+        }
+    from core.safety import outbound
+
+    others = [str(a.get("email") or "") for a in attendees
+              if not a.get("self") and str(a.get("email") or "").strip()]
+    refused = outbound.eval_refusal(context, others)
+    if refused:
+        return {"error": refused, "code": "eval_refusal"}
     for a in mine:
         a["responseStatus"] = response
     e = await send_json(
         context, "PATCH", url, params={"sendUpdates": "all"}, json={"attendees": attendees},
     )
-    return json.dumps({"status": "success", "response": response, **_event_summary(e)})
+    return {"status": "success", "response": response, **_event_summary(e)}
 
 
 @tool({
@@ -373,11 +504,61 @@ async def calendar_respond_to_event(args: Dict, context: Dict) -> str:
 }, sensitive=True, effect="irreversible", connector=CONNECTOR)
 @handles_google_errors
 async def calendar_delete_event(args: Dict, context: Dict) -> str:
+    _begin(context)
     event_id = (args.get("event_id") or "").strip()
     if not event_id:
         return "Error: 'event_id' is required."
+    from core.safety import outbound
+
+    notifies = _send_updates(args) != "none"
+    if notifies:
+        # A cancellation notifies whoever was invited; the args do not name
+        # them, so an eval cannot check them against its allowlist.
+        refused = outbound.eval_refusal(context, [])
+        if refused:
+            return json.dumps({"status": "error", "error": refused})
+    refused = await _send_floor(context, f"Calendar event {event_id} cancellation")
+    if refused:
+        return json.dumps({"status": "error", "error": refused})
+    if notifies:
+        row = await _queue_invite(
+            "calendar_delete_event", args, context, f"Calendar cancellation of {event_id}")
+        if row is not None:
+            return _queued_json(row, "The cancellation notice")
+    return json.dumps(await _delete_event(args, context))
+
+
+async def _delete_event(args: Dict, context: Dict) -> dict[str, Any]:
+    event_id = (args.get("event_id") or "").strip()
     await send_json(
         context, "DELETE", f"{API}/calendars/{_calendar_id(args)}/events/{quote(event_id)}",
         params={"sendUpdates": args.get("send_updates") or "all"},
     )
-    return json.dumps({"status": "success", "text": "Event deleted."})
+    return {"status": "success", "text": "Event deleted."}
+
+
+#: The write cores the send window delivers (`messaging/holds.py::_send`).
+_CALENDAR_CORES = {
+    "calendar_create_event": _create_event,
+    "calendar_update_event": _update_event,
+    "calendar_delete_event": _delete_event,
+    "calendar_respond_to_event": _respond_to_event,
+}
+
+
+async def deliver_calendar_event(tool: str, user_id: int, payload: dict) -> dict:
+    """Run one held calendar write. Takes no run context: Google calls need
+    only the user (`client._request`). Raises `DeliveryError` when the write
+    did not go out, so the sweep never retries it."""
+    from messaging.holds import DeliveryError
+
+    core = _CALENDAR_CORES.get(tool)
+    if core is None:
+        raise DeliveryError('This kind of invite can no longer be sent.')
+    try:
+        result = await core(payload.get('args') or {}, {"user_id": user_id})
+    except GoogleAPIError as exc:
+        raise DeliveryError(exc.message, code=exc.code) from exc
+    if isinstance(result, dict) and result.get('error'):
+        raise DeliveryError(str(result['error']), code=str(result.get('code') or ''))
+    return result

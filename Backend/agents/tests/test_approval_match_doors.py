@@ -147,6 +147,21 @@ class InboxRespondMatchTests(_DoorBase):
 class EditedArgumentsDoorTests(_DoorBase):
     """`edited_arguments` on both agent doors (B3): checked before anything moves."""
 
+    def test_edited_arguments_is_declared_on_the_approve_serializer(self):
+        """The API docs and the generated contract are built from the
+        serializer, so an approval edit the field does not declare is an
+        edit the contract cannot describe (sprint follow-up 8)."""
+        from agents.views.runs import AgentApproveSerializer
+
+        self.assertIn('edited_arguments', AgentApproveSerializer().fields)
+        serializer = AgentApproveSerializer(data={
+            'thread_id': 'thread-1', 'call_id': 'call-1',
+            'edited_arguments': {'to': 'vendor@example.com'},
+        })
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(serializer.validated_data['edited_arguments'],
+                         {'to': 'vendor@example.com'})
+
     def test_the_inbox_lists_an_approvals_arguments_for_its_editor(self):
         HITLRequest.objects.create(
             user=self.user, execution=self.log, node_id='call-1',

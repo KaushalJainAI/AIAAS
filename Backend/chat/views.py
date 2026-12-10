@@ -387,6 +387,10 @@ async def stop_message_stream(request, session_id: str):
         from django.utils import timezone
 
         await ChatSession.objects.filter(pk=session.pk).aupdate(stopped_at=timezone.now())
+        # Stopping the chat stops the work it delegated too, not only its own
+        # turn: a detached worker would otherwise keep running (and spending)
+        # after the person pressed Stop (sprint follow-up 2).
+        await _stop_delegated_runs(session, user)
         message = await persist_interrupted_answer(
             session, user, runs.partial_answer(run), runs.last_plan(run)
         )
@@ -406,6 +410,50 @@ async def stop_message_stream(request, session_id: str):
         pass
 
     return JsonResponse({"stopped": True, "ai_response": serialized})
+
+
+async def _stop_delegated_runs(session, user) -> None:
+    """Stop every run this chat delegated that is still going.
+
+    Through the same door the Run view's stop uses (`cancel_agent_run`, with
+    the detached-code-worker fallback `run_cancel` applies), never a second
+    way of closing a run. A run that refuses both — a delegated worker whose
+    parent is another run, still going elsewhere — is left to that parent or
+    to recovery, and is logged: stopping the chat must not fail because one
+    worker could not be reached. Never raises.
+    """
+    from agents.agent.runtime import CannotCancel, cancel_agent_run
+    from logs.models import ExecutionLog
+
+    logs = [log async for log in ExecutionLog.objects.filter(
+        user=user, chat_session=session,
+        status__in=('running', 'pending', 'paused'),
+    ).order_by('-started_at')]
+    for log in logs:
+        try:
+            await cancel_agent_run(log)
+            continue
+        except CannotCancel:
+            pass
+        except Exception:  # noqa: BLE001 — one worker must not strand the stop
+            logger.warning('[Stop] stopping delegated run %s failed', log.execution_id,
+                           exc_info=True)
+            continue
+        # Detached code workers run in their own spawned task, so stopping
+        # them alone is safe (the Run view's fallback, `stop_task`'s door);
+        # a paused worker's close is the same door's paused branch.
+        try:
+            from agents.agent import tasks as _code_tasks
+            from chat.tools.tasks import _cancel_detached
+
+            await _cancel_detached(log)
+            _code_tasks.finish_execution(
+                str(log.execution_id), status='cancelled', error='Chat stopped.')
+        except Exception:  # noqa: BLE001 — logged, never raised into the stop
+            logger.warning(
+                '[Stop] delegated run %s could not be stopped from the chat; '
+                'it will end on its own or be closed by recovery',
+                log.execution_id, exc_info=True)
 
 
 @csrf_exempt

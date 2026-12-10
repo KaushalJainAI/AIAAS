@@ -1,6 +1,48 @@
 # Follow-ups from the December 2026 sprint
 
-Status: proposed 2026-12-09. Nothing built. Code-only; no paid runs.
+Status: built 2026-12-10 on `feature/sprint-followups` (items 1–8; item 9
+deferred by the owner's decision; item 10 blocked on this branch — see its
+note). Code-only; no paid runs.
+
+Outcomes, item by item:
+
+1. **Done.** Calendar invites that email attendees are sends: content/daily-cap
+   floor + eval allowlist + the send window (`chat/tools/google/calendar.py`,
+   `messaging/holds.py`). The generic API caller is not a send (no recipient
+   to check); an eval may not write through it. Tests:
+   `chat/tests/test_eval_sends.py::EvalCalendarTests`, `EvalApiCallerTests`.
+2. **Done.** Chat Stop stops the chat's delegated runs through the Run view's
+   door (`chat/views.py::_stop_delegated_runs`). Tests:
+   `chat/tests/test_stop_stops_workers.py`.
+3. **Done.** The stop comparison uses when the tool began queueing
+   (`PendingSend.queued_at`) and is re-checked after the hold's claim. Tests:
+   `messaging/tests/test_holds_stop.py::StopDuringQueueingTests`.
+4. **Done.** pypdfium2 renders PDF pages: vector pages are read for OCR, and
+   `ask_vision` takes a `page`. Tests: `inference/tests/test_scanned_pdf_ocr.py`
+   (vector/blank/render), `chat/tests/test_vision.py::PdfPageVisionTests`.
+   NOTE: `pypdfium2==5.15.2` added to `Backend/requirements.txt` — environments
+   need it installed before deploy.
+5. **Decided and built** (owner: fail closed in `full` only). Tests:
+   `chat/tests/test_image_injection_check.py` (`*_fails_closed_*`,
+   `test_full_taints_when_the_image_check_cannot_answer_but_auto_does_not`).
+6. **Done.** Mobile: edit-before-approving (chat + Inbox), live turn cost,
+   cost breakdown, "Waiting for a slot". Gates: mobile `tsc --noEmit` + lint
+   clean; no mobile test runner exists. See `mobile-native/PARITY.md`.
+7. **Done.** Steps panel marks `edited: true` steps "edited by you". Tests:
+   `chatPieces.test.tsx` ("marks an edited step…").
+8. **Done.** `edited_arguments` declared on `AgentApproveSerializer`
+   (`agents/views/runs.py`); read from validated data. Test:
+   `agents/tests/test_approval_match_doors.py::EditedArgumentsDoorTests.
+   test_edited_arguments_is_declared_on_the_approve_serializer`.
+9. **Deferred** (owner's decision): pending `PROOF_RUNS_PLAN.md` run 1 (paid,
+   not authorised). No code change.
+10. **Blocked on this branch, ready at merge.** This branch has no
+    `contract/` tooling (`contract/sync_contract.py` does not exist here), so
+    there is nothing to regenerate into. The serializer now declares
+    `edited_arguments` (item 8) and a generated schema proves it appears
+    (`manage.py spectacular` → `edited_arguments` in the approve component);
+    the parent regenerates the contract when the contract work and this
+    branch meet.
 
 ## Why
 
