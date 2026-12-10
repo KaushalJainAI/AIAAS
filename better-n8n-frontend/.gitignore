@@ -75,4 +75,5 @@ coverage/
 playwright-report/
 blob-report/
 test-results/
+BUGS.md
 *.tsbuildinfo
