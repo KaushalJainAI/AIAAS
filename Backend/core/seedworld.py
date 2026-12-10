@@ -149,7 +149,8 @@ def seed_world(*, logins_path=None, now=None) -> dict:
     from core.models import Membership, Organization
     from inference.models import Document, Folder, KnowledgeBase
     from logs.models import AgentStep, AgentTurn, ExecutionLog
-    from solutions.models import Solution
+    from solutions.access import visible as visible_solutions
+    from solutions.api import Draft, save as save_solution
 
     assert_local_database()
     now = now or timezone.now()
@@ -292,26 +293,29 @@ def seed_world(*, logins_path=None, now=None) -> dict:
     kb.doc_count = Document.objects.filter(knowledge_base=kb).count()
     kb.save(update_fields=['doc_count', 'updated_at'])
 
-    # One shared org solution.
-    solution, _c = Solution.objects.get_or_create(
-        org=org, author=owner,
-        problem='Local dev database is locked by the agent checkpointer',
-        defaults={
-            'shared': True, 'author_name': 'Demo Owner',
-            'symptoms': 'Runs hang with "database is locked" on a busy local box.',
-            'root_cause': 'Checkpoint writes shared db.sqlite3 with the app database.',
-            'resolution': 'Give the checkpointer its own SQLite file (AGENT_CHECKPOINT_PATH) '
-                          'and never the application database.',
-            'environment': {'service': 'local-dev'},
-            'claims': [{'text': 'Checkpoint and app DB must be different files.',
-                        'kind': 'procedure', 'depends_on': []}],
-            'volatility': 'procedure',
-            'phrasings': ['database is locked locally', 'sqlite locked checkpointer'],
-            'tags': ['demo', 'sqlite', 'local-dev'],
-            'status': 'active', 'valid_as_of': now - timedelta(days=2),
-            'captured_by': 'user',
-        },
-    )
+    # One shared org solution, through the solutions writer door
+    # (solutions/api.py::save): direct model queries are banned outside
+    # solutions/ by its choke-point test, and the door scrubs/validates
+    # like every other write. Idempotent via the visible() read door.
+    _problem = 'Local dev database is locked by the agent checkpointer'
+    solution = visible_solutions(owner.id, org.id, include_inactive=True).filter(
+        problem=_problem).first()
+    if solution is None:
+        solution = save_solution(
+            owner, org_id=org.id, share=True, captured_by='user',
+            draft=Draft(
+                problem=_problem,
+                symptoms='Runs hang with "database is locked" on a busy local box.',
+                root_cause='Checkpoint writes shared db.sqlite3 with the app database.',
+                resolution='Give the checkpointer its own SQLite file (AGENT_CHECKPOINT_PATH) '
+                           'and never the application database.',
+                environment={'service': 'local-dev'},
+                claims=[{'text': 'Checkpoint and app DB must be different files.',
+                         'kind': 'procedure', 'depends_on': []}],
+                phrasings=['database is locked locally', 'sqlite locked checkpointer'],
+                tags=['demo', 'sqlite', 'local-dev'],
+            ),
+        )
 
     if logins_path is not None:
         _write_logins(users, org, Path(logins_path))
