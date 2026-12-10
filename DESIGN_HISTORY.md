@@ -4182,3 +4182,17 @@ The eight built items of `SPRINT_FOLLOWUPS_PLAN.md` (9 deferred, 10 blocked here
 
 Tests: `chat/tests/test_eval_sends.py` (EvalCalendarTests, EvalApiCallerTests), `chat/tests/test_stop_stops_workers.py`, `messaging/tests/test_holds_stop.py` (StopDuringQueueingTests), `inference/tests/test_scanned_pdf_ocr.py` (vector/blank/render), `chat/tests/test_vision.py` (PdfPageVisionTests + tool page), `chat/tests/test_image_injection_check.py` (fail-closed), `agents/tests/test_approval_match_doors.py` (serializer field), web `chatPieces.test.tsx` (edited step). Suites: full `chat` (1705), `agents` + moderation (713), and the messaging/eval/datasources/inference set (382) green; `lint-imports` 4 kept; web `tsc -b` + lint + vitest green; mobile typecheck + lint clean. No paid runs.
 
+## H-XXX-dev-setup · One settings table, one seed, one `dev up` command (2026-12-10)
+
+Files: Backend/workflow_backend/envcheck.py, Backend/core/management/commands/check_env.py, Backend/core/management/commands/seed_world.py, Backend/core/management/commands/smoke_pages.py, Backend/core/seedworld.py, Backend/core/smoke.py, Backend/core/tests/test_dev_setup.py, scripts/dev.ps1, scripts/dev.sh, Backend/docs/DEV_SETUP_PLAN.md, .github/workflows/backend.yml, .gitignore
+
+Built by the dev-setup lead and completed by the parent after that session died on a network error (its files were verified, its tests re-run, and one bug fixed — below); renumber on merge.
+
+**One table, checked all at once.** `workflow_backend/envcheck.py::SPECS` is the single required/optional settings table (verified against `settings/base.py` reads, purpose + where-to-get per entry); `manage.py check_env` reports every missing/malformed setting at once and exits non-zero, with `--env-file`, `--documented-only` (CI drift against `.env.example`), `--lenient` (dev scripts warn, deploy step 0 does not) and `--json`. `deploy.sh` calls the strict form; CI runs both forms under test settings. Half-set pairs (Google OAuth, VAPID, the AWS pair under `USE_S3`) are errors; `TAVILY_API_KEY` is deliberately absent (nothing reads it).
+
+**A comment is not a value.** The parent's verification found `check_env` false-flagging `DATABASE_URL` from a real `.env.local`: `settings/local.py`'s loader leaves `DATABASE_URL=   # postgres DSN…` as the literal comment text in `os.environ`, which parsed as an unsupported scheme. `evaluate()` now treats a comment-only value as blank (test added). The pure table was right; the environment it reads was lying politely.
+
+**One seed, one smoke.** `seed_world` builds the believable local world (users per role, template agents, a finished run, a paused approval, a scheduled agent, files/KB/org solution; dates relative to today) and refuses non-local databases; it writes `DEMO_LOGINS.md` locally (gitignored — demo passwords live in seed code). `smoke_pages` opens the main pages per role through the API and fails on any 5xx. `scripts/dev.ps1`/`dev.sh` (`up`/`down`, `-NoDocker`/`-Fresh`/`-Mock`) generate local keys when missing, migrate, seed, start backend+frontend, wait for both, and stop exactly what they started.
+
+**Not done:** Phase 4 mock mode (deferred, optional in the plan); `dev up` end-to-end on a fresh clone not run here (tests + script parse checks only: `test_dev_setup.py` 18 passed, `dev.ps1` parses, `bash -n dev.sh` clean).
+

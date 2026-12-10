@@ -1,6 +1,6 @@
 # One command to a working local world
 
-Status: proposed 2026-12-09. Nothing built.
+Status: Phases 1–3 built 2026-12-10 on `feature/dev-setup` (parent-completed after the lead session died on a network error; `core/tests/test_dev_setup.py` 18 passed). Phase 4 (mock mode) deferred — only worth it if UI work needs a backend-free mode. `check_env` is shared with `DEPLOY_PIPELINE_PLAN.md` Phase 3: `scripts/deploy.sh` step 0 calls it.
 
 ## Why
 
