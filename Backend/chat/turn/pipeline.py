@@ -658,6 +658,25 @@ def _thread_id(session: ChatSession) -> str:
     return f"{session.id}:nomem:{uuid4()}"
 
 
+async def paused_thread_id(session: ChatSession) -> str:
+    """The checkpoint thread this session's paused turn lives on (C1).
+
+    With memory off, `_thread_id` mints a throwaway id per request — so an
+    approval, refusal or answer arriving in the next request read an empty
+    thread, was silently ignored ("approval ignored" in the log), and the
+    turn carried on as a fresh billed prompt. The paused turn's own thread
+    id is now stamped on its saved message (`_persist_answer`); a resume
+    resolves to it while the session is awaiting an answer. Falls back to
+    `_thread_id` for pauses saved before the stamp existed.
+    """
+    if session.memory_enabled:
+        return str(session.id)
+    msg = await ChatMessage.objects.filter(
+        session=session, role="assistant").alast()
+    stamped = ((msg.metadata or {}).get("paused_thread_id") if msg else "") or ""
+    return str(stamped) if stamped else _thread_id(session)
+
+
 def context_summary(answer: str) -> str:
     """
     Condense a long answer for later context windows.
@@ -958,6 +977,11 @@ async def _run_chat_turn(
     phases.mark("sync_choice")
 
     thread_id = _thread_id(session)
+    if (request.approve_tool_call or request.reject_tool_call
+            or request.answer_tool_call):
+        # C1: a resume must land on the paused turn's own thread, which
+        # with memory off is a throwaway id this request just re-minted.
+        thread_id = await paused_thread_id(session)
     if request.answer_tool_call:
         recorded, problem = await agent.answer_question(
             thread_id, request.answer_tool_call, request.answer)
@@ -1359,6 +1383,7 @@ async def _run_chat_turn(
             command_resolution.command_json
             if command_resolution is not None else None
         ),
+        thread_id=thread_id,
     )
     await _notify(user, session, assistant_message)
     await _after_turn_capture(session, question)
@@ -1502,6 +1527,52 @@ def _worker_name(metadata: Mapping[str, Any]) -> str:
     return ""
 
 
+async def _derive_pending_pause(thread_id: str, turn) -> dict | None:
+    """The paused call as the checkpoint holds it, or None (C3).
+
+    `interrupt()` aborts the tools node, so anything it noted in memory
+    about the pause never reaches the returned metadata. The checkpointed
+    snapshot is the durable copy: the last model message's tool calls,
+    minus the ones already approved. A question tool becomes a question
+    pause; anything else an approval, described the way the live card is.
+    Best-effort by design — a missing card must never fail the persist.
+    """
+    try:
+        from chat.tools.ask import QUESTION_TOOLS, question_spec
+        from chat.tools.describe import describe_call_async
+
+        config = {"configurable": {"thread_id": thread_id}}
+        snapshot = await agent.get_graph().aget_state(config)
+        values = snapshot.values or {}
+        approved = set((values.get("metadata") or {}).get(
+            "approved_tool_calls") or [])
+        for message in reversed(values.get("messages", [])):
+            calls = getattr(message, "tool_calls", None) or (
+                message.get("tool_calls")
+                if isinstance(message, dict) else None)
+            if not calls:
+                continue
+            for call in calls:
+                if call.get("id") in approved:
+                    continue
+                name, args = call.get("name") or "", call.get("args") or {}
+                if name in QUESTION_TOOLS:
+                    spec, _problem = question_spec(args)
+                    if spec is not None:
+                        return {"kind": "question", "call_id": call.get("id"),
+                                "tool": name, "spec": spec}
+                    continue
+                detail = await describe_call_async(
+                    name, args, user_id=getattr(turn, "user_id", None))
+                return {"kind": "approval", "call_id": call.get("id"),
+                        "tool": name, "args": args, "detail": detail}
+            return None
+    except Exception:  # noqa: BLE001 — the card is rebuilt best-effort
+        logger.warning("[Turn] Could not rebuild the paused call for %s",
+                       thread_id, exc_info=True)
+    return None
+
+
 async def _persist_answer(
     *,
     session: ChatSession,
@@ -1512,6 +1583,7 @@ async def _persist_answer(
     intent: str,
     elapsed_s: float = 0,
     command_json: dict[str, Any] | None = None,
+    thread_id: str = "",
 ) -> ChatMessage:
     """Store the assistant's reply and everything the UI needs alongside it."""
     answer = _INTERNAL_TAGS.sub("", result.answer or "").strip()
@@ -1538,6 +1610,18 @@ async def _persist_answer(
     )
     if result.awaiting_approval:
         metadata["awaiting_approval"] = True
+        # C1/C3: where the pause lives and what it is asking, so the next
+        # request resumes the right thread and a reload rebuilds the card.
+        if thread_id:
+            metadata["paused_thread_id"] = thread_id
+        pause = result.metadata.get("pending_pause")
+        if not pause and thread_id:
+            # The node's in-memory metadata dies with the interrupt, so a
+            # pause the graph checkpointed is rebuilt from its snapshot:
+            # the last model message's still-unapproved tool call (C3).
+            pause = await _derive_pending_pause(thread_id, turn)
+        if pause:
+            metadata["pending_pause"] = pause
     elif metadata.get("todos"):
         # The turn is over: a step still marked `doing` is not being done by
         # anyone, and a saved plan must not pulse as if it were (H-185).

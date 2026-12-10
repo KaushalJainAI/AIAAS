@@ -48,7 +48,7 @@ from .models import ChatAttachment, ChatMessage, ChatSession
 from .turn.pipeline import (
     TurnError,
     TurnRequest,
-    _thread_id,
+    paused_thread_id,
     persist_interrupted_answer,
     run_chat_turn,
 )
@@ -195,8 +195,9 @@ async def _apply_narrowed_approval(session, user, payload) -> str | None:
     idempotent. Refused here, the turn never starts and the card stays paused.
 
     Memory-off sessions get a throwaway checkpoint id per request (see
-    `pipeline._thread_id`), so no paused call can be found under it and the
-    narrowing or edit is refused. That is the safe answer.
+    `pipeline._thread_id`); the paused turn's own thread is resolved via
+    `pipeline.paused_thread_id` (C1), so a narrowed/edited approval finds
+    the call it is narrowing. A refusal now means genuinely no paused call.
     """
     if not _checked_approval_requested(payload):
         return None
@@ -207,7 +208,7 @@ async def _apply_narrowed_approval(session, user, payload) -> str | None:
         return None
     try:
         await approve_tool_call(
-            _thread_id(session), approval,
+            await paused_thread_id(session), approval,
             remember=bool(payload.get("remember_approval")),
             scope=str(payload.get("approval_scope") or "").strip().lower(),
             session_key=str(session.id),
@@ -360,6 +361,29 @@ async def attach_message_stream(request, session_id: str):
     return stream_response(run, from_index if isinstance(from_index, int) else 0)
 
 
+async def _stop_turn_workers(session, user, run) -> None:
+    """Stop the detached runs the stopped turn started. Never raises."""
+    import time
+
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from chat.tools.tasks import stop_turn_runs
+
+    try:
+        since = None
+        message_id = runs.turn_user_message_id(run)
+        if message_id is not None:
+            since = await (ChatMessage.objects.filter(pk=message_id)
+                           .values_list("created_at", flat=True).afirst())
+        if since is None:
+            since = timezone.now() - timedelta(seconds=time.monotonic() - run.started_at)
+        await stop_turn_runs(user.id, str(session.id), since)
+    except Exception:  # noqa: BLE001 — the stop itself must still answer
+        logger.exception("[Stop] Could not stop the workers of %s", session.id)
+
+
 @csrf_exempt
 async def stop_message_stream(request, session_id: str):
     """
@@ -387,9 +411,13 @@ async def stop_message_stream(request, session_id: str):
         from django.utils import timezone
 
         await ChatSession.objects.filter(pk=session.pk).aupdate(stopped_at=timezone.now())
-        # Stopping the chat stops the work it delegated too, not only its own
-        # turn: a detached worker would otherwise keep running (and spending)
-        # after the person pressed Stop (sprint follow-up 2).
+        # Both stop implementations survive the merge, scoped one first:
+        # _stop_turn_workers cancels the runs this turn started (depth-ordered,
+        # C7); _stop_delegated_runs then sweeps every run still live on this
+        # chat through the Run view's door (sprint follow-up 2). Each filters
+        # to live statuses only, so the second pass finds nothing the first
+        # already stopped.
+        await _stop_turn_workers(session, user, run)
         await _stop_delegated_runs(session, user)
         message = await persist_interrupted_answer(
             session, user, runs.partial_answer(run), runs.last_plan(run)

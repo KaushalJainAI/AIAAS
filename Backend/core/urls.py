@@ -29,6 +29,7 @@ from .views import (
     UsageInsightsView,
     UserMemoryView,
 )
+from .account_views import AccountDeleteView, AccountExportView
 from .org_views import (
     ActiveOrgView,
     OrgDetailView,
@@ -73,6 +74,9 @@ urlpatterns = [
     path('auth/google/', GoogleLoginView.as_view(), name='google_login'),
     path('auth/token/refresh/', TokenRefreshView.as_view(serializer_class=RevocableTokenRefreshSerializer), name='token_refresh'),
     path('auth/profile/', UserProfileView.as_view(), name='profile'),
+    # Account export + deletion (U2, DPDP/GDPR).
+    path('auth/account/export/', AccountExportView.as_view(), name='account_export'),
+    path('auth/account/', AccountDeleteView.as_view(), name='account_delete'),
     path('auth/profile/avatar/', AvatarUploadView.as_view(), name='avatar-upload'),
     path('auth/change-password/request-otp/', PasswordChangeOTPRequestView.as_view(), name='change-password-request-otp'),
     path('auth/change-password/verify-otp/', PasswordChangeOTPVerifyView.as_view(), name='change-password-verify-otp'),

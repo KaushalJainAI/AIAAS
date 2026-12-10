@@ -730,6 +730,18 @@ OUTBOUND_HOLD_SWEEP_SECONDS = int(os.environ.get('OUTBOUND_HOLD_SWEEP_SECONDS', 
 # Daily: change sets past CHANGE_HISTORY_DAYS are purged (`logs/changes.py`).
 # Defined here because the beat entry below reads it.
 CHANGE_SET_SWEEP_SECONDS = int(os.environ.get('CHANGE_SET_SWEEP_SECONDS', '86400'))
+# Poll pending video generations in-process (O2: prod runs no Celery worker,
+# so the Celery poll task's retries never happen there). Defined here,
+# before the beat dict that reads it.
+VIDEO_POLL_SWEEP_SECONDS = int(os.environ.get('VIDEO_POLL_SWEEP_SECONDS', '30'))
+# Re-queue documents stuck pending/processing after a restart (F6).
+INDEXING_STALL_SWEEP_SECONDS = int(
+    os.environ.get('INDEXING_STALL_SWEEP_SECONDS', '300'))
+# E-sign: public base URL the provider calls back to (T2), how long a sent
+# request may circulate before it expires, and how often that sweep runs.
+ESIGN_CALLBACK_BASE_URL = os.environ.get('ESIGN_CALLBACK_BASE_URL', '')
+ESIGN_EXPIRY_DAYS = int(os.environ.get('ESIGN_EXPIRY_DAYS', '30'))
+ESIGN_SWEEP_SECONDS = int(os.environ.get('ESIGN_SWEEP_SECONDS', '86400'))
 CELERY_BEAT_SCHEDULE = {
     'sweep-hitl-reminders': {
         'task': 'notifications.sweep_hitl_reminders',
@@ -814,6 +826,30 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'logs.purge_change_sets',
         'schedule': CHANGE_SET_SWEEP_SECONDS,
     },
+    # Video generations whose provider job is still running (O2). Prod has
+    # no Celery worker, so this also runs in-process off the same setting.
+    'sweep-video-polls': {
+        'task': 'imagine.sweep_video_polls',
+        'schedule': VIDEO_POLL_SWEEP_SECONDS,
+    },
+    # Documents left pending/processing by a restart, re-queued (F6).
+    'sweep-stalled-documents': {
+        'task': 'inference.sweep_stalled_documents',
+        'schedule': INDEXING_STALL_SWEEP_SECONDS,
+    },
+    # Chat turns cut by a deploy: an unanswered user message past the
+    # staleness window gets an interrupted marker (C4). Same cadence as
+    # run recovery, for the same reason.
+    'sweep-interrupted-chats': {
+        'task': 'chat.sweep_interrupted_turns',
+        'schedule': RUN_RECOVERY_SWEEP_SECONDS,
+    },
+    # Sent e-sign requests nobody answered expire instead of circulating
+    # for ever (T2).
+    'expire-stale-esign': {
+        'task': 'esign.sweep_expired',
+        'schedule': ESIGN_SWEEP_SECONDS,
+    },
 }
 
 # ── Safety and guardrails (Backend/docs/SAFETY_AND_GUARDRAILS.md) ──
@@ -833,6 +869,17 @@ EVAL_SEND_ALLOWLIST = [
     entry.strip() for entry in os.environ.get('EVAL_SEND_ALLOWLIST', '').split(',')
     if entry.strip()
 ]
+# A webhook trigger's own bounds (R2). The anonymous throttle keys on the
+# caller's address, so a caller with many addresses was bounded by nothing:
+# these key on the trigger. Runs it may start per hour, and runs of its agent
+# started by webhook that may be in flight at once; past either, 429. A 0
+# turns that bound off.
+WEBHOOK_RUNS_PER_HOUR = int(os.environ.get('WEBHOOK_RUNS_PER_HOUR', '60'))
+WEBHOOK_MAX_LIVE_RUNS = int(os.environ.get('WEBHOOK_MAX_LIVE_RUNS', '3'))
+# Runs one conversation may have in flight at once (C12): detached workers it
+# started (`run_agent`, `start_tasks`), at any depth. Each spends against its
+# own agent's cap, so without this one chat turn could start any number.
+CHAT_MAX_LIVE_RUNS = int(os.environ.get('CHAT_MAX_LIVE_RUNS', '4'))
 
 # How long a trashed folder or document stays restorable before the sweep
 # purges it for good. Policy, not a shape cap, so it lives here and is

@@ -73,6 +73,42 @@ def index_document(document_id, kb_id=None) -> None:
     submit(process_document, document_id, kb_id)
 
 
+#: How long a `pending`/`processing` document may sit untouched before the
+#: stall sweep assumes the queue entry died with its process (F6: a deploy
+#: between enqueue and run left rows here for ever, unsearchable).
+STALLED_AFTER_SECONDS = 900
+
+
+def sweep_stalled_documents(now=None, *, stale_after_seconds: int =
+                            STALLED_AFTER_SECONDS, limit: int = 50) -> int:
+    """Re-queue documents stuck in `pending`/`processing` (F6).
+
+    Returns how many were re-queued. Each row's `updated_at` is bumped as it
+    is re-queued, so a document already waiting on this process's queue is
+    not queued again by the next sweep.
+    """
+    from django.utils import timezone
+
+    from .models import Document
+
+    now = now or timezone.now()
+    from datetime import timedelta
+
+    cutoff = now - timedelta(seconds=stale_after_seconds)
+    stalled = (Document.objects
+               .filter(status__in=('pending', 'processing'),
+                       updated_at__lt=cutoff)
+               .order_by('updated_at')[:limit])
+    queued = 0
+    for doc in stalled:
+        index_document(doc.id, doc.knowledge_base_id)
+        Document.objects.filter(pk=doc.pk).update(updated_at=now)
+        queued += 1
+    if queued:
+        logger.info('[Indexing] Re-queued %d stalled document(s)', queued)
+    return queued
+
+
 def pending() -> int:
     """Jobs waiting or running. For tests and the health view."""
     return _jobs.unfinished_tasks

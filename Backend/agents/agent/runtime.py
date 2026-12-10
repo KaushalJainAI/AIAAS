@@ -913,6 +913,20 @@ def lifted_autonomy(own: str, parent: str, caller: str = '') -> str:
         return 'full'
     if own == 'ask' and parent == 'auto':
         return 'auto'
+    # A15: the clamp in the other direction, for an `ask` delegator. A
+    # read-only `ask` delegator used to field a `full` worker that sent
+    # mail and wrote files with no pause at all — wider than the agent
+    # that started it, through the same one door every other scope obeys
+    # (write paths, commands and per-tool rules all intersect
+    # parent-first). `auto`/`review`/`plan` parents are deliberately not
+    # clamps: `auto`'s reviewer floor still gates a worker's irreversible
+    # calls (above), and `test_only_ask_is_lifted_and_only_by_an_auto_chat`
+    # pins all three standing.
+    from agents.grants import AUTONOMY_LADDER
+
+    if parent == 'ask' and own in AUTONOMY_LADDER:
+        if AUTONOMY_LADDER.index(own) > AUTONOMY_LADDER.index(parent):
+            return parent
     return own
 
 
@@ -1719,13 +1733,57 @@ def _conversation_of(user, key: str):
         return None
 
 
+#: Run states that hold a conversation's slot: going, waiting for a slot, or
+#: waiting for an approval (it resumes and spends the moment one comes).
+LIVE_RUN_STATUSES = ('running', 'pending', 'paused')
+
+
+def conversation_live_runs(user, key: str) -> tuple[int, int]:
+    """`(live, cap)` for the chat behind `key`; `(0, 0)` when none applies. Sync.
+
+    C12: each detached worker spends against its own agent's cap, so one chat
+    turn calling `run_agent` in a loop could start any number of them. The cap
+    is per conversation, at any depth (`_conversation_of` follows a run's
+    thread to its chat), and `CHAT_MAX_LIVE_RUNS` 0 turns it off. A schedule,
+    the Run button or a mission has no conversation and is not counted here.
+    """
+    from django.conf import settings
+
+    cap = int(getattr(settings, 'CHAT_MAX_LIVE_RUNS', 4) or 0)
+    if cap <= 0:
+        return 0, 0
+    chat_id = _conversation_of(user, key)
+    if chat_id is None:
+        return 0, 0
+    from logs.models import ExecutionLog
+
+    live = ExecutionLog.objects.filter(
+        user=user, chat_session_id=chat_id, status__in=LIVE_RUN_STATUSES,
+    ).count()
+    return live, cap
+
+
+def conversation_full_message(live: int, cap: int) -> str:
+    return (f'This conversation already has {live} agent runs going (the limit '
+            f'is {cap}). Wait for one to finish with get_agent_run or wait_tasks, '
+            f'then start this one.')
+
+
+async def check_conversation_runs(user, key: str) -> None:
+    """Refuse a new detached run when its conversation is at `CHAT_MAX_LIVE_RUNS`."""
+    live, cap = await sync_to_async(conversation_live_runs)(user, key)
+    if cap and live >= cap:
+        raise AgentRunRefused(conversation_full_message(live, cap))
+
+
 @sync_to_async
 def _open_log(agent, user, goal: str, trigger_type: str, thread_id: str = '',
               *, caller: str = 'api', depth: int = 0,
               parent_step_id: int | None = None, delegation_task: str = '',
               delegation_index: int = 0, model_used: str = '',
               fallback_from: str = '', mission_id: int | None = None,
-              taint: str = '', chat_session_key: str = ''):
+              taint: str = '', chat_session_key: str = '',
+              scopes: dict | None = None):
     from logs.models import ExecutionLog
     from logs import revisions
 
@@ -1767,8 +1825,14 @@ def _open_log(agent, user, goal: str, trigger_type: str, thread_id: str = '',
         thread_id=(thread_id or '')[:200],
         # `taint` is stored only when set: a clean run has no key, and a
         # resumed run reads it back (`_remember_taint`).
+        # `scopes` stamps the bounds this run actually executes under
+        # (write paths, command scope, task claims, shared workspace), so a
+        # recovery resume re-enters under the same limits instead of the
+        # agent's *current* config or none at all (C5). A stored null write
+        # scope means unrestricted, exactly as `write_paths_for` reads.
         input_data={'goal': goal, 'thread_id': thread_id,
-                    **({'taint': taint} if taint else {})},
+                    **({'taint': taint} if taint else {}),
+                    **(scopes or {})},
         started_at=timezone.now(),
         # What actually served the run, when that differs from the config.
         # Set by the caller, which resolved the fallback before opening.
@@ -2255,9 +2319,20 @@ async def run_agent(agent, goal: str, *, user, sink=None,
     # and a safety check with an off switch is not a safety check. The same
     # reasoning covers the unattended gate: schedules and triggers reach this
     # function without passing through any view.
-    _check_unattended(agent, caller)
-    _check_status(agent, caller)
-    await check_guardrails(agent, user)
+    try:
+        _check_unattended(agent, caller)
+        _check_status(agent, caller)
+        await check_guardrails(agent, user)
+    except AgentRunRefused as exc:
+        # A resumed run arrives with its log already `running` (recovery
+        # reopened it, or approval did) and these checks run before the try
+        # that closes logs — so a refusal here left the row `running` for
+        # ever, retried by every recovery sweep (C6). Whoever handed us a
+        # log owns its ending; a fresh run has no log yet and nothing to close.
+        if log is not None:
+            await _close_log(log, status='failed', result={}, tokens=0,
+                             error=str(exc))
+        raise
 
     started = time.monotonic()
     # A run inherits its parent's clock or starts its own; it never gets both,
@@ -2266,13 +2341,30 @@ async def run_agent(agent, goal: str, *, user, sink=None,
     # would make the parent's bound advisory.
     deadline = deadline if deadline is not None else budget.Deadline.for_agent(agent)
     thread_id = thread_id or f'agent-{agent.id}-{uuid.uuid4()}'
+    # The effective scopes, resolved once: the TurnContext below runs under
+    # them, and a fresh log stamps them so recovery can resume under the same
+    # bounds (C5). Explicit caller limits win; otherwise the agent's own.
+    eff_write_paths = (tuple(write_paths) if write_paths is not None
+                       else write_paths_for(agent))
+    eff_command_scope = (tuple(command_scope) if command_scope is not None
+                         else command_scope_for(agent))
     if log is None:
+        def _as_list(values):
+            try:
+                return list(values) if values is not None else None
+            except TypeError:
+                return None
+
         log = await _open_log(
             agent, user, goal, trigger_type, thread_id,
             caller=caller, depth=depth, parent_step_id=parent_step_id,
             delegation_task=delegation_task, delegation_index=delegation_index,
             mission_id=mission_id, taint=initial_taint or '',
             chat_session_key=parent_session_key,
+            scopes={'write_paths': _as_list(eff_write_paths),
+                    'command_scope': _as_list(eff_command_scope),
+                    'task_claims': _as_list(task_claims or ()),
+                    'workspace': _as_list(workspace or ())},
         )
     else:
         # A resumed run (recovery, approval) arrives with its log and no
@@ -2348,12 +2440,16 @@ async def run_agent(agent, goal: str, *, user, sink=None,
                 org_id, share_solutions = None, False
         else:
             org_id, share_solutions = None, False
-        if environment is not None:
+        if environment is not None and not getattr(
+                environment, 'withhold_only', False):
             # Prepared by the caller (`eval/runner.py`): the attempt folder
             # and the simulators already exist. Rooted here, the walk itself
             # is the confinement — the agent's own `fileAccess` is not
             # consulted, because "read everything" must not survive into a
             # run whose whole point is that the owner is not in the room.
+            # A withhold-only environment (E1, a world-less eval suite)
+            # confines by withholding tools instead, and takes the normal
+            # file scope below.
             file_scope = environment.attempt_scope()
         else:
             from inference.vfs import agent_author
@@ -2372,7 +2468,8 @@ async def run_agent(agent, goal: str, *, user, sink=None,
             environment=environment,
         )
         gathered = await _gather_context(agent, user)
-        if environment is not None:
+        if environment is not None and not getattr(
+                environment, 'withhold_only', False):
             # The prompt names the world's hidden KB, never the owner's
             # rows — naming them would send the run to ask for ids it is
             # then refused.
@@ -2513,10 +2610,8 @@ async def run_agent(agent, goal: str, *, user, sink=None,
             # the caller (parent → worker most-restrictive-wins, then the
             # task's claims at dispatch). Explicit overrides win; otherwise the
             # row's own selection stands.
-            write_paths=(tuple(write_paths) if write_paths is not None
-                         else write_paths_for(agent)),
-            command_scope=(tuple(command_scope) if command_scope is not None
-                           else command_scope_for(agent)),
+            write_paths=eff_write_paths,
+            command_scope=eff_command_scope,
             task_claims=tuple(task_claims or ()),
             task_id=task_id or '',
             worker_label=worker_label or '',
@@ -2817,6 +2912,8 @@ async def start_agent_run(agent, goal: str, *, user,
     _check_unattended(agent, caller)
     _check_status(agent, caller)
     await check_guardrails(agent, user)
+    if parent_session_key:
+        await check_conversation_runs(user, parent_session_key)
     # A missing credential is the same class of problem as a spent budget: the
     # caller can fix it, but only if they are told. Raised here, before the log
     # exists, it reaches the view as an error naming the provider — instead of

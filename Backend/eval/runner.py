@@ -304,11 +304,17 @@ async def _run_case(run, suite, case, agent, user, sem, abort: asyncio.Event,
         started = time.monotonic()
         spec = workspace.spec_for(case)
         # An accepted world means this attempt runs inside it: confined
-        # scopes, simulated dispatch, fresh fixtures. No world means the run
-        # behaves exactly as today.
+        # scopes, simulated dispatch, fresh fixtures. No world still runs
+        # in the agent's own scope (E1), but under a withhold-only
+        # environment: tools that reach real accounts/services are never
+        # offered, so a hand-added or imported case cannot really send,
+        # publish, spend or sign (MCP is withheld wholesale by the
+        # toolbox whenever an environment is present).
         from . import environment as envmod
         env = (await sync_to_async(envmod.for_attempt)(user, agent, suite, case, world)
                if world is not None else None)
+        withhold_env = (envmod.withholding_only(user, agent, suite)
+                        if env is None else None)
         try:
             # Reset inside the semaphore and the try: a fixture that fails to
             # write is this case's error, and two attempts at the same case
@@ -319,6 +325,7 @@ async def _run_case(run, suite, case, agent, user, sem, abort: asyncio.Event,
                     agent, _goal_for(case, workspace_path), user=user,
                     trigger_type='api', caller='eval',
                     gated_calls=getattr(suite, 'gated_calls', 'run') or 'run',
+                    environment=withhold_env,
                 )
             else:
                 workspace_path = await sync_to_async(env.prepare)(

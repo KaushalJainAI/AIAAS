@@ -1,6 +1,12 @@
 # Triage and close the app-flow gap register
 
-Status: proposed 2026-12-09. Nothing built.
+Status: Phase 1 done 2026-12-10. Phase 2 done 2026-12-10 on
+`feature/gap-triage` (G4 `fb2ce6a`, G1 `00a231a`, G2 `5739d24`, G3 `a8ba431`,
+G5 `3e3a4d5`, plus the late A9/A10/A15 fixes): of 26 Highs, 22 fixed,
+3 partly (A1 chat-tool echo, A2 share survival by design, U2 Settings UI),
+1 blocked with a precise reason (A16 spend reservation basis), 0 open.
+Phase 3 (Med/Low re-check) not done: 68 Med + 49 Low remain as registered
+(C12 Med was fixed inside G4).
 
 ## Why
 
