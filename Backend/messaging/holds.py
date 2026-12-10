@@ -68,7 +68,14 @@ def should_hold(context: dict) -> bool:
 
 
 def create(user_id, tool: str, payload: dict, label: str, context: dict):
-    """Queue a send for `hold_seconds()` from now. Does not send it."""
+    """Queue a send for `hold_seconds()` from now. Does not send it.
+
+    `context['queued_at']` is when the send tool began (captured at its entry,
+    before the checks and writes that precede this call); the delivery-time
+    stop check compares a chat's `stopped_at` against it, so a stop pressed
+    while this insert was still landing cancels the send even though the
+    row's `created_at` is after the stop (sprint follow-up 3).
+    """
     from messaging.models import PendingSend
 
     return PendingSend.objects.create(
@@ -79,6 +86,7 @@ def create(user_id, tool: str, payload: dict, label: str, context: dict):
         send_at=timezone.now() + timedelta(seconds=hold_seconds()),
         chat_session_id=str(context.get('session_id') or '')[:100],
         execution_id=str(context.get('execution_id') or '')[:64],
+        queued_at=context.get('queued_at') or timezone.now(),
     )
 
 
@@ -116,6 +124,16 @@ async def deliver(hold_id: int) -> str:
         return 'skipped'
 
     row = await PendingSend.objects.aget(pk=hold_id)
+    # The claim took time; a stop pressed in between the first check and the
+    # claim must still land. Re-check now, before anything goes out: at queue
+    # time the row did not exist yet, so this second delivery-time comparison
+    # is the one that sees a stop from inside the claim (sprint follow-up 3).
+    stop_reason = await _stop_reason(row)
+    if stop_reason:
+        cancelled = await PendingSend.objects.filter(
+            pk=hold_id, status='sending',
+        ).aupdate(status='cancelled', error=stop_reason, updated_at=timezone.now())
+        return 'cancelled' if cancelled else 'skipped'
     try:
         result = await _send(row)
     except DeliveryError as exc:
@@ -191,8 +209,12 @@ async def _chat_stopped_since(row) -> bool:
         where |= Q(agent_runs__execution_id=execution_id)
     if not where:
         return False
+    # Against when the tool began queueing, not when the row landed: a stop
+    # pressed while the insert was in flight has stopped_at before created_at
+    # but after queued_at, and it is that stop the person meant (follow-up 3).
+    since = row.queued_at or row.created_at
     return await ChatSession.objects.filter(
-        where, user_id=row.user_id, stopped_at__gte=row.created_at).aexists()
+        where, user_id=row.user_id, stopped_at__gte=since).aexists()
 
 
 async def _run_cancelled(execution_id: str) -> bool:
@@ -219,6 +241,11 @@ async def _send(row) -> dict:
         from chat.tools.google.gmail import deliver_gmail
 
         return await deliver_gmail(row.user_id, row.payload)
+    if row.tool in ('calendar_create_event', 'calendar_update_event',
+                    'calendar_delete_event', 'calendar_respond_to_event'):
+        from chat.tools.google.calendar import deliver_calendar_event
+
+        return await deliver_calendar_event(row.tool, row.user_id, row.payload)
     raise DeliveryError('This kind of message can no longer be sent.')
 
 

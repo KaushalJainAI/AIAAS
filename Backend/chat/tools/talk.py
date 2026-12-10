@@ -351,6 +351,12 @@ async def message_draft(args: Dict, context: Dict) -> str:
     },
 }, sensitive=True, effect='irreversible', external=True, action_label='Send message')
 async def message_send(args: Dict, context: Dict) -> str:
+    # When this send was asked for, before the checks below: the send window
+    # compares a Stop against it, so a stop pressed while the queueing work
+    # runs still cancels the hold (sprint follow-up 3).
+    from django.utils import timezone as _tz
+
+    context['queued_at'] = _tz.now()
     user_id = context.get('user_id')
     if not user_id:
         return json.dumps({'error': 'No user context.'})

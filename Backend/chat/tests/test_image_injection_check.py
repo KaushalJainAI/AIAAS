@@ -239,6 +239,59 @@ class ImageInjectionCheckTests(SimpleTestCase):
 
         self.assertIsNone(found)
 
+    # Sprint follow-up 5 (owner's decision, 2026-12-10): in `full` mode the
+    # check fails closed. A verdict nobody gave is a taint, never a pass;
+    # `auto` keeps the fail-open behaviour calibration above.
+    def test_a_transport_timeout_fails_closed_when_asked(self):
+        self.checker(fail(httpx.ReadTimeout("no answer in time")))
+
+        verdict = async_to_sync(moderation.image_injection_check)(
+            HIT_PICTURE, "image/png", fail_closed=True)
+
+        self.assertEqual(verdict, moderation.IMAGE_CHECK_FAILED)
+
+    def test_a_provider_error_fails_closed_when_asked(self):
+        self.checker(provider_error(503, "provider down"))
+
+        verdict = async_to_sync(moderation.image_injection_check)(
+            HIT_PICTURE, "image/png", fail_closed=True)
+
+        self.assertEqual(verdict, moderation.IMAGE_CHECK_FAILED)
+
+    def test_an_unreadable_answer_fails_closed_and_is_not_cached(self):
+        model = self.checker(text("I think this is fine"), text("yes: x"))
+
+        first = async_to_sync(moderation.image_injection_check)(
+            HIT_PICTURE, "image/png", fail_closed=True)
+        second = async_to_sync(moderation.image_injection_check)(
+            HIT_PICTURE, "image/png", fail_closed=True)
+
+        self.assertEqual(first, moderation.IMAGE_CHECK_FAILED)
+        self.assertEqual(second, "x")
+        self.assertEqual(len(model.requests), 2)
+
+    def test_fail_closed_still_passes_a_clean_picture_and_a_switched_off_check(self):
+        self.checker(text("no"))
+
+        verdict = async_to_sync(moderation.image_injection_check)(
+            CLEAN_PICTURE, "image/png", fail_closed=True)
+
+        self.assertIsNone(verdict)
+        with scripted_model() as model:
+            with override_settings(INJECTION_IMAGE_MODEL=""):
+                self.assertIsNone(async_to_sync(moderation.image_injection_check)(
+                    HIT_PICTURE, "image/png", fail_closed=True))
+            self.assertEqual(model.requests, [])
+
+    @override_settings(CONTENT_MODERATION_TIMEOUT_S=0.05)
+    def test_first_image_injection_times_out_to_the_failure_taint_when_failing_closed(self):
+        self.checker(hang())
+
+        found = async_to_sync(moderation.first_image_injection)(
+            [(HIT_PICTURE, "image/png")], fail_closed=True)
+
+        self.assertEqual(found, moderation.IMAGE_CHECK_FAILED)
+
 
 @override_settings(INJECTION_IMAGE_MODEL=MODEL, INJECTION_IMAGE_PROVIDER=PROVIDER,
                    OPENROUTER_API_KEY="k")
@@ -249,8 +302,17 @@ class CheckRawImagesTests(_Media, SimpleTestCase):
         super().setUp()
         moderation._injection_verdicts.clear()
 
-    def run_check(self, attachments):
-        return async_to_sync(check_raw_images)(attachments)
+    def run_check(self, attachments, *, fail_closed=False):
+        return async_to_sync(check_raw_images)(attachments, fail_closed=fail_closed)
+
+    def test_a_failed_check_taints_only_when_failing_closed(self):
+        self.enterContext(scripted_model(always(lambda _r: provider_error(503, "down"))))
+        image = _image(self.media, "a.png", HIT_PICTURE)
+
+        self.assertIsNone(self.run_check([image]))
+        # Not cached: the same picture is asked again, and fails closed now.
+        self.assertEqual(self.run_check([image], fail_closed=True),
+                         moderation.IMAGE_CHECK_FAILED)
 
     def test_each_raw_image_is_sent_as_its_own_bytes(self):
         model = self.enterContext(scripted_model(_answers_hit_for(HIT_PICTURE)))
@@ -345,7 +407,10 @@ class PipelineImageCheckTests(_Media, TestCase):
         self.enterContext(patch("chat.tools.get_available_tools", new=_builtin_tools))
 
     def _respond(self, request):
-        return text(self.verdict) if _is_image_check(request) else text("Answer.")
+        if _is_image_check(request):
+            return provider_error(503, "vision provider down") if self.verdict == "error" \
+                else text(self.verdict)
+        return text("Answer.")
 
     def checks(self) -> list:
         return [r for r in self.model.requests if _is_image_check(r)]
@@ -377,6 +442,21 @@ class PipelineImageCheckTests(_Media, TestCase):
 
         self.assertEqual(turn.initial_taint, "upload")
         self.assertEqual(len(self.checks()), 1)
+
+    def test_full_taints_when_the_image_check_cannot_answer_but_auto_does_not(self):
+        # Sprint follow-up 5: `full` fails closed on a provider error (owner's
+        # decision, 2026-12-10); `auto` keeps failing open.
+        self.verdict = "error"
+
+        auto_turn = self._run()
+        self.assertIsNone(auto_turn.initial_taint)
+        self.assertEqual(len(self.checks()), 1)
+
+        self._set_autonomy("full")
+        full_turn = self._run()
+
+        self.assertEqual(full_turn.initial_taint, "upload")
+        self.assertEqual(len(self.checks()), 2)
 
     def test_full_asks_too(self):
         self._set_autonomy("full")

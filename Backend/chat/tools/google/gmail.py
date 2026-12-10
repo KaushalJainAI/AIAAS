@@ -391,6 +391,11 @@ async def gmail_create_draft(args: Dict, context: Dict) -> str:
    action_label="Send email")
 @handles_google_errors
 async def gmail_send_message(args: Dict, context: Dict) -> str:
+    # When this send was asked for, before the checks below: the send window
+    # compares a Stop against it (sprint follow-up 3).
+    from django.utils import timezone as _tz
+
+    context['queued_at'] = _tz.now()
     # The same floor every channel meets (`core/safety/outbound.py`): content
     # policy, the account's daily cap, and a disclosure on unreviewed mail.
     from asgiref.sync import sync_to_async

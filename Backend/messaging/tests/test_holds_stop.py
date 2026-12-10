@@ -205,6 +205,79 @@ class StopIsKeptOnTheChatTests(HeldSendStopTests):
             self.assertEqual(async_to_sync(holds.deliver)(row.id), 'sent')
 
 
+class StopDuringQueueingTests(HeldSendStopTests):
+    """Sprint follow-up 3: the small race. A send whose database write lands
+    just after Stop — the tool began queueing it before the stop, the row
+    appeared after — was compared against `created_at` and went out, the
+    more so once a new turn replaced the registry entry. The comparison is
+    now against when the tool began queueing (`queued_at`), made again at
+    delivery, and again after the claim."""
+
+    def setUp(self):
+        super().setUp()
+        from rest_framework_simplejwt.tokens import AccessToken
+
+        from chat.models import ChatSession
+
+        chat_runs.clear()
+        self.addCleanup(chat_runs.clear)
+        self.clock = freeze_for(self)
+        self.session = ChatSession.objects.create(user=self.user, title='ops')
+        self.key = str(self.session.id)
+        self.auth = {'HTTP_AUTHORIZATION': f'Bearer {AccessToken.for_user(self.user)}'}
+
+    def stop(self):
+        run = chat_runs.ChatRun(key=self.key, user_id=self.user.id)
+        chat_runs._runs[self.key] = run
+        response = self.client.post(
+            f'/api/chat/sessions/{self.key}/message/stop/', **self.auth)
+        self.assertEqual(response.status_code, 200)
+
+    def test_a_hold_whose_write_landed_after_the_stop_is_cancelled(self):
+        began = timezone.now()
+        self.clock.advance(seconds=2)
+        self.stop()
+        self.clock.advance(seconds=1)
+        # The row lands now (created_at is after the stop), and a new turn
+        # is already running on the same chat.
+        row = PendingSend.objects.create(
+            user=self.user, tool='message_send',
+            payload={'channel': 'slack', 'to': '#team-ops', 'body': 'Deploy?',
+                     'draft_id': None},
+            label='Slack to #team-ops',
+            send_at=timezone.now() - timedelta(seconds=1),
+            status='held', chat_session_id=self.key, queued_at=began)
+        self.assert_cancelled_not_sent(self.deliver(row), row, 'chat turn')
+
+    def test_a_hold_begun_by_the_next_turn_after_the_stop_still_sends(self):
+        self.stop()
+        self.clock.advance(seconds=2)
+        run = chat_runs.ChatRun(key=self.key, user_id=self.user.id)
+        run.status = 'running'
+        chat_runs._runs[self.key] = run
+        row = PendingSend.objects.create(
+            user=self.user, tool='message_send',
+            payload={'channel': 'slack', 'to': '#team-ops', 'body': 'Deploy?',
+                     'draft_id': None},
+            label='Slack to #team-ops',
+            send_at=timezone.now() - timedelta(seconds=1),
+            status='held', chat_session_id=self.key, queued_at=timezone.now())
+
+        self.assertEqual(self.deliver(row), 'sent')
+
+    def test_a_stop_landing_between_the_check_and_the_claim_cancels(self):
+        row = self.hold()
+        reasons = ['', 'Not sent: the chat turn that queued it was stopped.']
+        with mock.patch.object(holds, '_stop_reason', new=mock.AsyncMock(
+                side_effect=reasons)):
+            outcome = self.deliver(row)
+
+        self.assertEqual(outcome, 'cancelled')
+        self.slack.assert_not_awaited()
+        row.refresh_from_db()
+        self.assertEqual(row.status, 'cancelled')
+
+
 class CancelledHoldIsNotSentTwiceTests(HeldSendStopTests):
     def test_a_cancelled_hold_is_skipped_by_a_second_delivery(self):
         UserProfile.objects.update_or_create(

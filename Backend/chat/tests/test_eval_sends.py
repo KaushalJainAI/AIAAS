@@ -16,8 +16,9 @@ from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from chat.tools import execute_tool
-from chat.tools.google import gmail
+from chat.tools.google import calendar, gmail
 from core.safety import outbound
+from messaging import holds
 from messaging.models import MessagingAccount, PendingSend
 
 User = get_user_model()
@@ -111,6 +112,127 @@ class EvalEmailTests(TestCase):
         self.send_json.assert_not_awaited()
 
 
+class EvalCalendarTests(TestCase):
+    """Calendar invites are sends (sprint follow-up 1): an eval invite meets
+    `EVAL_SEND_ALLOWLIST`, and an invite a person is watching waits in the
+    send window like a message does."""
+
+    CREATE = {'summary': 'Offsite', 'start': '2026-12-20', 'end': '2026-12-21',
+              'attendees': ['bob@example.com']}
+
+    def setUp(self):
+        self.user = User.objects.create_user('calendareval', 'caleval@example.com', 'pw')
+        self.send_json = mock.AsyncMock(
+            return_value={'id': 'e1', 'summary': 'Offsite', 'attendees': []})
+        self.get_json = mock.AsyncMock(return_value={
+            'id': 'e3', 'attendees': [
+                {'email': 'me@example.com', 'self': True},
+                {'email': 'bob@example.com'},
+            ]})
+
+    def call(self, fn, args, context=None):
+        patches = (mock.patch('chat.tools.google.calendar.send_json', new=self.send_json),
+                   mock.patch('chat.tools.google.calendar.get_json', new=self.get_json),
+                   mock.patch('chat.tools.google.calendar.spawn',
+                              new=mock.MagicMock(side_effect=lambda coro, name=None: coro.close())))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return json.loads(async_to_sync(fn)(dict(args), context or {'user_id': self.user.id, **EVAL}))
+
+    def test_an_eval_invite_is_refused_by_default(self):
+        out = self.call(calendar.calendar_create_event, self.CREATE)
+        self.assertIn('EVAL_SEND_ALLOWLIST', out['error'])
+        self.send_json.assert_not_awaited()
+
+    @override_settings(EVAL_SEND_ALLOWLIST=['@example.com'])
+    def test_an_allowlisted_invite_goes(self):
+        out = self.call(calendar.calendar_create_event, self.CREATE)
+        self.assertEqual(out.get('event_id'), 'e1', out)
+        self.send_json.assert_awaited_once()
+
+    def test_an_eval_invite_with_updates_off_notifies_nobody_and_goes(self):
+        out = self.call(calendar.calendar_create_event,
+                        {**self.CREATE, 'send_updates': 'none'})
+        self.assertEqual(out.get('event_id'), 'e1', out)
+
+    def test_an_eval_event_with_no_attendees_is_not_a_send(self):
+        out = self.call(calendar.calendar_create_event,
+                        {k: v for k, v in self.CREATE.items() if k != 'attendees'})
+        self.assertEqual(out.get('event_id'), 'e1', out)
+
+    def test_an_eval_cancellation_is_refused_because_its_recipients_are_unnamed(self):
+        out = self.call(calendar.calendar_delete_event, {'event_id': 'e1'})
+        self.assertIn('name every recipient', out['error'])
+        self.send_json.assert_not_awaited()
+
+    @override_settings(EVAL_SEND_ALLOWLIST=['@example.com'])
+    def test_an_eval_rsvp_to_allowlisted_people_goes(self):
+        out = self.call(calendar.calendar_respond_to_event,
+                        {'event_id': 'e3', 'response': 'accepted'})
+        self.assertEqual(out.get('response'), 'accepted', out)
+
+    def test_an_eval_rsvp_is_refused_when_others_are_not_allowlisted(self):
+        out = self.call(calendar.calendar_respond_to_event,
+                        {'event_id': 'e3', 'response': 'accepted'})
+        self.assertIn('bob@example.com', out['error'])
+        # The event was read, but the RSVP (the PATCH) never went out.
+        self.send_json.assert_not_awaited()
+
+    def test_a_watched_invite_waits_in_the_send_window_then_goes(self):
+        out = self.call(calendar.calendar_create_event, self.CREATE,
+                        {'user_id': self.user.id, 'caller': 'chat', 'session_id': 's1'})
+        self.assertTrue(out['queued'])
+        self.send_json.assert_not_awaited()
+        row = PendingSend.objects.get(tool='calendar_create_event')
+        self.assertEqual(row.status, 'held')
+
+        from django.utils import timezone
+
+        PendingSend.objects.filter(pk=row.id).update(
+            send_at=timezone.now() - timezone.timedelta(seconds=1))
+        self.assertEqual(async_to_sync(holds.deliver)(row.id), 'sent')
+        self.send_json.assert_awaited_once()
+        row.refresh_from_db()
+        self.assertEqual(row.status, 'sent')
+
+
+class EvalApiCallerTests(TestCase):
+    """An eval may read through `call_api` but not write through it: a write
+    could reach a real messaging API, and its recipients cannot be checked
+    (sprint follow-up 1)."""
+
+    def setUp(self):
+        from datasources.models import ApiConnection
+
+        self.user = User.objects.create_user('apieval', 'apieval@example.com', 'pw')
+        self.conn = ApiConnection.objects.create(
+            user=self.user, name='Eval API', base_url='https://93.184.216.34/v1',
+            auth={'type': 'none'}, allowed_methods=['GET', 'POST'])
+        self.client = mock.MagicMock()
+        resp = mock.MagicMock(status_code=200, headers={'content-type': 'application/json'})
+        resp.json.return_value = {'ok': True}
+        self.client.request = mock.AsyncMock(return_value=resp)
+        self.client.get = mock.AsyncMock(return_value=resp)
+
+    def call(self, method):
+        with mock.patch('workflow_backend.httpclient.shared_client',
+                        return_value=self.client):
+            return json.loads(async_to_sync(execute_tool)(
+                'call_api',
+                {'connection': self.conn.id, 'method': method, 'path': '/zones'},
+                {'user_id': self.user.id, **EVAL}))
+
+    def test_an_eval_write_is_refused_and_never_reaches_the_wire(self):
+        out = self.call('POST')
+        self.assertIn('EVAL_SEND_ALLOWLIST', out['error'])
+        self.client.request.assert_not_awaited()
+
+    def test_an_eval_read_still_goes(self):
+        out = self.call('GET')
+        self.assertEqual(out.get('status'), 200, out)
+
+
 class EvalPolicyTests(SimpleTestCase):
     def test_only_an_eval_is_refused(self):
         for caller in ('chat', 'api', 'orchestrator', 'trigger', 'mission'):
@@ -130,3 +252,4 @@ class EvalPolicyTests(SimpleTestCase):
     def test_the_disclosure_is_never_added_twice(self):
         once = outbound.disclose('hi', EVAL)
         self.assertEqual(outbound.disclose(once, EVAL), once)
+

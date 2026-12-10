@@ -64,6 +64,26 @@ def _scanned_pdf(pages: int, *, text_pages: tuple[int, ...] = (),
     return buffer.getvalue()
 
 
+def _vector_pdf(pages: int, *, blank_pages: tuple[int, ...] = ()) -> bytes:
+    """A PDF whose words are drawn as vector shapes: no text layer, no image.
+
+    pypdf finds neither, so before sprint follow-up 4 this read as blank.
+    `blank_pages` (1-based) draw nothing at all.
+    """
+    from reportlab.pdfgen import canvas
+
+    buffer = io.BytesIO()
+    pdf = canvas.Canvas(buffer)
+    for number in range(1, pages + 1):
+        if number not in blank_pages:
+            pdf.setFillColorRGB(0, 0, 0)
+            for row in range(6):
+                pdf.rect(72, 700 - row * 40, 400 - row * 30, 18, stroke=0, fill=1)
+        pdf.showPage()
+    pdf.save()
+    return buffer.getvalue()
+
+
 def _page_of(request) -> int:
     """The page number a transcription request names."""
     found = re.search(r"Page (\d+) of a scanned document", request.body["messages"][1]
@@ -132,6 +152,51 @@ class ReadPdfTests(TestCase):
 
         self.assertTrue(reading.complete)
         self.assertEqual(model.requests, [])
+
+    # Sprint follow-up 4: a page drawn as vectors is rendered and read.
+    def test_a_vector_page_is_rendered_and_read(self):
+        model = self.model(always(_transcribes))
+
+        reading = self.read(_vector_pdf(2))
+
+        self.assertTrue(reading.complete)
+        self.assertEqual(reading.ocr_pages, 2)
+        self.assertEqual(reading.text,
+                         "Scanned words on page 1\n\nScanned words on page 2")
+        self.assertEqual(len(model.requests), 2)
+        for request in model.requests:
+            pictures = _pictures_sent(request)
+            self.assertEqual(len(pictures), 1)
+            self.assertTrue(pictures[0].startswith("data:image/jpeg;base64,"))
+
+    def test_a_blank_page_costs_no_call_and_taints_nothing(self):
+        model = self.model(always(_transcribes))
+
+        reading = self.read(_vector_pdf(2, blank_pages=(2,)))
+
+        self.assertTrue(reading.complete)
+        self.assertEqual(len(model.requests), 1)
+        self.assertEqual(_page_of(model.requests[0]), 1)
+
+    @override_settings(SCAN_OCR_MODEL="")
+    def test_a_blank_page_stays_complete_with_the_reader_off(self):
+        model = self.model()
+
+        reading = self.read(_vector_pdf(1, blank_pages=(1,)))
+
+        self.assertTrue(reading.complete)
+        self.assertEqual(model.requests, [])
+
+    def test_render_pdf_page_renders_jpeg_and_refuses_blank_and_absent(self):
+        data = _vector_pdf(2, blank_pages=(2,))
+
+        jpeg = ocr.render_pdf_page(data, 0)
+
+        self.assertIsNotNone(jpeg)
+        self.assertTrue(jpeg.startswith(b"\xff\xd8"))  # JPEG magic
+        self.assertIsNone(ocr.render_pdf_page(data, 1))   # blank
+        self.assertIsNone(ocr.render_pdf_page(data, 9))   # past the end
+        self.assertIsNone(ocr.render_pdf_page(b"not a pdf", 0))
 
     def test_a_page_with_no_words_is_read_and_adds_nothing(self):
         self.model(text(ocr.NO_TEXT))

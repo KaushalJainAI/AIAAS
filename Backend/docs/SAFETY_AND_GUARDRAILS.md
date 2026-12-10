@@ -113,9 +113,11 @@ A message or email sent while a person is watching waits `OUTBOUND_HOLD_SECONDS`
 | Rule | Code |
 |---|---|
 | Only attended sends wait. A chat turn, a run a person started, and a worker started from either (the attendedness is passed down and stamped on the run, so a resume keeps it) are attended. Schedules, triggers, missions, their workers and evals send at once | `messaging/holds.py::should_hold`, `agents/grants.py::is_attended`, `chat/tools/agents.py::delegator_attended` |
-| A hold is cancelled at delivery if the account is paused, its run was cancelled, or Stop was pressed (at or after it was queued) in the chat it came from or in the chat its worker worked for. The stop is kept on the chat (`ChatSession.stopped_at`), so a new turn on the same chat, the registry forgetting the turn, or a restart cannot lose it | `messaging/holds.py::_stop_reason`, `chat/views.py::stop_message_stream` |
+| A hold is cancelled at delivery if the account is paused, its run was cancelled, or Stop was pressed (at or after it was queued) in the chat it came from or in the chat its worker worked for. The stop is kept on the chat (`ChatSession.stopped_at`), so a new turn on the same chat, the registry forgetting the turn, or a restart cannot lose it. "Queued" is when the send tool began (`PendingSend.queued_at`, stamped at the tool's entry), not when its row landed — a stop pressed while the insert was in flight still cancels — and the check runs again after the claim, before anything goes out | `messaging/holds.py::_stop_reason`, `deliver`, `create`; `chat/tools/talk.py::message_send`, `chat/tools/google/gmail.py::gmail_send_message` |
+| Stopping a chat also stops the runs it delegated. Each live or approval-paused run with that chat is stopped through the same door the Run view's stop uses (`cancel_agent_run`, with the detached-worker fallback), so a detached worker does not keep running — or spending — after Stop. A worker that refuses both doors is logged, never allowed to fail the stop | `chat/views.py::stop_message_stream`, `_stop_delegated_runs` |
 | `run_agent` starts a `chat` worker only for a watched delegator. From a schedule, trigger or mission it starts an `orchestrator` worker, which needs `allow_unattended` and meets the recipient allowlist and the disclosure | `chat/tools/agents.py::worker_caller` |
 | Evals may send for real only to recipients on `EVAL_SEND_ALLOWLIST` (empty by default, so none), every to/cc/bcc address included; an email reply with no named `to` is refused. What an eval sends always carries the AI disclosure, even under `OUTBOUND_AI_DISCLOSURE=never`. Eval worlds use simulators and never reach a real send | `core/safety/outbound.py::eval_refusal`, `disclose` |
+| Calendar invites are sends when they email attendees (`send_updates` other than `none`): they meet the content/daily-cap floor, the eval allowlist, and — while a person is watching — the send window, so an invite can be cancelled before it leaves. An update, cancellation or RSVP whose recipients the args do not name is refused to an eval; an event with no attendees, or updates off, notifies nobody and goes at once. The generic API caller is not a send (it has no recipient to check, and its writes already pass scope, egress and approval), but an eval may not write through it at all: a write could reach a real messaging API behind inaccessible recipients | `chat/tools/google/calendar.py`, `messaging/holds.py::_send`, `chat/tools/apicaller.py::call_api` |
 | A held send is claimed by one conditional `UPDATE`. Cancel, Send now, the timer and the sweep cannot send it twice | `messaging/holds.py::deliver`, `cancel`, `send_now` |
 | A send interrupted mid-delivery is never retried. Stuck in `sending` for 5 minutes, it becomes `unknown`, and the user is told it may or may not have gone out | `messaging/holds.py::sweep` |
 | A held WhatsApp or SMS message is billed when it is delivered, so a cancelled one costs nothing | `chat/tools/talk.py::record_held_cost` |
@@ -233,12 +235,14 @@ Stated plainly, so nobody reads this as "solved":
    reading switched off), the attachment is marked `scan_incomplete` and the
    turn starts tainted as `upload`, in every mode (H-181). Raw images are
    checked by a vision model in `auto`/`full` (H-178): up to eight a turn,
-   cached by hash; a turn with more is tainted without a call. What is left:
-   both vision calls fail open on a timeout or provider error (an image or a
-   page then counts as read clean or unread, respectively: the image check
-   passes, the page taints); a page whose words are vector outlines reads as
-   blank; the page reader could be talked by the page into leaving a line
-   out; and neither model's hit or accuracy rate is measured yet (paid runs).
+   cached by hash; a turn with more is tainted without a call. In `full` the
+   image check now fails closed (owner's decision, 2026-12-10): a timeout,
+   provider error or unreadable reply taints the turn instead of passing,
+   while `auto` keeps failing open as calibrated. A page whose words are
+   vector outlines is rendered (pypdfium2) and read like a scan since
+   2026-12-10. What is left: in `auto` the image check still fails open; the
+   page reader could be talked by the page into leaving a line out; and
+   neither model's hit or accuracy rate is measured yet (paid runs).
 10. **Sandbox runs share one container and one kernel.** Slots keep files,
     stdin and processes apart, but a run can read the command-line arguments
     of a `run_command` stage running in the other slot at the same moment

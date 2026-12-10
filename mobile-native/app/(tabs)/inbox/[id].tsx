@@ -7,6 +7,7 @@ import { EmptyState } from '../../../src/components/EmptyState';
 import { Text } from '../../../src/components/Text';
 import { ErrorText } from '../../../src/components/ErrorText';
 import { Screen } from '../../../src/components/Screen';
+import { ArgumentEditor } from '../../../src/features/chat/ArgumentEditor';
 import { QuestionForm } from '../../../src/features/inbox/QuestionForm';
 import { actionFor, hitlOption, messageOf, requestTypeLabel } from '../../../src/features/inbox/request';
 import { usePendingRequests, useRespond } from '../../../src/features/inbox/queries';
@@ -29,6 +30,7 @@ export default function RequestScreen() {
   const pending = usePendingRequests(false);
   const respond = useRespond();
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
 
   const request = pending.data?.find((r) => r.request_id === id);
 
@@ -149,6 +151,13 @@ export default function RequestScreen() {
             onSubmit={(answer: QuestionAnswer) => send({ action: 'respond', response: answer })}
             onSkip={() => send({ action: 'skip' })}
           />
+        ) : editing && request.args ? (
+          <ArgumentEditor
+            args={request.args}
+            busy={busy}
+            onSubmit={(edited) => send({ action: 'approve', edited_arguments: edited })}
+            onCancel={() => setEditing(false)}
+          />
         ) : (
           <View style={{ gap: spacing.md }}>
             {actions.map((option, i) => (
@@ -160,6 +169,9 @@ export default function RequestScreen() {
                 onPress={() => send({ action: actionFor(option.value), response: option.label })}
               />
             ))}
+            {request.args && Object.keys(request.args).length ? (
+              <Button title="Edit before approving" variant="secondary" disabled={busy} onPress={() => setEditing(true)} />
+            ) : null}
             {hasOptions ? (
               <Button title="Stop this run" variant="secondary" disabled={busy} onPress={() => send({ action: 'reject' })} />
             ) : null}

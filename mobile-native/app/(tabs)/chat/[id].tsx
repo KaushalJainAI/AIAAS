@@ -564,9 +564,9 @@ export default function ConversationScreen() {
                 return (
                   <LiveTurn
                     state={state}
-                    onApprove={(callId) => {
+                    onApprove={(callId, edited) => {
                       success();
-                      void turn.approve(callId);
+                      void turn.approve(callId, edited);
                     }}
                     onReject={(callId) => {
                       warning();

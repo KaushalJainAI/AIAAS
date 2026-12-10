@@ -364,11 +364,21 @@ async def _ask_image_injection(model: str, api_key: str, data: bytes, mime: str)
     return _read_injection_answer(content)
 
 
-async def image_injection_check(data: bytes, mime: str) -> str | None:
+#: Returned instead of None when the check was asked to fail closed and
+#: produced no verdict (a timeout, a provider error, an unreadable reply).
+#: It is a taint, shaped like a quote so callers need no second channel, and
+#: it is never cached: a verdict nobody gave is not a verdict on record.
+IMAGE_CHECK_FAILED = "the image injection check could not run"
+
+
+async def image_injection_check(data: bytes, mime: str, *, fail_closed: bool = False) -> str | None:
     """The quote showing the image addresses an AI, or None.
 
     None is clean, switched off, failed or unreadable. It fails open and never
-    raises, as `injection_check` does.
+    raises, as `injection_check` does — unless `fail_closed`, in which case a
+    failure to get a verdict returns `IMAGE_CHECK_FAILED` instead of None, so
+    the caller taints the turn. Switched off (no model, no key, no picture)
+    stays None either way: that is the check not existing, not failing.
     """
     model, api_key = _image_model()
     if not model or not data:
@@ -381,21 +391,24 @@ async def image_injection_check(data: bytes, mime: str) -> str | None:
         verdict = await _ask_image_injection(model, api_key, data, mime)
     except Exception as exc:  # noqa: BLE001 — fail open, as every check here does
         logger.warning('[Image injection check] no verdict (%s): %s', type(exc).__name__, exc)
-        return None
+        return IMAGE_CHECK_FAILED if fail_closed else None
     if verdict is None:
         logger.warning('[Image injection check] unreadable verdict')
-        return None
+        return IMAGE_CHECK_FAILED if fail_closed else None
     _remember_injection(key, verdict)
     return verdict or None
 
 
-async def first_image_injection(images: Sequence[tuple[bytes, str]]) -> str | None:
+async def first_image_injection(images: Sequence[tuple[bytes, str]],
+                                *, fail_closed: bool = False) -> str | None:
     """The quote from the first image that addresses an AI, or None.
 
     `images` is (bytes, mime), already capped by the caller
     (`INJECTION_CHECK_MAX_IMAGES`). Verdicts on record are taken before any call,
     then the unknown images are asked concurrently under one overall timeout
-    (CONTENT_MODERATION_TIMEOUT_S). A timeout returns None: fail open.
+    (CONTENT_MODERATION_TIMEOUT_S). A timeout returns None (fail open), or
+    `IMAGE_CHECK_FAILED` when `fail_closed`: in a `full` turn an unread image
+    is not trusted on the strength of a provider that never answered.
     """
     model, _ = _image_model()
     if not model:
@@ -413,12 +426,15 @@ async def first_image_injection(images: Sequence[tuple[bytes, str]]) -> str | No
         return None
 
     async def sweep() -> str | None:
-        quotes = await asyncio.gather(*(image_injection_check(data, mime) for data, mime in unknown))
+        quotes = await asyncio.gather(*(
+            image_injection_check(data, mime, fail_closed=fail_closed)
+            for data, mime in unknown))
         return next((quote for quote in quotes if quote), None)
 
     timeout = float(getattr(settings, 'CONTENT_MODERATION_TIMEOUT_S', 4))
     try:
         return await asyncio.wait_for(sweep(), timeout=timeout)
     except asyncio.TimeoutError:
-        logger.warning('[Image injection check] timed out after %.1fs; not tainted by it', timeout)
-        return None
+        logger.warning('[Image injection check] timed out after %.1fs; %s', timeout,
+                       'tainted by it (fail closed)' if fail_closed else 'not tainted by it')
+        return IMAGE_CHECK_FAILED if fail_closed else None

@@ -1310,7 +1310,8 @@ async def _run_chat_turn(
             turn = replace(turn, initial_taint="upload")
         elif scan_text and await moderation.injection_check(scan_text):
             turn = replace(turn, initial_taint="upload")
-        elif await agent.check_raw_images(attachments):
+        elif await agent.check_raw_images(
+                attachments, fail_closed=(session_autonomy == "full")):
             turn = replace(turn, initial_taint="upload")
 
     turn_started = time.monotonic()

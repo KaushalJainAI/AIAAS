@@ -61,6 +61,7 @@ import type {
   SolutionUsed,
   SteerResult,
   TodoItem,
+  TurnUsage,
   WorkerPlan,
 } from './types';
 
@@ -89,6 +90,8 @@ export interface TurnState {
   blocked: { message: string; items: BlockedAttachment[] } | null;
   agentRun: AgentRunCardData | null;
   commandCard: CommandCardData | null;
+  /** The running turn's spend so far (`turn_usage`, cumulative). */
+  turnUsage: TurnUsage | null;
   error: string | null;
 }
 
@@ -112,6 +115,7 @@ export const idleTurn: TurnState = {
   blocked: null,
   agentRun: null,
   commandCard: null,
+  turnUsage: null,
   error: null,
 };
 
@@ -136,6 +140,16 @@ export function reduceFrame(state: TurnState, event: SseEvent): TurnState {
     case 'content_reset':
       // The streamed text was a preamble to a tool call, not the answer.
       return { ...state, content: '' };
+    case 'turn_usage':
+      // Cumulative on the server: each frame replaces, never adds (B12).
+      return {
+        ...state,
+        turnUsage: {
+          tokens: typeof event.tokens === 'number' ? event.tokens : 0,
+          costUsd: str(event.cost_usd),
+          costSource: str(event.cost_source),
+        },
+      };
     case 'todos_update':
       // Whole list every time: update_todos replaces the list, so never merge.
       return { ...state, todos: parseTodos(event.todos) };
@@ -443,11 +457,19 @@ export function useChatTurn(sessionId: string, options: TurnOptions = {}) {
   );
 
   const approve = useCallback(
-    (callId: string) =>
+    (callId: string, editedArguments?: Record<string, unknown>) =>
       run({
         kind: 'send',
         userText: null,
-        body: { content: '', approve_tool_call: callId, approval_scope: 'once' },
+        // The web's body, exactly: `edited_arguments` beside the approval,
+        // approved once (B3). The server checks the edit against the paused
+        // call before anything runs.
+        body: {
+          content: '',
+          approve_tool_call: callId,
+          approval_scope: 'once',
+          ...(editedArguments ? { edited_arguments: editedArguments } : {}),
+        },
       }),
     [run],
   );

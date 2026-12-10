@@ -638,6 +638,11 @@ export default function ChatMessageItem({
                     {trace.iteration || i + 1}
                   </span>
                   <span className="font-mono font-semibold text-foreground text-[13px]">{trace.tool}</span>
+                  {trace.edited && (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground shrink-0" title="You edited this call's arguments before approving it; the arguments shown are the ones that ran">
+                      edited by you
+                    </span>
+                  )}
                   {(trace.args?.query || trace.args?.question) && (
                     <span className="truncate max-w-[40vw] sm:max-w-[360px] text-foreground/60 italic text-[13px] pl-1">"{stripXmlTags(trace.args.query || trace.args.question)}"</span>
                   )}

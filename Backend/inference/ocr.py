@@ -6,15 +6,18 @@ knowledge base indexed nothing, the chat model was told "[Content could not be
 extracted.]", and the injection scan of a chat upload had nothing to read (the
 turn was tainted instead, H-181). This module reads those pages.
 
-**No new dependency.** Pages are not rendered. In a scan, a page with no text
-layer holds its picture as one image (sometimes a few strips) embedded in the
-page; `pypdf` hands that image back and Pillow, both already required, shrinks
-it and re-encodes it as JPEG. A page this cannot read is reported as unread:
-its image would not decode (JBIG2 needs a binary the image does not ship), it
+**Scans from their pictures; vector pages from a render.** In a scan, a page
+with no text layer holds its picture as one image (sometimes a few strips)
+embedded in the page; `pypdf` hands that image back and Pillow shrinks it and
+re-encodes it as JPEG. A page whose words are drawn as vector outlines has
+neither text layer nor embedded image, so since sprint follow-up 4 it is
+**rendered** with pypdfium2 (pip-only, Apache/BSD-licensed; never pymupdf,
+which is AGPL) and the render is read like a scan picture — the same rescue
+applies when an embedded image will not decode (JBIG2 needs a binary the
+image does not ship). A page this still cannot read is reported as unread: it
 holds more than `SCAN_OCR_MAX_IMAGES_PER_PAGE` images, or a picture is past
-`SCAN_OCR_IMAGE_MAX_PIXELS`. A page whose words are drawn as vector outlines
-has neither text nor an image, so it reads as blank; a rasteriser (pypdfium2)
-would be the step past that.
+`SCAN_OCR_IMAGE_MAX_PIXELS`. A rendered page that is uniformly blank is a
+blank page, not a missed one: it costs no call and taints nothing.
 
 **One door.** Each page goes to a vision model (`SCAN_OCR_PROVIDER` /
 `SCAN_OCR_MODEL`, `meta-llama/llama-4-scout` on OpenRouter) through
@@ -137,6 +140,55 @@ def _jpeg(image) -> bytes | None:
     return buffer.getvalue()
 
 
+#: Render scale for a vector page (144 dpi): enough for body text at the
+#: sizes scans are read at, bounded by `_jpeg`'s pixel cap either way.
+RENDER_SCALE = 2.0
+
+
+def _is_uniform(image) -> bool:
+    """True when a rendered page is one flat colour — a blank page."""
+    try:
+        extrema = image.convert("L").getextrema()
+    except Exception:  # noqa: BLE001
+        return False
+    return extrema is not None and extrema[0] == extrema[1]
+
+
+def _rendered_page(data: bytes, index: int) -> tuple[bytes | None, bool]:
+    """(JPEG, blank) for one page. Never raises; see `render_pdf_page`."""
+    try:
+        import pypdfium2 as pdfium
+
+        document = pdfium.PdfDocument(data)
+        try:
+            if index < 0 or index >= len(document):
+                return None, False
+            image = document[index].render(scale=RENDER_SCALE).to_pil()
+        finally:
+            document.close()
+    except Exception as exc:  # noqa: BLE001 — an unreadable page says so
+        logger.warning("[OCR] page %d would not render: %s", index + 1, exc)
+        return None, False
+    if _is_uniform(image):
+        return None, True
+    return _jpeg(image), False
+
+
+def render_pdf_page(data: bytes, index: int) -> bytes | None:
+    """One PDF page (0-based) rendered to a JPEG picture, or None.
+
+    The rasteriser behind `ask_vision(page=…)` and the vector-page rescue in
+    `read_pdf`. Never raises: an unopenable PDF, a page past the end, a
+    missing pypdfium2 or an undecodable page all read as None, and callers
+    say so rather than guessing. A uniformly blank page reads as None too
+    — there is nothing on it to ask about, and `read_pdf` would otherwise
+    spend a model call learning that (`_rendered_page` tells the two apart
+    for the reader).
+    """
+    jpeg, _blank = _rendered_page(data, index)
+    return jpeg
+
+
 def _page_pictures(page) -> list[bytes] | None:
     """The page's images as JPEG bytes, or None when they cannot all be read."""
     try:
@@ -246,6 +298,7 @@ def read_pdf(data: bytes, *, user_id: int | None, max_pages: int | None = None) 
     complete = limit == total
     texts = [""] * limit
     scanned: list[int] = []
+    vector: list[int] = []
     for index in range(limit):
         page = pages[index]
         try:
@@ -268,25 +321,51 @@ def read_pdf(data: bytes, *, user_id: int | None, max_pages: int | None = None) 
             complete = False
         elif count:
             scanned.append(index)
-        # No text and no image: a blank page, which has nothing to miss.
+        else:
+            # Neither text nor picture: words drawn as vector outlines, or a
+            # blank page. Rendered below; a blank render costs no call.
+            vector.append(index)
+
+    # Render the vector pages first: a blank one is blank however the reader
+    # is set, so it drops out of the candidates and costs no call; a rendered
+    # one is kept to ride as its picture below.
+    rendered: dict[int, bytes | None] = {}
+    for index in vector:
+        jpeg, blank = _rendered_page(data, index)
+        if not blank:
+            rendered[index] = jpeg
 
     ocr_pages = 0
-    if scanned:
+    candidates = sorted(scanned + list(rendered))
+    if candidates:
         provider, model = model_choice()
         if not model or user_id is None:
             complete = False
         else:
-            if len(scanned) > SCAN_OCR_MAX_PAGES:
-                logger.warning("[OCR] %d scanned pages; reading the first %d",
-                               len(scanned), SCAN_OCR_MAX_PAGES)
+            if len(candidates) > SCAN_OCR_MAX_PAGES:
+                logger.warning("[OCR] %d pages to read; reading the first %d",
+                               len(candidates), SCAN_OCR_MAX_PAGES)
                 complete = False
             jobs: list[tuple[int, list[bytes]]] = []
-            for index in scanned[:SCAN_OCR_MAX_PAGES]:
+            for index in candidates[:SCAN_OCR_MAX_PAGES]:
+                if index in rendered:
+                    if rendered[index] is None:
+                        complete = False
+                    else:
+                        jobs.append((index, [rendered[index]]))
+                    continue
                 pictures = _page_pictures(pages[index])
                 if pictures is None:
-                    complete = False
-                else:
-                    jobs.append((index, pictures))
+                    # An embedded picture that would not decode: render the
+                    # page itself as the rescue. A blank render is blank.
+                    jpeg, blank = _rendered_page(data, index)
+                    if blank:
+                        continue
+                    if jpeg is None:
+                        complete = False
+                        continue
+                    pictures = [jpeg]
+                jobs.append((index, pictures))
             read: dict[int, tuple[str, bool]] = {}
             if jobs:
                 from asgiref.sync import async_to_sync
