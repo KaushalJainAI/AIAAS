@@ -38,12 +38,31 @@ class Command(BaseCommand):
             call_command("migrate", interactive=False, verbosity=0)
             summary = seed()
             self.stdout.write(f"[e2e] Seeded: {summary['agents']}")
+            self._reset_graph()
         with ExitStack() as stack:
             model.install(stack)
             call_command(
                 "runserver", f"{options['host']}:{options['port']}",
                 use_reloader=False, use_threading=True,
             )
+
+    @staticmethod
+    def _reset_graph() -> None:
+        """Drop the compiled graph the seed built, so the server rebuilds it.
+
+        The seed's runs compiled the graph against the seed's event loop, and
+        the sqlite checkpointer's lock is bound to that loop (see
+        `seed._runs`). Serving from this process means a different loop, whose
+        checkpoint writes would fail the same way. Clearing the cache
+        (`chat/turn/agent.py::get_graph` rebuilds on next use) makes the
+        server's first turn build a fresh saver on its own loop. The seeded
+        approval pause is unaffected: it lives in the checkpoint *files*,
+        which the new saver reads. Test-only code touching a private cache is
+        acceptable here precisely because nothing else may import this app.
+        """
+        from chat.turn import agent as chat_agent
+
+        chat_agent._graph = None
 
     def _reset(self) -> None:
         from django.db import connections

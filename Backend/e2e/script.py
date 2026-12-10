@@ -56,7 +56,7 @@ PHRASES = {
 #: Seconds a slow reply waits (see `delay_for`).
 SLOW_WORKER_SECONDS = 10.0
 BUSY_AFTER_SEND_SECONDS = 30.0
-COST_TURN_SECONDS = 4.0
+COST_TURN_SECONDS = 8.0
 
 
 # ── reading a request ────────────────────────────────────────────────────────
@@ -84,39 +84,92 @@ def _worker_role(request: ScriptedRequest) -> str | None:
     return match.group(1) if match else None
 
 
-def _last_tool_result(request: ScriptedRequest) -> tuple[str, str] | None:
-    """(tool name, result text) when the last real message is a tool result."""
-    convo = _conversation(request)
-    if not convo or convo[-1].get("role") != "tool":
-        return None
-    call_id = convo[-1].get("tool_call_id")
+#: The trailing user turn the handlers append when a transcript ends on tool
+#: output (`chat/turn/prompts.py` continuation nudges): the tool result is
+#: never last on the wire, so a reader must see through this message to the
+#: result before it. (Found by running a real turn, 2026-12-10: without this,
+#: every second pass fell through to "OK.".)
+_CONTINUATIONS = (
+    "Continue from the tool results above.",
+    "You have reached the tool-call limit for this turn.",
+    "This run has reached its time limit.",
+    "Your last reply had no text for the user.",
+)
+
+
+def _is_continuation(message: dict[str, Any]) -> bool:
+    return (message.get("role") == "user"
+            and _content(message).startswith(_CONTINUATIONS))
+
+
+def _trailing_tool(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The tool-result message a pass is answering, if there is one.
+
+    Walks back over trailing continuation nudges only: a real user message
+    after a result means the person spoke again, and the result is stale.
+    """
+    convo = [m for m in messages if m.get("role") != "system"]
     for message in reversed(convo):
+        if _is_continuation(message):
+            continue
+        return message if message.get("role") == "tool" else None
+    return None
+
+
+def _tool_call_name(messages: list[dict[str, Any]], result: dict[str, Any]) -> str:
+    call_id = result.get("tool_call_id")
+    for message in reversed(messages):
         for call in message.get("tool_calls") or []:
             if call.get("id") == call_id:
-                return call.get("function", {}).get("name", ""), _content(convo[-1])
-    return "", _content(convo[-1])
+                return call.get("function", {}).get("name", "")
+    return ""
+
+
+def _last_tool_result(request: ScriptedRequest) -> tuple[str, str] | None:
+    """(tool name, result text) for the result this pass answers, if any."""
+    result = _trailing_tool(request.messages)
+    if result is None:
+        return None
+    return _tool_call_name(request.messages, result), _content(result)
 
 
 def _intent(request: ScriptedRequest) -> str | None:
-    said = request.last_user_text().lower()
-    for phrase, intent in PHRASES.items():
-        if phrase in said:
-            return intent
+    """The flow phrase in the person's messages (not a nudge), newest first.
+
+    Scans past a non-matching user message rather than stopping at it: an
+    attachment's extracted text (the scanned invoice) arrives as its own
+    user message after the person's "what does the invoice say", and the
+    phrase is in the earlier one. The phrases are distinctive enough that
+    finding one anywhere in the turn is the intent.
+    """
+    for message in reversed(_conversation(request)):
+        if message.get("role") != "user" or _is_continuation(message):
+            continue
+        said = _content(message).lower()
+        for phrase, intent in PHRASES.items():
+            if phrase in said:
+                return intent
     return None
 
 
 def _agent_id(result: str, name: str) -> int | None:
-    """The id of the agent called `name` in a `search_agents` result."""
+    """The id of the agent called `name` in a `search_agents` result.
+
+    The real summary keys it `agent_id` (`chat/tools/agents.py::
+    _agent_summary`); `id` is accepted too so a shape change in either
+    direction fails loudly in the flows rather than silently here.
+    """
     start, end = result.find("{"), result.rfind("}")
     if start != -1 and end > start:
         try:
             body = json.loads(result[start:end + 1])
             for agent in body.get("agents", []):
                 if str(agent.get("name", "")).lower() == name.lower():
-                    return int(agent["id"])
+                    return int(agent.get("agent_id", agent["id"]))
         except (ValueError, TypeError, KeyError):
             pass
-    match = re.search(r'"id":\s*(\d+),\s*"name":\s*"' + re.escape(name) + '"', result)
+    match = re.search(
+        r'"(?:agent_)?id":\s*(\d+),\s*"name":\s*"' + re.escape(name) + '"', result)
     return int(match.group(1)) if match else None
 
 
@@ -214,17 +267,12 @@ def delay_for(body: dict[str, Any]) -> float:
     """Seconds to wait before answering this request (raw JSON body)."""
     messages = body.get("messages") or []
     system = next((_content(m) for m in messages if m.get("role") == "system"), "")
-    convo = [m for m in messages if m.get("role") != "system"]
-    after_tool = bool(convo) and convo[-1].get("role") == "tool"
+    result = _trailing_tool(messages)
     if "[e2e:slow]" in system:
         return SLOW_WORKER_SECONDS
-    if "[e2e:messenger]" in system and after_tool:
+    if "[e2e:messenger]" in system and result is not None:
         return BUSY_AFTER_SEND_SECONDS
-    if "[e2e:" not in system and after_tool:
-        call_id = convo[-1].get("tool_call_id")
-        for message in convo:
-            for call in message.get("tool_calls") or []:
-                if call.get("id") == call_id and \
-                        call.get("function", {}).get("name") == "get_current_time":
-                    return COST_TURN_SECONDS
+    if "[e2e:" not in system and result is not None:
+        if _tool_call_name(messages, result) == "get_current_time":
+            return COST_TURN_SECONDS
     return 0.0

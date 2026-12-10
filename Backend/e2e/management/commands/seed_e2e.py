@@ -23,3 +23,16 @@ class Command(BaseCommand):
         safety.require_all()
         summary = seed(with_runs=not options["no_runs"])
         self.stdout.write(json.dumps(summary, indent=2))
+        self.stdout.flush()
+        # Exit now, on purpose. Seeding runs the graphs, which opens the
+        # sqlite checkpointer (`chat/turn/checkpoints.py::_sqlite`): an
+        # aiosqlite connection on a non-daemon worker thread with no close
+        # door in product code, so a normal interpreter shutdown hangs
+        # forever waiting for it (observed 2026-12-10: the command completed
+        # its work and never exited). This command's only job is the seed,
+        # its output is flushed above, and what it wrote is committed rows
+        # and checkpoint files — nothing here needs a graceful drain.
+        # `e2e_serve` does not do this: it keeps serving in this process.
+        import os
+
+        os._exit(0)

@@ -124,6 +124,10 @@ def _profile(user) -> None:
 
     profile, _ = UserProfile.objects.get_or_create(user=user)
     profile.tier = "pro"
+    # The default wallet (100 credits) empties after a handful of scripted
+    # turns — each chat turn's priced usage debits it — and agent executes
+    # then 402. This is a throwaway local account: give it plenty.
+    profile.credits_remaining = 1_000_000
     profile.llm_provider = PROVIDER
     profile.llm_model = MODEL
     profile.save()
@@ -186,19 +190,31 @@ def _files(user) -> None:
 
 
 def _runs(user, agents: dict) -> None:
-    """One finished run and one waiting for approval, on the scripted model."""
+    """One finished run and one waiting for approval, on the scripted model.
+
+    Both runs share ONE event loop (`async_to_sync` once, not per run): the
+    sqlite checkpointer is a process-wide singleton whose setup lock binds to
+    the first loop that uses it, so a second loop fails checkpoint writes with
+    "bound to a different event loop" and the approval pause never lands.
+    (Found by running this, 2026-12-10: the second seeded run raised exactly
+    that, and the process then hung at shutdown on the saver's aiosqlite
+    worker thread, which is non-daemon and has no close door.)
+    """
     from contextlib import ExitStack
 
     from agents.agent.runtime import run_agent
 
     from . import model
 
+    async def both():
+        await run_agent(
+            agents["Researcher"], "Find three facts about wind power.", user=user)
+        await run_agent(
+            agents["Weekly reporter"], "Write this week's summary.", user=user)
+
     with ExitStack() as stack:
         model.install(stack)
-        async_to_sync(run_agent)(
-            agents["Researcher"], "Find three facts about wind power.", user=user)
-        async_to_sync(run_agent)(
-            agents["Weekly reporter"], "Write this week's summary.", user=user)
+        async_to_sync(both)()
 
 
 def seed(*, with_runs: bool = True) -> dict:

@@ -82,15 +82,22 @@ export default defineConfig({
     // The app addresses the backend with relative URLs (`/api`, `/ws`) so no
     // build-time environment file is needed — these rules are the dev-mode
     // counterpart of the /api/ and /ws/ blocks in nginx.conf.
-    proxy: {
-      '/api': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-      },
-      '/ws': {
-        target: 'ws://localhost:8000',
-        ws: true,
-      },
-    }
+    //
+    // `E2E_API_TARGET` points the proxy at the flow-test server
+    // (`manage.py e2e_serve --fresh --port 8765`, Backend/e2e/) instead of a
+    // dev backend on 8000. Unset = today's behaviour, byte for byte.
+    proxy: (() => {
+      const target = process.env.E2E_API_TARGET ?? 'http://localhost:8000'
+      return {
+        '/api': {
+          target,
+          changeOrigin: true,
+        },
+        '/ws': {
+          target: target.replace(/^http/, 'ws'),
+          ws: true,
+        },
+      }
+    })()
   }
 })
