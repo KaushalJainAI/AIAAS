@@ -204,8 +204,11 @@ def run_generation(generation: Generation) -> Generation:
                 generation.job_id = result["job_id"]
                 generation.polling_url = result["polling_url"]
                 generation.save()
-                from ..tasks import poll_video_generation
-                poll_video_generation.delay(generation.id)
+                # O2: no `.delay()` here — production runs no Celery
+                # worker, so the enqueued poll never ran and the billed
+                # job stayed `pending` for ever. The in-process
+                # scheduler's video sweep polls pending rows instead
+                # (`imagine/services/video_poll.py`).
 
         elif generation.type == "audio":
             result = service.generate_audio(generation.prompt, generation.model, _build_config(generation))

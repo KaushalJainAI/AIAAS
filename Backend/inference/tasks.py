@@ -21,6 +21,14 @@ def sweep_recycle_bin():
     return run_recycle_sweep()
 
 
+@shared_task(name='inference.sweep_stalled_documents', ignore_result=True)
+def sweep_stalled_documents():
+    """Beat path for the stalled-document re-queue (F6); the in-process
+    scheduler runs the same function where no broker exists."""
+    from .indexing import sweep_stalled_documents as sweep
+    return sweep()
+
+
 @shared_task(bind=True, time_limit=1800, soft_time_limit=1620)
 def extract_documents_task(self, document_ids, schema_id, user_id):
     """Celery wrapper for the LLM extraction engine (async dispatch path)."""

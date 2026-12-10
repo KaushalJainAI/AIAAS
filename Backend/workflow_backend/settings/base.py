@@ -730,6 +730,13 @@ OUTBOUND_HOLD_SWEEP_SECONDS = int(os.environ.get('OUTBOUND_HOLD_SWEEP_SECONDS', 
 # Daily: change sets past CHANGE_HISTORY_DAYS are purged (`logs/changes.py`).
 # Defined here because the beat entry below reads it.
 CHANGE_SET_SWEEP_SECONDS = int(os.environ.get('CHANGE_SET_SWEEP_SECONDS', '86400'))
+# Poll pending video generations in-process (O2: prod runs no Celery worker,
+# so the Celery poll task's retries never happen there). Defined here,
+# before the beat dict that reads it.
+VIDEO_POLL_SWEEP_SECONDS = int(os.environ.get('VIDEO_POLL_SWEEP_SECONDS', '30'))
+# Re-queue documents stuck pending/processing after a restart (F6).
+INDEXING_STALL_SWEEP_SECONDS = int(
+    os.environ.get('INDEXING_STALL_SWEEP_SECONDS', '300'))
 CELERY_BEAT_SCHEDULE = {
     'sweep-hitl-reminders': {
         'task': 'notifications.sweep_hitl_reminders',
@@ -813,6 +820,24 @@ CELERY_BEAT_SCHEDULE = {
     'purge-change-sets': {
         'task': 'logs.purge_change_sets',
         'schedule': CHANGE_SET_SWEEP_SECONDS,
+    },
+    # Video generations whose provider job is still running (O2). Prod has
+    # no Celery worker, so this also runs in-process off the same setting.
+    'sweep-video-polls': {
+        'task': 'imagine.sweep_video_polls',
+        'schedule': VIDEO_POLL_SWEEP_SECONDS,
+    },
+    # Documents left pending/processing by a restart, re-queued (F6).
+    'sweep-stalled-documents': {
+        'task': 'inference.sweep_stalled_documents',
+        'schedule': INDEXING_STALL_SWEEP_SECONDS,
+    },
+    # Chat turns cut by a deploy: an unanswered user message past the
+    # staleness window gets an interrupted marker (C4). Same cadence as
+    # run recovery, for the same reason.
+    'sweep-interrupted-chats': {
+        'task': 'chat.sweep_interrupted_turns',
+        'schedule': RUN_RECOVERY_SWEEP_SECONDS,
     },
 }
 

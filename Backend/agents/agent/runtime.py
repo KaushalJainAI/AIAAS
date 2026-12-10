@@ -1768,7 +1768,8 @@ def _open_log(agent, user, goal: str, trigger_type: str, thread_id: str = '',
               parent_step_id: int | None = None, delegation_task: str = '',
               delegation_index: int = 0, model_used: str = '',
               fallback_from: str = '', mission_id: int | None = None,
-              taint: str = '', chat_session_key: str = ''):
+              taint: str = '', chat_session_key: str = '',
+              scopes: dict | None = None):
     from logs.models import ExecutionLog
     from logs import revisions
 
@@ -1810,8 +1811,14 @@ def _open_log(agent, user, goal: str, trigger_type: str, thread_id: str = '',
         thread_id=(thread_id or '')[:200],
         # `taint` is stored only when set: a clean run has no key, and a
         # resumed run reads it back (`_remember_taint`).
+        # `scopes` stamps the bounds this run actually executes under
+        # (write paths, command scope, task claims, shared workspace), so a
+        # recovery resume re-enters under the same limits instead of the
+        # agent's *current* config or none at all (C5). A stored null write
+        # scope means unrestricted, exactly as `write_paths_for` reads.
         input_data={'goal': goal, 'thread_id': thread_id,
-                    **({'taint': taint} if taint else {})},
+                    **({'taint': taint} if taint else {}),
+                    **(scopes or {})},
         started_at=timezone.now(),
         # What actually served the run, when that differs from the config.
         # Set by the caller, which resolved the fallback before opening.
@@ -2298,9 +2305,20 @@ async def run_agent(agent, goal: str, *, user, sink=None,
     # and a safety check with an off switch is not a safety check. The same
     # reasoning covers the unattended gate: schedules and triggers reach this
     # function without passing through any view.
-    _check_unattended(agent, caller)
-    _check_status(agent, caller)
-    await check_guardrails(agent, user)
+    try:
+        _check_unattended(agent, caller)
+        _check_status(agent, caller)
+        await check_guardrails(agent, user)
+    except AgentRunRefused as exc:
+        # A resumed run arrives with its log already `running` (recovery
+        # reopened it, or approval did) and these checks run before the try
+        # that closes logs — so a refusal here left the row `running` for
+        # ever, retried by every recovery sweep (C6). Whoever handed us a
+        # log owns its ending; a fresh run has no log yet and nothing to close.
+        if log is not None:
+            await _close_log(log, status='failed', result={}, tokens=0,
+                             error=str(exc))
+        raise
 
     started = time.monotonic()
     # A run inherits its parent's clock or starts its own; it never gets both,
@@ -2309,13 +2327,30 @@ async def run_agent(agent, goal: str, *, user, sink=None,
     # would make the parent's bound advisory.
     deadline = deadline if deadline is not None else budget.Deadline.for_agent(agent)
     thread_id = thread_id or f'agent-{agent.id}-{uuid.uuid4()}'
+    # The effective scopes, resolved once: the TurnContext below runs under
+    # them, and a fresh log stamps them so recovery can resume under the same
+    # bounds (C5). Explicit caller limits win; otherwise the agent's own.
+    eff_write_paths = (tuple(write_paths) if write_paths is not None
+                       else write_paths_for(agent))
+    eff_command_scope = (tuple(command_scope) if command_scope is not None
+                         else command_scope_for(agent))
     if log is None:
+        def _as_list(values):
+            try:
+                return list(values) if values is not None else None
+            except TypeError:
+                return None
+
         log = await _open_log(
             agent, user, goal, trigger_type, thread_id,
             caller=caller, depth=depth, parent_step_id=parent_step_id,
             delegation_task=delegation_task, delegation_index=delegation_index,
             mission_id=mission_id, taint=initial_taint or '',
             chat_session_key=parent_session_key,
+            scopes={'write_paths': _as_list(eff_write_paths),
+                    'command_scope': _as_list(eff_command_scope),
+                    'task_claims': _as_list(task_claims or ()),
+                    'workspace': _as_list(workspace or ())},
         )
     else:
         # A resumed run (recovery, approval) arrives with its log and no
@@ -2556,10 +2591,8 @@ async def run_agent(agent, goal: str, *, user, sink=None,
             # the caller (parent → worker most-restrictive-wins, then the
             # task's claims at dispatch). Explicit overrides win; otherwise the
             # row's own selection stands.
-            write_paths=(tuple(write_paths) if write_paths is not None
-                         else write_paths_for(agent)),
-            command_scope=(tuple(command_scope) if command_scope is not None
-                           else command_scope_for(agent)),
+            write_paths=eff_write_paths,
+            command_scope=eff_command_scope,
             task_claims=tuple(task_claims or ()),
             task_id=task_id or '',
             worker_label=worker_label or '',

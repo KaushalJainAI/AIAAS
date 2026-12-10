@@ -5,8 +5,16 @@ from .models import Generation
 from .services.dispatcher import run_image_generation
 from .services.events import broadcast_generation
 from .services.openrouter import MissingOpenRouterCredentialError, OpenRouterService
+from .services.video_poll import poll_video_once, sweep_pending_videos
 
 logger = logging.getLogger(__name__)
+
+
+@shared_task(name='imagine.sweep_video_polls', ignore_result=True)
+def sweep_video_polls():
+    """Poll pending video generations (O2 beat path; the in-process
+    scheduler runs the same function where no Celery worker exists)."""
+    return sweep_pending_videos()
 
 
 @shared_task(bind=True, max_retries=20)
@@ -27,50 +35,14 @@ def poll_video_generation(self, generation_id):
             logger.error(f"Generation {generation_id} has no job_id")
             return
 
-        try:
-            service = OpenRouterService.for_user(gen.user)
-        except MissingOpenRouterCredentialError as e:
-            gen.status = "failed"
-            gen.error_message = str(e)
-            gen.save()
-            broadcast_generation(gen, "generation.failed")
-            return
-
-        result = service.poll_video_status(gen.job_id)
-
-        if result["status"] == "completed":
-            gen.status = "completed"
-            gen.output_url = result["url"]
-            # One entry, but the same field every other modality writes — a
-            # reader should not have to know which kind produced the row.
-            gen.output_urls = [result["url"]] if result["url"] else []
-            gen.save()
-            # Persist to Documents (Images/Videos/Audio per user)
-            try:
-                from .services.documents import persist_generation_as_document
-
-                # Need a fresh user relation after save; generation already has user
-                persist_generation_as_document(gen)
-            except Exception:
-                logger.exception("Failed to persist video generation %s as document", generation_id)
-            broadcast_generation(gen, "generation.completed")
-        elif result["status"] == "failed":
-            gen.status = "failed"
-            gen.error_message = result.get("error", "Generation failed")
-            gen.save()
-            broadcast_generation(gen, "generation.failed")
-        else:
-            # pending / in_progress / error — the last is a transient poll
-            # failure, and all three mean "try again". `self.retry` raises
-            # `Retry`, which must reach the worker untouched — the `except
-            # Retry: raise` below stops it being re-caught as a generic error
-            # and re-retried a second time at the wrong countdown.
-            if result["status"] == "error":
-                logger.warning(
-                    "Video poll failed for generation %s: %s",
-                    generation_id, result.get("error"),
-                )
-            broadcast_generation(gen, "generation.progress")
+        # The one-poll rule lives in `video_poll.poll_video_once` (shared
+        # with the in-process sweep, O2); this task only adds Celery's
+        # retry countdown on top of a 'pending' outcome.
+        if poll_video_once(gen) == 'pending':
+            # `self.retry` raises `Retry`, which must reach the worker
+            # untouched — the `except Retry: raise` below stops it being
+            # re-caught as a generic error and re-retried a second time at
+            # the wrong countdown.
             try:
                 raise self.retry(countdown=30)
             except MaxRetriesExceededError:

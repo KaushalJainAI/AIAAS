@@ -121,7 +121,7 @@ class VideoPollTests(TestCase):
         service = Mock()
         service.poll_video_status.return_value = {"status": "error", "error": "boom"}
         with patch(
-            "imagine.tasks.OpenRouterService.for_user", return_value=service
+            "imagine.services.video_poll.OpenRouterService.for_user", return_value=service
         ), patch("imagine.tasks.poll_video_generation.retry", side_effect=Retry()):
             with self.assertRaises(Retry):
                 poll_video_generation.run(gen.id)
@@ -138,7 +138,7 @@ class VideoPollTests(TestCase):
         service = Mock()
         service.poll_video_status.return_value = {"status": "in_progress"}
         with patch(
-            "imagine.tasks.OpenRouterService.for_user", return_value=service
+            "imagine.services.video_poll.OpenRouterService.for_user", return_value=service
         ), patch(
             "imagine.tasks.poll_video_generation.retry",
             side_effect=MaxRetriesExceededError(),
@@ -154,7 +154,7 @@ class VideoPollTests(TestCase):
 
         gen = self._gen()
         with patch(
-            "imagine.tasks.OpenRouterService.for_user",
+            "imagine.services.video_poll.OpenRouterService.for_user",
             side_effect=Exception("credential blowup"),
         ), patch(
             "imagine.tasks.poll_video_generation.retry",

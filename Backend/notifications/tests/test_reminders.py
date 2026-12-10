@@ -328,6 +328,37 @@ class AbandonmentTests(ReminderTestCase):
         self.assertEqual(request.status, 'cancelled')
         self.assertIsNotNone(request.responded_at)
 
+    def test_r15_abandoning_a_request_closes_its_paused_run(self):
+        """R15: the run the request froze must end too, or `_is_busy` counts
+        it for ever and no later firing of its schedule ever runs."""
+        self.execution.status = 'paused'
+        self.execution.save(update_fields=['status'])
+        request = self.make_request()
+        HITLRequest.objects.filter(pk=request.pk).update(
+            created_at=timezone.now() - timedelta(days=8)
+        )
+
+        run_reminder_sweep()
+
+        self.execution.refresh_from_db()
+        self.assertEqual(self.execution.status, 'cancelled')
+        self.assertIsNotNone(self.execution.completed_at)
+        self.assertIn('abandon', self.execution.error_message.lower())
+
+    def test_r15_a_run_with_another_pending_request_stays_paused(self):
+        self.execution.status = 'paused'
+        self.execution.save(update_fields=['status'])
+        old = self.make_request(title='old')
+        HITLRequest.objects.filter(pk=old.pk).update(
+            created_at=timezone.now() - timedelta(days=8)
+        )
+        self.make_request(title='fresh')
+
+        run_reminder_sweep()
+
+        self.execution.refresh_from_db()
+        self.assertEqual(self.execution.status, 'paused')
+
     def test_a_recent_request_is_left_alone(self):
         """The default `timeout_seconds` is 300s.
 
