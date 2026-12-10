@@ -16,7 +16,7 @@
 import { expect, test } from '@playwright/test';
 
 import {
-  API, composer, pollApi, seededApi, sendChat, signInSeeded,
+  composer, pollApi, seededApi, sendChat, signInSeeded,
 } from './helpers/flows';
 
 interface HoldRow {

@@ -1,9 +1,15 @@
 # Filmed flow tests
 
-Status: proposed 2026-12-09. Phase 1 partly written 2026-12-10, **not yet run
-or tested** (stopped early, out of usage). Phases 2–4 not started.
+Status: **built 2026-12-10** (Phases 1–4, branch `feature/flow-tests`;
+H-196). All 10 flows pass at both viewports locally (22 tests, filmed) and
+the `flows` CI job runs them on every pull request touching the frontend
+or the e2e backend. Phase 5 (mobile app flows) remains out of scope.
 
-Phase 1 as written (branch `feature/flow-tests`):
+Phase 1 as built (the original partial commit was finished and run by the
+takeover; running it found three defects — seed cross-loop checkpointer
+lock, script blind to the continuation nudge and to `agent_id`, seeded
+credit wallet too small — all fixed in e2e-only code, see `e2e/README.md`
+"Gotchas"):
 - `workflow_backend/settings/e2e.py`: test settings plus a file DB under
   `Backend/.e2e/` (gitignored), the `e2e` app, `E2E_SCRIPTED_MODEL = True` (a
   constant, never read from the environment), sqlite checkpoints, fake keys
@@ -14,10 +20,24 @@ Phase 1 as written (branch `feature/flow-tests`):
   side calls by system prompt, workers by `[e2e:<role>]` in the agent brief,
   chat by phrase), `model.py` (installs guard + scripted model, slow replies),
   `seed.py` + `manage.py seed_e2e`, `manage.py e2e_serve [--fresh]`.
-- Still to do in Phase 1: run migrate + seed end to end (first run was still in
-  progress when work stopped), the deployment-cannot-enable test
-  (`workflow_backend/tests/test_e2e_settings.py`), unit tests for `script.py`,
-  `e2e/README.md`, and a vite proxy target configurable for port 8765.
+- Tests: `workflow_backend/tests/test_e2e_settings.py` (the switch cannot
+  come from the environment, in subprocesses), `e2e/tests/test_script.py`,
+  `e2e/tests/test_network.py`, `e2e/README.md`, and `E2E_API_TARGET` in the
+  vite proxy.
+
+Phases 2–4 as built:
+- `better-n8n-frontend/tests/e2e/flows/`: the 10 flow specs, named for what
+  a person does, plus `fixtures/scanned-invoice.pdf` (a real image-only
+  PDF) and `helpers/` (seeded sign-in API, `BUGS.md` reporter).
+- `playwright.config.ts`: `phone` (390×844) and `desktop` (1280×800)
+  projects for flows only, `video: 'on'` there, `slowMo` 250 under
+  `E2E_FILM=1`, zero retries for flows, one worker while `E2E_FLOWS=1`
+  (one seeded account, one run slot). The old `chromium` project ignores
+  `flows/`.
+- `.github/workflows/frontend.yml`: a `flows` job that installs both
+  stacks, starts `e2e_serve --fresh`, waits on the login endpoint, runs
+  both projects, and uploads `test-results/` + `BUGS.md` (14 days).
+  Videos are never committed.
 
 ## Why
 

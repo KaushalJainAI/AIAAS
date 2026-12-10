@@ -6,14 +6,14 @@ doc. Last reviewed 2026-12-09.
 
 ## Built, not yet checked
 
-- **Undo** (built 2026-11-25, undeployed). Not checked by hand in a browser or on a phone. Open: an adapter refusal (for example the WhatsApp 24-hour window) shows about 20 seconds late as a failed hold; Google reversals, redo, code-workspace changes and calendar holds are out of scope. [UNDO_PLAN](UNDO_PLAN.md) §10.
+- **Undo** (built 2026-11-25, undeployed). Checked by the filmed flow tests at phone and desktop sizes (2026-12-10, H-196); not checked by hand. Open: an adapter refusal (for example the WhatsApp 24-hour window) shows about 20 seconds late as a failed hold; Google reversals, redo, code-workspace changes and calendar holds are out of scope. [UNDO_PLAN](UNDO_PLAN.md) §10.
 - **Preview pane and browser** (built 2026-11-17, undeployed). Not checked in a real browser. Production has no browser engine, so the browser tools stay hidden there. [PREVIEW_PANE_AND_BROWSER_PLAN](PREVIEW_PANE_AND_BROWSER_PLAN.md)
 - **Team knowledge K0–K7** (built 2026-11-11, undeployed). Not checked in a browser. [ORG_KNOWLEDGE_PLAN](ORG_KNOWLEDGE_PLAN.md)
 - **Security review fixes S1–S11** (built, undeployed). S10 is a housekeeping step for the owner. [SECURITY_REVIEW_FIX_PLAN](SECURITY_REVIEW_FIX_PLAN.md)
 - **ChatGPT plan provider** (built 2026-10-11). Never run against a real account. Also open: a per-user concurrent-call cap, the `reasoning.encrypted_content` round trip, 503 retry, and the hosted-site consent screen. [CHATGPT_PLAN_PROVIDER_PLAN](CHATGPT_PLAN_PROVIDER_PLAN.md)
 - **UX overhaul** (Phases 0–11 and 13 built 2026-11-19, undeployed). Not checked on a real phone or with a live agent run. [UX_OVERHAUL_PLAN](UX_OVERHAUL_PLAN.md)
 - **Agent config, specialists, schedules, tool configuration.** Browser click-throughs and acceptance checks are not recorded. [AGENT_CONFIG_IMPROVEMENT_PLAN](AGENT_CONFIG_IMPROVEMENT_PLAN.md), [SPECIALIST_AGENTS_PLAN](SPECIALIST_AGENTS_PLAN.md), [SCHEDULES_SIMPLIFICATION_PLAN](SCHEDULES_SIMPLIFICATION_PLAN.md), [TOOL_CONFIGURATION_PLAN](TOOL_CONFIGURATION_PLAN.md)
-- **Approval and cost UX** (built 2026-12-09, undeployed): edit a request before approving it (B3), the running turn's cost (B12), a cost breakdown on each reply, and "Waiting for a slot" on queued runs. Not checked by hand in a browser; the mobile app does not draw any of it yet ([mobile-native/PARITY.md](../../mobile-native/PARITY.md)). [UI_REDESIGN_PLAN](UI_REDESIGN_PLAN.md)
+- **Approval and cost UX** (built 2026-12-09, undeployed): edit a request before approving it (B3), the running turn's cost (B12), a cost breakdown on each reply, and "Waiting for a slot" on queued runs. Checked by the filmed flow tests at phone and desktop sizes (2026-12-10, H-196); not checked by hand. The mobile app does not draw any of it yet ([mobile-native/PARITY.md](../../mobile-native/PARITY.md)). [UI_REDESIGN_PLAN](UI_REDESIGN_PLAN.md)
 - **Sheets formulas.** Check in a browser that `=1+1` shows 2 without a reload. [OFFICE_SUITE_PLAN](OFFICE_SUITE_PLAN.md)
 - **Orchestrator latency** (built 2026-12-09, undeployed): the prompt-cache fix (OpenRouter `session_id`, frozen first-pass notes), speculative read dispatch, and on-demand connector tools (off). Open: confirm `cached>0` on a live call, decide the connector switch from a measured run, read the `[Latency] speculative` gain in production. [ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN](ORCHESTRATOR_LATENCY_OPTIMIZATION_PLAN.md)
 - **Mobile app.** Not yet run on a device. Also open: voice input and read-aloud, the "Allow for this chat" approval scope, `eas init`, the DeviceToken route, and Google connect (needs the website deployed). [MOBILE_APP_PLAN](MOBILE_APP_PLAN.md), [mobile-native/PARITY.md](../../mobile-native/PARITY.md)
@@ -58,7 +58,7 @@ doc. Last reviewed 2026-12-09.
 
 ## Next round
 
-The next steps are written as five plans (proposed 2026-12-09): [FLOW_TESTS_PLAN](FLOW_TESTS_PLAN.md), [DEPLOY_PIPELINE_PLAN](DEPLOY_PIPELINE_PLAN.md), [DEV_SETUP_PLAN](DEV_SETUP_PLAN.md), [PROOF_RUNS_PLAN](PROOF_RUNS_PLAN.md), [SPRINT_FOLLOWUPS_PLAN](SPRINT_FOLLOWUPS_PLAN.md), [GAP_REGISTER_TRIAGE_PLAN](GAP_REGISTER_TRIAGE_PLAN.md). [NEXT_WORK_PROMPT](NEXT_WORK_PROMPT.md) starts them.
+The next steps are written as plans (proposed 2026-12-09): [DEPLOY_PIPELINE_PLAN](DEPLOY_PIPELINE_PLAN.md), [DEV_SETUP_PLAN](DEV_SETUP_PLAN.md), [PROOF_RUNS_PLAN](PROOF_RUNS_PLAN.md), [SPRINT_FOLLOWUPS_PLAN](SPRINT_FOLLOWUPS_PLAN.md), [GAP_REGISTER_TRIAGE_PLAN](GAP_REGISTER_TRIAGE_PLAN.md). [NEXT_WORK_PROMPT](NEXT_WORK_PROMPT.md) starts them. ([FLOW_TESTS_PLAN](FLOW_TESTS_PLAN.md) Phases 1–4 were built 2026-12-10, H-196.)
 
 ## Gaps register
 
