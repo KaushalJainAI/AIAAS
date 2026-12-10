@@ -913,6 +913,17 @@ def lifted_autonomy(own: str, parent: str, caller: str = '') -> str:
         return 'full'
     if own == 'ask' and parent == 'auto':
         return 'auto'
+    # A15: the clamp in the other direction. A read-only `ask` delegator
+    # used to field a `full` worker that sent mail and wrote files with no
+    # pause at all — wider than the agent that started it, through the
+    # same one door every other scope obeys (write paths, commands and
+    # per-tool rules all intersect parent-first). A worker is never wider
+    # than whoever delegated to it.
+    from agents.grants import AUTONOMY_LADDER
+
+    if parent in AUTONOMY_LADDER and own in AUTONOMY_LADDER:
+        if AUTONOMY_LADDER.index(own) > AUTONOMY_LADDER.index(parent):
+            return parent
     return own
 
 

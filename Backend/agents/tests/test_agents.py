@@ -154,6 +154,27 @@ class AgentCrudTests(APITestCase):
         self.assertEqual(
             Mission.objects.filter(agent_id=created.data['id']).count(), 0)
 
+    def test_a10_a_deleted_knowledge_base_falls_out_of_the_next_save(self):
+        """A10: after a referenced KB is deleted, every save of the
+        referring agent used to 400 forever. The dead reference is pruned
+        at the save door; a fresh config naming a nonexistent KB is still
+        refused (see the create-path tests)."""
+        from inference.models import KnowledgeBase
+
+        kb = KnowledgeBase.objects.create(user=self.user, name='Doomed')
+        created = self.client.post(
+            self.list_url, config(knowledgeBases=[kb.id]), format='json')
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        url = reverse('orchestrator:agent_detail', args=[created.data['id']])
+
+        kb.delete()
+        saved = self.client.patch(
+            url, {'knowledgeBases': [kb.id], 'brief': 'still edited'},
+            format='json')
+        self.assertEqual(saved.status_code, status.HTTP_200_OK)
+        self.assertEqual(saved.data['knowledgeBases'], [])
+        self.assertEqual(saved.data['brief'], 'still edited')
+
     def test_duplicate_name_is_suffixed_not_rejected(self):
         self.client.post(self.list_url, config(), format='json')
         second = self.client.post(self.list_url, config(), format='json')

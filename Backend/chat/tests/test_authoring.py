@@ -70,6 +70,17 @@ class CreateAgentTests(TestCase):
         self.assertIn("error", out)
         self.assertFalse(SubAgent.objects.filter(name="Snoop").exists())
 
+    def test_a9_an_agent_naming_an_owned_knowledge_base_saves(self):
+        """A9: `_save` built the serializer without a request context, so
+        any config naming a KB/connection/delegate died with a bare
+        KeyError ('request') instead of validating ownership."""
+        from inference.models import KnowledgeBase
+
+        kb = KnowledgeBase.objects.create(user=self.user, name="Mine")
+        out = self._create(name="Reader", brief="b", knowledgeBases=[kb.id])
+        self.assertNotIn("error", out)
+        self.assertIn("agent_id", out)
+
     def test_a_nonexistent_capability_is_refused_by_the_serializer(self):
         out = self._create(name="Wishful", brief="b", tools={"telepathy": True})
         self.assertIn("error", out)

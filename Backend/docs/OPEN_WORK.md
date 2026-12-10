@@ -62,4 +62,4 @@ The next steps are written as five plans (proposed 2026-12-09): [FLOW_TESTS_PLAN
 
 ## Gaps register
 
-The app-flow review's gaps have a status column: [APP_FLOW_GAP_REVIEW](APP_FLOW_GAP_REVIEW.md). On 2026-12-09 about 140 were still marked open (26 High, 66 Med, 47 Low), some of them already fixed; [GAP_REGISTER_TRIAGE_PLAN](GAP_REGISTER_TRIAGE_PLAN.md) re-checks and closes them.
+The app-flow review's gaps have a status column: [APP_FLOW_GAP_REVIEW](APP_FLOW_GAP_REVIEW.md). On 2026-12-10 all 26 Highs were re-checked and closed out on `feature/gap-triage`: 22 fixed, 3 partly (A1 chat-tool echo, A2 by design, U2 Settings UI), 1 blocked with a precise reason (A16). Still open as registered: 68 Med + 49 Low — the Phase 3 re-check has not run yet. See [GAP_REGISTER_TRIAGE_PLAN](GAP_REGISTER_TRIAGE_PLAN.md).

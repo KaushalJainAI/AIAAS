@@ -796,6 +796,48 @@ class AgentSerializer(serializers.Serializer):
             raise serializers.ValidationError('You are not in that organisation.')
         return value
 
+    @staticmethod
+    def prune_missing_refs(config: dict, user) -> dict:
+        """Drop references to rows that no longer exist (A10).
+
+        A stored config round-trips through every save, so a KB/agent/
+        connection deleted after it was named made the referring agent
+        fail validation on every subsequent save, forever. Pruning at the
+        save door for an *existing* agent keeps the serializer strict for
+        fresh configs (a model naming a nonexistent id is refused), while
+        a deletion the owner already made simply falls out of the stored
+        config on the next save. Ids that exist but belong to someone else
+        are left in place for the serializer to refuse, as before.
+        """
+        from inference.models import KnowledgeBase
+        from mcp_integration.models import MCPServer
+        from skills.models import Skill
+
+        from agents.models import SubAgent
+
+        def _existing(model, ids):
+            ids = [i for i in ids or [] if isinstance(i, int)]
+            return set(model.objects.filter(id__in=ids)
+                       .values_list('id', flat=True))
+
+        out = dict(config)
+        for key, model in (('knowledgeBases', KnowledgeBase),
+                           ('skills', Skill),
+                           ('delegatesTo', SubAgent)):
+            if out.get(key):
+                keep = _existing(model, out[key])
+                out[key] = [i for i in out[key] if i in keep]
+        connectors = out.get('connectors') or []
+        if connectors:
+            ids = [(c if isinstance(c, int) else c.get('id'))
+                   for c in connectors if isinstance(c, (int, dict))]
+            keep = _existing(MCPServer, ids)
+            out['connectors'] = [
+                c for c in connectors
+                if (c if isinstance(c, int) else c.get('id')) in keep
+            ]
+        return out
+
     def _owned_ids(self, model, ids, label):
         """Reject any id the caller does not own.
 

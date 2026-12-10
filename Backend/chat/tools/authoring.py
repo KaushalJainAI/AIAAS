@@ -209,14 +209,24 @@ def _save(user, config: dict, agent_id: int | None) -> dict:
             return {'error': f'No agent {agent_id} belongs to you.'}
         # PATCH semantics, exactly as the detail view does it: merge onto the
         # stored config so an unsent key cannot silently reset a grant.
-        merged = {**AgentSerializer.to_config(agent), **config}
+        # A10: references deleted since the config named them are pruned,
+        # as at the detail view — fresh creates stay strict.
+        merged = AgentSerializer.prune_missing_refs(
+            {**AgentSerializer.to_config(agent), **config}, user)
         source = 'chat-update'
     else:
         agent = SubAgent(user=user)
         merged = config
         source = 'chat-create'
 
-    serializer = AgentSerializer(data=merged)
+    # A9: the serializer reads the caller off `context['request'].user`
+    # (ownership checks on named KBs/connectors/delegates); without it
+    # every config naming one failed with a bare KeyError surfaced to the
+    # model as "Could not save the agent: 'request'".
+    from types import SimpleNamespace
+
+    serializer = AgentSerializer(
+        data=merged, context={'request': SimpleNamespace(user=user)})
     if not serializer.is_valid():
         # Returned to the model rather than raised: these are correctable, and
         # the field errors say exactly what to fix.

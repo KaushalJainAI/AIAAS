@@ -215,6 +215,10 @@ def agent_detail(request, agent_id: int):
                   if k not in ('id', 'status', 'created_at', 'updated_at')}
         merged.update(incoming)
         incoming = merged
+    # A10: references to rows deleted since this config named them fall
+    # out of the save instead of failing it for ever.
+    incoming = AgentSerializer.prune_missing_refs(
+        dict(incoming), request.user)
 
     serializer = AgentSerializer(data=incoming, context={'request': request})
     serializer.is_valid(raise_exception=True)
