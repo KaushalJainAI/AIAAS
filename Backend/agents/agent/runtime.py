@@ -2426,12 +2426,16 @@ async def run_agent(agent, goal: str, *, user, sink=None,
                 org_id, share_solutions = None, False
         else:
             org_id, share_solutions = None, False
-        if environment is not None:
+        if environment is not None and not getattr(
+                environment, 'withhold_only', False):
             # Prepared by the caller (`eval/runner.py`): the attempt folder
             # and the simulators already exist. Rooted here, the walk itself
             # is the confinement — the agent's own `fileAccess` is not
             # consulted, because "read everything" must not survive into a
             # run whose whole point is that the owner is not in the room.
+            # A withhold-only environment (E1, a world-less eval suite)
+            # confines by withholding tools instead, and takes the normal
+            # file scope below.
             file_scope = environment.attempt_scope()
         else:
             from inference.vfs import agent_author
@@ -2450,7 +2454,8 @@ async def run_agent(agent, goal: str, *, user, sink=None,
             environment=environment,
         )
         gathered = await _gather_context(agent, user)
-        if environment is not None:
+        if environment is not None and not getattr(
+                environment, 'withhold_only', False):
             # The prompt names the world's hidden KB, never the owner's
             # rows — naming them would send the run to ask for ids it is
             # then refused.

@@ -403,7 +403,10 @@ const WEB_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; f
 
 function withCsp(html: string): string {
   const meta = `<meta http-equiv="Content-Security-Policy" content="${WEB_CSP}" />`;
-  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => `${m}${meta}`) : `${meta}${html}`;
+  // Lookahead so `<header>` is not mistaken for `<head>` (O1, as in pageBody).
+  return /<head(?=[\s>])[^>]*>/i.test(html)
+    ? html.replace(/<head(?=[\s>])[^>]*>/i, (m) => `${m}${meta}`)
+    : `${meta}${html}`;
 }
 
 const WEB_VIEWS = [

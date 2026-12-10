@@ -30,6 +30,20 @@ describe('htmlDocument', () => {
     expect(doc.indexOf(PAGE_HTML_CSP)).toBeLessThan(doc.indexOf('<title>'));
   });
 
+  it('does not mistake <header> for <head> (O1)', () => {
+    // A published page whose body starts with <header>: the old regex
+    // matched it, injected the CSP after a body element (too late to
+    // apply), and left the page with no network policy at all.
+    const doc = htmlDocument('<header><h1>Hi</h1></header><p>body</p>');
+    expect(doc.indexOf(PAGE_HTML_CSP)).toBeLessThan(doc.indexOf('<header>'));
+    expect(doc).toContain('<body><header>');
+  });
+
+  it('still injects into a real head with attributes', () => {
+    const doc = htmlDocument('<html><head lang="en"><title>x</title></head></html>');
+    expect(doc.indexOf(PAGE_HTML_CSP)).toBeLessThan(doc.indexOf('<title>'));
+  });
+
   it('wraps a fragment in a document carrying the CSP', () => {
     const doc = htmlDocument('<p>hi</p>');
     expect(doc).toContain(PAGE_HTML_CSP);

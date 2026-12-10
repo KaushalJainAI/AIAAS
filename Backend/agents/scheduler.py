@@ -256,6 +256,12 @@ async def _stalled_documents():
     return {'requeued': await sync_to_async(sweep_stalled_documents)()}
 
 
+async def _esign_expiry():
+    # Sent signature requests nobody answered expire (T2).
+    from esign.provider import expire_stale
+    return {'expired': await sync_to_async(expire_stale)()}
+
+
 async def _interrupted_chats():
     # Chat turns cut by a deploy (C4): no live run in this process and an
     # unanswered user message past the staleness window gets a marker.
@@ -295,6 +301,7 @@ PERIODIC_JOBS: tuple[PeriodicJob, ...] = (
                 'INDEXING_STALL_SWEEP_SECONDS', _stalled_documents),
     PeriodicJob('chat.sweep_interrupted_turns', 'RUN_RECOVERY_SWEEP_SECONDS',
                 _interrupted_chats),
+    PeriodicJob('esign.sweep_expired', 'ESIGN_SWEEP_SECONDS', _esign_expiry),
 )
 
 #: Beat entries this loop deliberately does not run, and why.

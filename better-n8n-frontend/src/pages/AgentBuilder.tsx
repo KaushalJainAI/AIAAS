@@ -688,7 +688,12 @@ export default function AgentBuilder() {
     },
     // The server validates the same rules the board shows, so its message is
     // more specific than anything generic we could write here.
-    onError: (err: { response?: { data?: Record<string, unknown> } }) => {
+    onError: (err: { response?: { data?: Record<string, unknown>; status?: number } }) => {
+      if (err.response?.status === 409) {
+        // A1: someone else saved first. Say so plainly instead of a field error.
+        toast.error('This agent was changed elsewhere since you opened it — reload the page before saving.');
+        return;
+      }
       const data = err.response?.data;
       const first = data && Object.entries(data)[0];
       const errorTab = first && FIELD_TAB[first[0]];
@@ -711,7 +716,8 @@ export default function AgentBuilder() {
       toast.success('Agent deleted');
       navigate('/agents');
     },
-    onError: () => toast.error('Could not delete this agent.'),
+    onError: (err: { response?: { data?: { error?: string } } }) =>
+      toast.error(err.response?.data?.error || 'Could not delete this agent.'),
   });
   // Archive is the first answer to "get this out of my list": it keeps the
   // agent restorable, where delete keeps only its runs.

@@ -128,25 +128,44 @@ async def request_signature(args: Dict, context: Dict) -> str:
     except Exception:
         logger.exception('[Esign] Could not read document')
         return json.dumps({'error': 'The document could not be read.'})
-    try:
-        request_id = await send(
-            filename=doc.name, data=data, signers=signers,
-            message=str(args.get('message') or '')[:2000],
-        )
-    except EsignError as exc:
-        return json.dumps({'error': str(exc)})
-
-    def _save():
+    # T2: the row (and its webhook secret) must exist before sending, so
+    # the provider is given a callback URL that names this request. A
+    # failed send deletes the draft again — no row, as before.
+    def _draft():
         from esign.models import SignatureRequest
 
         return SignatureRequest.objects.create(
             user_id=user_id, document_id=doc.id, path=path, signers=signers,
-            message=str(args.get('message') or '')[:2000], status='sent',
-            provider_request_id=request_id,
+            message=str(args.get('message') or '')[:2000], status='draft',
         )
 
     try:
-        row = await sync_to_async(_save)()
+        row = await sync_to_async(_draft)()
+    except Exception:
+        logger.exception('[Esign] Could not record signature request')
+        return json.dumps({'error': 'The signature request could not be recorded.'})
+
+    from esign.provider import callback_url_for
+
+    try:
+        request_id = await send(
+            filename=doc.name, data=data, signers=signers,
+            message=str(args.get('message') or '')[:2000],
+            callback_url=callback_url_for(row.secret),
+            webhook_secret=row.secret,
+        )
+    except EsignError as exc:
+        await sync_to_async(row.delete)()
+        return json.dumps({'error': str(exc)})
+
+    def _sent():
+        row.status = 'sent'
+        row.provider_request_id = request_id
+        row.save(update_fields=['status', 'provider_request_id', 'updated_at'])
+        return row
+
+    try:
+        row = await sync_to_async(_sent)()
     except Exception:
         logger.exception('[Esign] Could not record signature request')
         return json.dumps({'error': 'The document was sent but the request could not be recorded.'})

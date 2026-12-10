@@ -111,6 +111,49 @@ class AgentCrudTests(APITestCase):
         self.assertEqual(self.client.delete(url).status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(self.client.get(url).status_code, status.HTTP_404_NOT_FOUND)
 
+    def test_a1_a_stale_updated_at_echo_is_refused_409(self):
+        """A1: a save echoing an old `updated_at` would silently revert
+        whoever saved since. Refuse; an echo of the current value (the
+        builder round-trip) saves; omitting it keeps legacy behaviour."""
+        created = self.client.post(self.list_url, config(), format='json')
+        url = reverse('orchestrator:agent_detail', args=[created.data['id']])
+        current = created.data['updated_at']
+        current_iso = current.isoformat() if hasattr(current, 'isoformat') else current
+
+        stale = self.client.patch(
+            url, {'brief': 'stale tab edit', 'updated_at': '2000-01-01T00:00:00Z'},
+            format='json')
+        self.assertEqual(stale.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(stale.data['updated_at'], current_iso)
+
+        fresh = self.client.patch(
+            url, {'brief': 'fresh edit', 'updated_at': current_iso}, format='json')
+        self.assertEqual(fresh.status_code, status.HTTP_200_OK)
+        self.assertEqual(fresh.data['brief'], 'fresh edit')
+
+        legacy = self.client.patch(url, {'brief': 'no echo'}, format='json')
+        self.assertEqual(legacy.status_code, status.HTTP_200_OK)
+
+    def test_a2_delete_is_refused_while_missions_exist(self):
+        """A2: deleting an agent silently cascade-deleted its missions.
+        Refuse (409) unless ?force=true says so out loud."""
+        from missions.models import Mission
+
+        created = self.client.post(self.list_url, config(), format='json')
+        url = reverse('orchestrator:agent_detail', args=[created.data['id']])
+        Mission.objects.create(user=self.user, agent_id=created.data['id'],
+                               goal='keep me')
+
+        refused = self.client.delete(url)
+        self.assertEqual(refused.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(
+            Mission.objects.filter(agent_id=created.data['id']).count(), 1)
+
+        forced = self.client.delete(url + '?force=true')
+        self.assertEqual(forced.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(
+            Mission.objects.filter(agent_id=created.data['id']).count(), 0)
+
     def test_duplicate_name_is_suffixed_not_rejected(self):
         self.client.post(self.list_url, config(), format='json')
         second = self.client.post(self.list_url, config(), format='json')

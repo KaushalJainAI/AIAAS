@@ -737,6 +737,11 @@ VIDEO_POLL_SWEEP_SECONDS = int(os.environ.get('VIDEO_POLL_SWEEP_SECONDS', '30'))
 # Re-queue documents stuck pending/processing after a restart (F6).
 INDEXING_STALL_SWEEP_SECONDS = int(
     os.environ.get('INDEXING_STALL_SWEEP_SECONDS', '300'))
+# E-sign: public base URL the provider calls back to (T2), how long a sent
+# request may circulate before it expires, and how often that sweep runs.
+ESIGN_CALLBACK_BASE_URL = os.environ.get('ESIGN_CALLBACK_BASE_URL', '')
+ESIGN_EXPIRY_DAYS = int(os.environ.get('ESIGN_EXPIRY_DAYS', '30'))
+ESIGN_SWEEP_SECONDS = int(os.environ.get('ESIGN_SWEEP_SECONDS', '86400'))
 CELERY_BEAT_SCHEDULE = {
     'sweep-hitl-reminders': {
         'task': 'notifications.sweep_hitl_reminders',
@@ -838,6 +843,12 @@ CELERY_BEAT_SCHEDULE = {
     'sweep-interrupted-chats': {
         'task': 'chat.sweep_interrupted_turns',
         'schedule': RUN_RECOVERY_SWEEP_SECONDS,
+    },
+    # Sent e-sign requests nobody answered expire instead of circulating
+    # for ever (T2).
+    'expire-stale-esign': {
+        'task': 'esign.sweep_expired',
+        'schedule': ESIGN_SWEEP_SECONDS,
     },
 }
 
