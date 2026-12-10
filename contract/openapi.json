@@ -8382,6 +8382,9 @@ components:
           oneOf:
           - $ref: '#/components/schemas/ScopeEnum'
           - $ref: '#/components/schemas/BlankEnum'
+        edited_arguments:
+          type: object
+          additionalProperties: {}
       required:
       - call_id
       - thread_id

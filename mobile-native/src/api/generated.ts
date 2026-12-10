@@ -5507,6 +5507,9 @@ export interface components {
             remember: boolean;
             /** @default  */
             scope: components["schemas"]["ScopeEnum"] | components["schemas"]["BlankEnum"];
+            edited_arguments?: {
+                [key: string]: unknown;
+            };
         };
         AgentAutonomyRequest: {
             level: components["schemas"]["LevelEnum"];
