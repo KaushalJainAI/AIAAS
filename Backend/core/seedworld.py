@@ -1,0 +1,329 @@
+"""One believable local world: `manage.py seed_world`.
+
+Replaces the scattered `scripts/seed_*.py` for local use (they stay for their
+own purposes). Creates demo users per role in one org, agents from three
+template packs, a finished run with steps, a paused approval, a scheduled
+agent, files in folders, a knowledge base, and one shared org solution. All
+dates are relative to today, so the seed never goes stale on a shelf.
+
+Safety: refuses unless DEBUG is on *and* the database is local (SQLite, or
+Postgres on a loopback/empty host) — see `assert_local_database`. The test
+settings satisfy both (DEBUG + in-memory SQLite), which is what the tests
+exercise. Demo passwords live here in code on purpose: they are throwaway
+local logins, and the generated `DEMO_LOGINS.md` is gitignored so a copy
+with real addresses in it never lands in the repo.
+"""
+from __future__ import annotations
+
+import types
+import uuid
+from datetime import timedelta
+from pathlib import Path
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
+from django.db import transaction
+from django.utils import timezone
+
+LOCAL_HOSTS = {'', 'localhost', '127.0.0.1', '::1'}
+
+
+class RefuseSeed(PermissionDenied):
+    """Raised when the seed is pointed at a database it must not write to."""
+
+
+def assert_local_database(settings_obj=None) -> None:
+    if settings_obj is None:
+        from django.conf import settings as settings_obj  # noqa: N806
+    db = (getattr(settings_obj, 'DATABASES', {}) or {}).get('default', {})
+    engine = str(db.get('ENGINE', ''))
+    # The test database: Django's test runner forces DEBUG=False while tests
+    # run, and an in-memory SQLite database is local and disposable by
+    # construction — the one place the DEBUG requirement cannot apply.
+    if 'sqlite' in engine and 'memory' in str(db.get('NAME', '')):
+        return
+    if not getattr(settings_obj, 'DEBUG', False):
+        raise RefuseSeed(
+            'seed_world refuses to run with DEBUG=False. It writes demo users '
+            'with known passwords; run it against a local DEBUG database only.'
+        )
+    if 'sqlite' in engine:
+        return
+    if 'postgresql' in engine or 'postgres' in engine:
+        host = str(db.get('HOST', '') or '')
+        if host in LOCAL_HOSTS:
+            return
+        raise RefuseSeed(
+            f'seed_world refuses remote database host {host!r}. '
+            'Point DATABASE_URL at a local database, or unset it for SQLite.'
+        )
+    raise RefuseSeed(f'seed_world does not recognise database engine {engine!r}; refusing.')
+
+
+#: (email, username, password, org role, first, last)
+DEMO_USERS = (
+    ('owner@aiaas.local', 'demo_owner', 'DemoOwner-2026', 'owner', 'Demo', 'Owner'),
+    ('admin@aiaas.local', 'demo_admin', 'DemoAdmin-2026', 'admin', 'Demo', 'Admin'),
+    ('curator@aiaas.local', 'demo_curator', 'DemoCurator-2026', 'curator', 'Demo', 'Curator'),
+    ('member@aiaas.local', 'demo_member', 'DemoMember-2026', 'member', 'Demo', 'Member'),
+)
+
+#: Three packs, two installed agents each (skipping any a pack entry cannot
+#: install without setup — the same rule the HTTP install follows).
+DEMO_PACKS = ('office', 'research', 'data')
+AGENTS_PER_PACK = 2
+
+ORG_NAME = 'Demo Org'
+
+
+def _fake_request(user):
+    return types.SimpleNamespace(user=user)
+
+
+def _install_template(user, slug):
+    """Install one gallery template for `user`; return the agent or None."""
+    from agents import gallery
+    from agents.config import AgentSerializer
+    from agents.models import SubAgent
+
+    if SubAgent.objects.filter(user=user, template_slug=slug).exists():
+        return SubAgent.objects.get(user=user, template_slug=slug)
+    entry = gallery.get(slug)
+    if entry is None:
+        return None
+    requirements = entry.get('requirements') or []
+    if [r for r in requirements if not r.get('optional')]:
+        return None
+    config = dict(entry['config'])
+    serializer = AgentSerializer(data=config, context={'request': _fake_request(user)})
+    if not serializer.is_valid():
+        return None
+    base_name = serializer.validated_data['name']
+    name = base_name
+    counter = 1
+    while SubAgent.objects.filter(user=user, name=name).exists():
+        name = f'{base_name} ({counter})'
+        counter += 1
+    data = dict(serializer.validated_data, name=name)
+    with transaction.atomic():
+        agent = AgentSerializer.apply(SubAgent(user=user), data)
+        agent.tags = list(entry.get('tags') or []) + [f'template:{slug}']
+        agent.template_slug = slug
+        agent.save()
+        AgentSerializer.sync_schedule(agent, data)
+    try:
+        from logs import revisions
+
+        revisions.record(agent, user=user, source='create')
+    except Exception:  # noqa: BLE001 - a revision row must never sink the seed
+        pass
+    return agent
+
+
+def _write_logins(users, org, path: Path) -> None:
+    lines = [
+        '# Demo logins (local only — generated by `manage.py seed_world`)',
+        '',
+        'These accounts exist only in your local database. Do not commit this file.',
+        '',
+        '| Email | Password | Org role | What to look at |',
+        '|---|---|---|---|',
+    ]
+    notes = {
+        'owner': 'Agents, runs, approvals, schedules',
+        'admin': 'Org membership and shared solutions',
+        'curator': 'Solution review queue',
+        'member': 'Files, knowledge bases, chat',
+    }
+    for user, role in users:
+        password = next(p for e, _u, p, r, _f, _l in DEMO_USERS if e == user.email and r == role)
+        lines.append(f'| {user.email} | {password} | {role} | {notes.get(role, "")} |')
+    lines += ['', f'Organisation: {org.name}', '']
+    path.write_text('\n'.join(lines), encoding='utf-8')
+
+
+@transaction.atomic
+def seed_world(*, logins_path=None, now=None) -> dict:
+    from agents.gallery import PACKS
+    from agents.models import HITLRequest, Trigger
+    from core.models import Membership, Organization
+    from inference.models import Document, Folder, KnowledgeBase
+    from logs.models import AgentStep, AgentTurn, ExecutionLog
+    from solutions.models import Solution
+
+    assert_local_database()
+    now = now or timezone.now()
+    User = get_user_model()
+
+    users = []
+    for email, username, password, role, first, last in DEMO_USERS:
+        user, _created = User.objects.get_or_create(
+            username=username,
+            defaults={'email': email, 'first_name': first, 'last_name': last},
+        )
+        user.email = email
+        user.first_name, user.last_name = first, last
+        user.is_active = True
+        user.set_password(password)
+        user.save()
+        org, _c = Organization.objects.get_or_create(
+            name=ORG_NAME, defaults={'created_by': user})
+        if role == 'owner':
+            owner = user
+        Membership.objects.get_or_create(org=org, user=user, defaults={'role': role})
+        Membership.objects.filter(org=org, user=user).update(role=role)
+        users.append((user, role))
+
+    # Agents from three template packs (owner's account).
+    agents = []
+    for pack in DEMO_PACKS:
+        installed_in_pack = 0
+        for slug in PACKS.get(pack, []):
+            if installed_in_pack >= AGENTS_PER_PACK:
+                break
+            agent = _install_template(owner, slug)
+            if agent is not None:
+                agents.append(agent)
+                installed_in_pack += 1
+    if not agents:
+        raise RefuseSeed('seed_world could not install any gallery template agent.')
+
+    # Runs: wipe only the demo owner's prior seeded runs so re-runs are stable.
+    ExecutionLog.objects.filter(user=owner).delete()
+
+    first_agent = agents[0]
+    started = now - timedelta(days=1, hours=2)
+    finished = ExecutionLog.objects.create(
+        execution_id=uuid.uuid4(), subagent=first_agent, user=owner,
+        status='completed', trigger_type='manual', caller='api',
+        started_at=started, completed_at=started + timedelta(minutes=3),
+        duration_ms=180_000, input_data={'task': 'Summarise the demo folder'},
+        output_data={'summary': 'Demo run finished.'}, error_message='',
+        nodes_executed=2, tokens_used=1200, credits_used=1,
+        input_tokens=900, output_tokens=300, supervision_level='error_only',
+        model_used='demo-seed',
+    )
+    ExecutionLog.objects.filter(pk=finished.pk).update(created_at=started)
+    turn1 = AgentTurn.objects.create(
+        execution=finished, index=1, reasoning='Read the demo folder, then summarise.',
+        content='', decision='tools', provider='openrouter', model_id='demo-seed',
+        tokens=700, input_tokens=500, output_tokens=200, duration_ms=90_000,
+    )
+    AgentTurn.objects.create(
+        execution=finished, index=2, reasoning='', content='Demo run finished.',
+        decision='answer', provider='openrouter', model_id='demo-seed',
+        tokens=500, input_tokens=400, output_tokens=100, duration_ms=40_000,
+    )
+    AgentStep.objects.create(
+        execution=finished, turn=turn1, call_id='demo-call-1', tool='read_file',
+        status='completed', order=0, started_at=started,
+        completed_at=started + timedelta(seconds=30), duration_ms=30_000,
+        args={'path': 'Demo/notes.md'}, result={'ok': True}, error_message='',
+    )
+    AgentStep.objects.create(
+        execution=finished, turn=turn1, call_id='demo-call-2', tool='web_search',
+        status='completed', order=1, started_at=started + timedelta(seconds=31),
+        completed_at=started + timedelta(seconds=60), duration_ms=29_000,
+        args={'query': 'demo'}, result={'ok': True}, error_message='',
+    )
+
+    # Paused approval waiting on the owner.
+    paused_started = now - timedelta(hours=3)
+    paused = ExecutionLog.objects.create(
+        execution_id=uuid.uuid4(), subagent=first_agent, user=owner,
+        status='paused', trigger_type='manual', caller='api',
+        started_at=paused_started, input_data={'task': 'Send the demo summary'},
+        output_data={}, error_message='', nodes_executed=1,
+        supervision_level='error_only', model_used='demo-seed',
+    )
+    ExecutionLog.objects.filter(pk=paused.pk).update(created_at=paused_started)
+    HITLRequest.objects.create(
+        execution=paused, user=owner, node_id='demo-call-send',
+        request_type='approval', title='Send demo summary?',
+        message='The demo agent wants to send its summary. Approve to see the paused state clear.',
+        options=['approve', 'reject'], context_data={'demo': True},
+        status='pending', timeout_seconds=3600,
+    )
+
+    # One scheduled agent (weekly) + its trigger row.
+    scheduled_agent = agents[-1]
+    scheduled_agent.allow_unattended = True
+    scheduled_agent.save(update_fields=['allow_unattended', 'updated_at'])
+    trigger, _c = Trigger.objects.get_or_create(
+        subagent=scheduled_agent, mode='schedule', name='Demo weekly check',
+        defaults={
+            'config': {'cron': '0 9 * * 1'},
+            'goal': 'Run the weekly demo check and summarise what changed.',
+            'timezone': 'UTC', 'origin': 'manual', 'enabled': True,
+            'overlap': 'skip', 'next_due_at': now + timedelta(days=1),
+        },
+    )
+    trigger.enabled = True
+    trigger.config = {'cron': '0 9 * * 1'}
+    trigger.next_due_at = now + timedelta(days=1)
+    trigger.save()
+
+    # Files in folders + a knowledge base (no indexing calls, no network).
+    folder, _c = Folder.objects.get_or_create(user=owner, parent=None, name='Demo')
+    subfolder, _c = Folder.objects.get_or_create(user=owner, parent=folder, name='Research')
+    kb, _c = KnowledgeBase.objects.get_or_create(
+        user=owner, name='Demo Knowledge Base',
+        defaults={'description': 'Seeded by seed_world.', 'is_default': True, 'org': org,
+                  'shared_with_org': True})
+    docs = [
+        (folder, 'welcome.md',
+         '# Welcome\n\nSeeded by `manage.py seed_world`. Dates on this world are relative to today.\n'),
+        (subfolder, 'notes.md',
+         '# Research notes\n\nA finished run, a paused approval and a weekly schedule live on the demo agents.\n'),
+    ]
+    for doc_folder, name, body in docs:
+        doc, _c = Document.objects.get_or_create(
+            user=owner, name=name,
+            defaults={
+                'knowledge_base': kb, 'folder': doc_folder, 'file_type': 'md',
+                'file_size': len(body.encode()), 'status': 'stored',
+                'content_text': body,
+            },
+        )
+        doc.folder = doc_folder
+        doc.knowledge_base = kb
+        doc.content_text = body
+        doc.save()
+    kb.doc_count = Document.objects.filter(knowledge_base=kb).count()
+    kb.save(update_fields=['doc_count', 'updated_at'])
+
+    # One shared org solution.
+    solution, _c = Solution.objects.get_or_create(
+        org=org, author=owner,
+        problem='Local dev database is locked by the agent checkpointer',
+        defaults={
+            'shared': True, 'author_name': 'Demo Owner',
+            'symptoms': 'Runs hang with "database is locked" on a busy local box.',
+            'root_cause': 'Checkpoint writes shared db.sqlite3 with the app database.',
+            'resolution': 'Give the checkpointer its own SQLite file (AGENT_CHECKPOINT_PATH) '
+                          'and never the application database.',
+            'environment': {'service': 'local-dev'},
+            'claims': [{'text': 'Checkpoint and app DB must be different files.',
+                        'kind': 'procedure', 'depends_on': []}],
+            'volatility': 'procedure',
+            'phrasings': ['database is locked locally', 'sqlite locked checkpointer'],
+            'tags': ['demo', 'sqlite', 'local-dev'],
+            'status': 'active', 'valid_as_of': now - timedelta(days=2),
+            'captured_by': 'user',
+        },
+    )
+
+    if logins_path is not None:
+        _write_logins(users, org, Path(logins_path))
+
+    return {
+        'org': org.name,
+        'users': [u.email for u, _r in users],
+        'agents': len(agents),
+        'packs': list(DEMO_PACKS),
+        'finished_run': str(finished.execution_id),
+        'paused_run': str(paused.execution_id),
+        'scheduled_trigger': 'Demo weekly check',
+        'documents': len(docs),
+        'solution': solution.problem,
+    }

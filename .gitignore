@@ -135,6 +135,10 @@ storageState*.json
 
 # Phase 0 answers for the ChatGPT plan provider (raw API responses, no tokens)
 Backend/scripts/chatgpt_spike_out/
+
+# Dev-setup: generated demo logins (local only; demo passwords live in seed code)
+**/DEMO_LOGINS.md
+.devsetup/
 bash.exe.stackdump
 
 # Personal decks stay on disk, out of the repo
