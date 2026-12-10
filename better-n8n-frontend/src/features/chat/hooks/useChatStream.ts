@@ -98,6 +98,45 @@ export interface PendingToolCall {
   detail?: ToolCallDetail | null;
 }
 
+/**
+ * A pause as persisted on the paused message (`metadata.pending_pause`, C3):
+ * the live `ask_permission`/`ask_question` frame's contents, saved server-side
+ * so a reload rebuilds the card instead of showing only the placeholder text.
+ */
+export interface SavedPause {
+  kind?: string;
+  call_id?: string;
+  tool?: string;
+  args?: Record<string, unknown>;
+  detail?: ToolCallDetail | null;
+  spec?: Record<string, unknown>;
+}
+
+/** The approval/question rebuilt from a saved message's metadata, if any. */
+export function pendingFromMetadata(
+  metadata: Record<string, unknown> | undefined | null,
+): { pendingToolCall: PendingToolCall | null; pendingQuestion: QuestionSpec | null } {
+  const pause = metadata?.pending_pause as SavedPause | undefined;
+  if (!metadata?.awaiting_approval || !pause?.call_id) {
+    return { pendingToolCall: null, pendingQuestion: null };
+  }
+  if (pause.kind === 'question') {
+    return {
+      pendingToolCall: null,
+      pendingQuestion: toQuestionSpec({ call_id: pause.call_id, tool: pause.tool ?? '', ...(pause.spec ?? {}) }),
+    };
+  }
+  return {
+    pendingToolCall: {
+      tool: str(pause.tool),
+      args: obj(pause.args),
+      call_id: str(pause.call_id),
+      detail: pause.detail ?? null,
+    },
+    pendingQuestion: null,
+  };
+}
+
 /** A delegated agent run started by `/agent`, while it is going. */
 export interface LiveAgentRun {
   agent_id: number;
@@ -213,6 +252,7 @@ type Action =
   | { type: 'clearStatus' }
   | { type: 'clearPendingToolCall' }
   | { type: 'clearPendingQuestion' }
+  | { type: 'restorePending'; pause: { pendingToolCall: PendingToolCall | null; pendingQuestion: QuestionSpec | null } }
   | { type: 'dismissBlockedAttachments' };
 
 /** Consecutive `thought` traces collapse into one entry rather than stacking. */
@@ -401,6 +441,13 @@ function reducer(state: ChatStreamState, action: Action): ChatStreamState {
       return { ...state, pendingToolCall: null };
     case 'clearPendingQuestion':
       return { ...state, pendingQuestion: null };
+    case 'restorePending':
+      // C3: rebuild the card a reload dropped, from the saved message.
+      return {
+        ...state,
+        pendingToolCall: action.pause.pendingToolCall,
+        pendingQuestion: action.pause.pendingQuestion,
+      };
     case 'dismissBlockedAttachments':
       return { ...state, blockedAttachments: null };
   }
@@ -471,6 +518,11 @@ export function useChatStream() {
   const clearStatus = useCallback(() => dispatch({ type: 'clearStatus' }), []);
   const clearPendingToolCall = useCallback(() => dispatch({ type: 'clearPendingToolCall' }), []);
   const clearPendingQuestion = useCallback(() => dispatch({ type: 'clearPendingQuestion' }), []);
+  const restorePending = useCallback(
+    (pause: { pendingToolCall: PendingToolCall | null; pendingQuestion: QuestionSpec | null }) =>
+      dispatch({ type: 'restorePending', pause }),
+    [],
+  );
   const dismissBlockedAttachments = useCallback(
     () => dispatch({ type: 'dismissBlockedAttachments' }),
     [],
@@ -479,9 +531,9 @@ export function useChatStream() {
   return useMemo(
     () => ({
       live, applyEvent, reset, clearStatus, clearPendingToolCall, clearPendingQuestion,
-      dismissBlockedAttachments,
+      restorePending, dismissBlockedAttachments,
     }),
     [live, applyEvent, reset, clearStatus, clearPendingToolCall, clearPendingQuestion,
-      dismissBlockedAttachments],
+      restorePending, dismissBlockedAttachments],
   );
 }

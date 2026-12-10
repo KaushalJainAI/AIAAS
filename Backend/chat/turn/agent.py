@@ -2174,10 +2174,18 @@ async def _require_approval(call: ToolCall, turn: TurnContext, meta: dict) -> No
         "tool": call.name, "args": call.arguments, "call_id": call.id,
         "detail": detail,
     })
+    # C3: the same pause, persisted. The live frame dies with the tab; the
+    # pipeline copies `pending_pause` onto the saved message so a reload
+    # rebuilds the card instead of leaving "Waiting for your approval."
+    meta["pending_pause"] = {
+        "kind": "approval", "call_id": call.id, "tool": call.name,
+        "args": call.arguments, "detail": detail,
+    }
     interrupt(f"Permission required for {call.name}")
 
 
-async def _require_answer(call: ToolCall, spec: dict, turn: TurnContext) -> None:
+async def _require_answer(call: ToolCall, spec: dict, turn: TurnContext,
+                          meta: dict | None = None) -> None:
     """Pause the graph until the person answers an `ask_user` question.
 
     The same stop as an approval — `interrupt()`, answered from outside the
@@ -2211,6 +2219,13 @@ async def _require_answer(call: ToolCall, spec: dict, turn: TurnContext) -> None
             logger.exception("[Tools] Question notification failed")
 
     await turn.sink(Event.ASK_QUESTION, {"call_id": call.id, "tool": call.name, **spec})
+    # C3: persisted with the paused message, like an approval's pause, so
+    # the question card survives a reload.
+    if meta is not None:
+        meta["pending_pause"] = {
+            "kind": "question", "call_id": call.id, "tool": call.name,
+            "spec": spec,
+        }
     interrupt(f"Question for the user ({call.id})")
 
 
@@ -2694,7 +2709,7 @@ async def _settle_gates(batch: _Batch) -> None:
             # problem and the model re-asks. A card nobody can fill in is
             # worse than no card.
             if spec is not None:
-                await _require_answer(call, spec, turn)
+                await _require_answer(call, spec, turn, batch.meta)
             continue
         if gated:
             if turn.record_intents:

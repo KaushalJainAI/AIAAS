@@ -65,7 +65,7 @@ import type { ChatSessionSummary } from '@/api/chat';
 import orgsService from '@/api/orgs';
 
 import { useAIModels } from '@/hooks/useAIModels';
-import { useChatStream, type StreamEvent } from '../hooks/useChatStream';
+import { pendingFromMetadata, useChatStream, type StreamEvent } from '../hooks/useChatStream';
 import { usePlanStream } from '@/hooks/usePlanStream';
 import { planProgress } from '@/lib/planStream';
 import { useMessagePanels } from '../hooks/useMessagePanels';
@@ -378,6 +378,7 @@ export default function StandaloneChat() {
     clearStatus: clearStreamStatus,
     clearPendingToolCall,
     clearPendingQuestion,
+    restorePending,
     dismissBlockedAttachments,
   } = useChatStream();
 
@@ -517,6 +518,14 @@ export default function StandaloneChat() {
     // not play the entrance animation, which on open read as the page moving.
     setRestoredIds(new Set(session.messages.map(m => m.id)));
     setMessages(session.messages as unknown as ChatMessage[]);
+    // C3: a reload used to drop the approval/question card, leaving only
+    // "Waiting for your answer." Rebuild it from the paused message.
+    {
+      const paused = [...session.messages].reverse().find(
+        (m) => m.role === 'assistant' && (m.metadata as Record<string, unknown> | undefined)?.awaiting_approval);
+      restorePending(pendingFromMetadata(
+        paused?.metadata as Record<string, unknown> | undefined));
+    }
     setConversationId(session.id);
     setCurrentSession(session);
     adoptSessionModel(session.llm_provider, session.llm_model);

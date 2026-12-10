@@ -48,7 +48,7 @@ from .models import ChatAttachment, ChatMessage, ChatSession
 from .turn.pipeline import (
     TurnError,
     TurnRequest,
-    _thread_id,
+    paused_thread_id,
     persist_interrupted_answer,
     run_chat_turn,
 )
@@ -195,8 +195,9 @@ async def _apply_narrowed_approval(session, user, payload) -> str | None:
     idempotent. Refused here, the turn never starts and the card stays paused.
 
     Memory-off sessions get a throwaway checkpoint id per request (see
-    `pipeline._thread_id`), so no paused call can be found under it and the
-    narrowing or edit is refused. That is the safe answer.
+    `pipeline._thread_id`); the paused turn's own thread is resolved via
+    `pipeline.paused_thread_id` (C1), so a narrowed/edited approval finds
+    the call it is narrowing. A refusal now means genuinely no paused call.
     """
     if not _checked_approval_requested(payload):
         return None
@@ -207,7 +208,7 @@ async def _apply_narrowed_approval(session, user, payload) -> str | None:
         return None
     try:
         await approve_tool_call(
-            _thread_id(session), approval,
+            await paused_thread_id(session), approval,
             remember=bool(payload.get("remember_approval")),
             scope=str(payload.get("approval_scope") or "").strip().lower(),
             session_key=str(session.id),

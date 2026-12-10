@@ -85,6 +85,20 @@ export interface HITLResponse {
   edited_arguments?: Record<string, unknown>;
 }
 
+/**
+ * What the respond call actually did (R9): the answer landing is not the
+ * run resuming, and the Inbox must not say "Response sent" over a run that
+ * stayed parked. `resume_error` is present when a resume was attempted
+ * and failed.
+ */
+export interface HITLRespondOutcome {
+  request_id: string;
+  status: string;
+  resumed: boolean;
+  execution_id: string | null;
+  resume_error?: string;
+}
+
 export const orchestratorService = {
   // ========== HITL ==========
 
@@ -99,8 +113,10 @@ export const orchestratorService = {
   /**
    * Respond to HITL request
    */
-  async respondToHITL(requestId: string, response: HITLResponse): Promise<void> {
-    await apiClient.post(`/orchestrator/hitl/${requestId}/respond/`, response);
+  async respondToHITL(requestId: string, response: HITLResponse): Promise<HITLRespondOutcome> {
+    const response_ = await apiClient.post<HITLRespondOutcome>(
+      `/orchestrator/hitl/${requestId}/respond/`, response);
+    return response_.data;
   },
 };
 

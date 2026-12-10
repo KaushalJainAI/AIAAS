@@ -95,9 +95,18 @@ export default function NeedsYou() {
         response,
         ...(edited ? { edited_arguments: edited } : {}),
       }),
-    onSuccess: () => {
+    onSuccess: (outcome) => {
       dismissNudges();
-      toast.success('Response sent');
+      // R9: the server says whether the run actually resumed. An answer
+      // that landed without resuming (stale checkpoint, resume refused)
+      // must not read as "Response sent" while the run stays parked.
+      if (outcome?.resumed) {
+        toast.success('Response sent — the run has resumed');
+      } else if (outcome?.resume_error) {
+        toast.warning(`Answer recorded, but the run did not resume: ${outcome.resume_error}`);
+      } else {
+        toast.warning('Answer recorded, but nothing resumed — that request may already have been answered elsewhere.');
+      }
       setSelectedId(null);
       setEditingId(null);
       setEditError(null);
