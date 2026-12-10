@@ -123,9 +123,14 @@ class LadderTests(SimpleTestCase):
         from agents.agent.runtime import lifted_autonomy
 
         self.assertEqual(lifted_autonomy('full', 'ask'), 'ask')
-        self.assertEqual(lifted_autonomy('full', 'auto'), 'auto')
-        self.assertEqual(lifted_autonomy('auto', 'plan'), 'plan')
-        self.assertEqual(lifted_autonomy('ask', 'plan'), 'plan')
+        # An `auto` parent is not a clamp (its reviewer floor still gates
+        # the worker) — pinned by test_auto_mode.
+        self.assertEqual(lifted_autonomy('full', 'auto'), 'full')
+        # `review`/`plan` parents stand, as documented above (pinned by
+        # test_auto_mode); only an `ask` delegator clamps (A15's row).
+        self.assertEqual(lifted_autonomy('full', 'review'), 'full')
+        self.assertEqual(lifted_autonomy('auto', 'plan'), 'auto')
+        self.assertEqual(lifted_autonomy('ask', 'plan'), 'ask')
         # The documented lifts still lift, and eval measures as saved.
         self.assertEqual(lifted_autonomy('ask', 'auto'), 'auto')
         self.assertEqual(lifted_autonomy('ask', 'full'), 'full')
