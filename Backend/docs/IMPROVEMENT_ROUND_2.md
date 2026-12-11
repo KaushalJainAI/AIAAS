@@ -120,12 +120,19 @@ First real runner runs on `develop` failed where local Windows runs passed.
 After the fix: **backend CI green** (runs 48727778643, 48734209172). The flows
 job boots and films on the runner. First pass **18 passed / 3 failed**; after
 `fix/flows-runner` (H-204, merged `2108e23`) **20 passed / 2 failed** — flow 03
-fixed (cold-first-resume warmup in arrange). Flow 07's cause was diagnosed from
-runner traces: the A15 autonomy clamp (landed on develop after the flows branch
-was cut) pauses the Messenger for approval under a default Ask chat, so no hold
-ever queues; the fix arranges a Never-ask session. That passes locally but flow
-07 **still** sees `holds: []` on the runner (run 48734209033) — second
-diagnosis round running on `fix/flows07-runner` with the run artifacts.
+fixed (cold-first-resume warmup in arrange). Flow 07's first cause was diagnosed
+from runner traces: the A15 autonomy clamp (landed on develop after the flows
+branch was cut) pauses the Messenger for approval under a default Ask chat, so
+no hold ever queues; the fix arranges a Never-ask session. That passed locally
+but flow 07 **still** saw `holds: []` on the runner (run 48734209033). Second
+diagnosis round (`fix/flows07-runner`, H-205, merged `2080021`) found the real
+cause in the harness: gap close-out's A1 change added `updated_at` to
+`search_agents` summaries, which broke the e2e script's parser (eager
+`dict.get` default raising `KeyError`, swallowed; regex fallback assumed
+`name` adjacent to the id) — so delegation never started and no hold existed.
+Parser fixed, fixture now mirrors the real summary shape. **Run 48738638284:
+flows job green on the runner (all 22 filmed flows), backend green** — the
+first fully-green CI on develop for this work.
 
 ## Still open
 
@@ -147,11 +154,13 @@ Continuation work launched 2026-12-10 (sub-agents, results appended when merged)
   Register now: **Highs 25 fixed / 0 partly / 1 blocked (A16) / 0 open.**
 - `fix/flows-runner` — **done** (`1a7fe1e`, merged `2108e23`, H-204): flow 03
   warmup + visible-row clicks; flow 07 A15-aware arrange (see CI section).
-- `fix/flows07-runner` — flow 07's remaining runner-only failure. (In flight.)
+- `fix/flows07-runner` — **done** (`26dd474`, merged `2080021`, H-205): flow 07
+  green on the runner as part of the fully-green run 48738638284 (above).
 
 Owner-gated, nothing started: proof runs Part B (7 paid runs, each needs its
 own go-ahead at its ceiling); deploy Phase 1 (GCS bucket, off-server backups,
 restore test, server `.env` DEBUG/CORS fix, `SECRET_KEY` rotation, first
 scripted deploy); A16 spend-reservation design decision; sprint item 9
 (pending proof run 1); `dev up` on a truly fresh clone; mobile parity on a
-real device; first real GitHub `flows` runner run (after the CI fix lands).
+real device. (The first real GitHub `flows` runner run landed green on
+2026-12-11, run 48738638284 — see the CI section above.)
