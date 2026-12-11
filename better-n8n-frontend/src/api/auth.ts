@@ -274,6 +274,22 @@ export const authService = {
     tokenManager.clearTokens();
   },
 
+  /** U2: the whole account as one JSON download (secrets never included). */
+  async exportAccount(): Promise<Blob> {
+    const response = await apiClient.get('/auth/account/export/', {
+      responseType: 'blob',
+    });
+    return response.data;
+  },
+
+  /**
+   * U2: erase the account. `password` where the account has one,
+   * `confirm: 'DELETE'` for social-only accounts (both may travel).
+   */
+  async deleteAccount(data: { password?: string; confirm?: string }): Promise<void> {
+    await apiClient.delete('/auth/account/', { data });
+  },
+
   /**
    * Get current user profile
    */

@@ -28,6 +28,7 @@ import { cn } from '../lib/utils';
 import InsightsDashboard from '../components/billing/InsightsDashboard';
 import SpendSummary from '../components/billing/SpendSummary';
 import ChangeEmail from '../components/settings/ChangeEmail';
+import AccountData from '../components/settings/AccountData';
 import { useTheme } from '../hooks/useTheme';
 import { useIsDesktop } from '../hooks/useIsDesktop';
 import { useAuth } from '../contexts/authState';
@@ -405,6 +406,14 @@ export default function Settings() {
     } catch (error) {
       console.error('Logout failed:', error);
     }
+  };
+
+  // U2: the account is erased server-side; clear this device's sign-in
+  // state (tokens, query cache, stored chats) exactly as sign-out does,
+  // then land on the sign-in page.
+  const handleAccountDeleted = async () => {
+    await logout();
+    navigate('/login');
   };
 
   const tabs = [
@@ -888,6 +897,8 @@ export default function Settings() {
                   Sign Out
                 </button>
               </div>
+
+              <AccountData onDeleted={handleAccountDeleted} />
             </div>
           </div>
         );
