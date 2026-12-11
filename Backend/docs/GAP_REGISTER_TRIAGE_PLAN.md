@@ -5,6 +5,10 @@ Status: Phase 1 done 2026-12-10. Phase 2 done 2026-12-10 on
 G5 `3e3a4d5`, plus the late A9/A10/A15 fixes): of 26 Highs, 22 fixed,
 3 partly (A1 chat-tool echo, A2 share survival by design, U2 Settings UI),
 1 blocked with a precise reason (A16 spend reservation basis), 0 open.
+Close-out 2026-12-11 on `feature/gap-closeout` (this branch): the three
+partly rows are closed as far as they were scoped — A1's chat-tool echo,
+A2 proven Fixed with no design change, U2's web Settings UI (mobile
+Settings export/delete remains the noted leftover). A16 stays blocked.
 Phase 3 (Med/Low re-check) not done: 68 Med + 49 Low remain as registered
 (C12 Med was fixed inside G4).
 
