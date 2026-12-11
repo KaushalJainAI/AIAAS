@@ -5,6 +5,15 @@ H-201). All 10 flows pass at both viewports locally (22 tests, filmed) and
 the `flows` CI job runs them on every pull request touching the frontend
 or the e2e backend. Phase 5 (mobile app flows) remains out of scope.
 
+First runner run (48727778631): 18 passed, 3 failed. Flow 7's arrange was
+invalidated by the A15 autonomy clamp landing on develop after the flows
+branch was cut (a `full` worker under an `ask` chat is clamped to `ask`,
+so its send pauses instead of queueing the hold) — the spec now arranges a
+Never-ask chat. Flow 3 (phone) exposed a slow first approval-resume in a
+fresh server process on the runner: the arrange helper now absorbs that
+cold path with a throwaway warmup cycle, and the spec polls run completion
+before the file text. Details in H-203-flows-runner.
+
 Phase 1 as built (the original partial commit was finished and run by the
 takeover; running it found three defects — seed cross-loop checkpointer
 lock, script blind to the continuation nudge and to `agent_id`, seeded
