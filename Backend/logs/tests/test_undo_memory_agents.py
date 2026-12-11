@@ -31,6 +31,14 @@ class _ToolCase(UndoCase):
 
     def call(self, name, args):
         context = {'user_id': self.user.id}
+        if name == 'update_agent' and 'agent_id' in args:
+            # A1: the tool requires the echoed stamp its model caller
+            # reads first; fetch it fresh, as `search_agents` would give.
+            args = {**args}
+            args.setdefault(
+                'expected_updated_at',
+                SubAgent.objects.get(
+                    pk=args['agent_id'], user=self.user).updated_at.isoformat())
         return json.loads(async_to_sync(execute_tool)(name, args, context))
 
     def facts(self, text):

@@ -13,6 +13,12 @@ of 49 Low rows, 3 Fixed (C13 `3762287`, C19, F15 `5000c40` test-verified),
 open outright, plus 19 Med + 7 Low partly fixed. One Med row hides a
 security-relevant remainder: C11 (lead-turn taint can still be lost to
 curation compaction; workers inherit taint). See H-202-gap-phase3.
+Close-out 2026-12-11 on `feature/gap-closeout` (merged after Phase 3):
+the three partly rows are closed as far as they were scoped — A1's chat-tool
+echo (required `expected_updated_at`, 409 on stale), A2 proven Fixed with no
+design change (published-share SET_NULL survival deliberate), U2's web
+Settings UI (mobile Settings export/delete remains the noted leftover).
+A16 stays blocked. See H-203-gap-closeout.
 
 ## Why
 
