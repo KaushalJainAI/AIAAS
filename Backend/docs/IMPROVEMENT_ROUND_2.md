@@ -101,26 +101,44 @@ own guardrails: no paid model calls, no production changes.
 6. Full backend suite on merged develop: **5,851 passed**, 1 failure (the
    choke-point catch above). Contract in sync; import contracts 4/4 kept.
 
-## Known CI debt found after landing (fix in flight on `fix/ci-green`)
+## CI debt found after landing — fixed on `fix/ci-green`, flows still open
 
-First real runner runs on `develop` failed where local Windows runs passed:
+First real runner runs on `develop` failed where local Windows runs passed.
+`fix/ci-green` (`30c8c58`, merged `9bd640a`) fixed all three root causes:
 
 - **Flows job** installed `Backend/requirements.txt` (Windows-pinned:
   `python-magic-bin` has no Linux distribution) instead of
-  `requirements-linux.txt` — fails in 21 s before any test.
-- **Backend job**: 5 PDF-render tests fail because `pypdfium2` was added to
-  `requirements.txt` but not `requirements-linux.txt` (what CI/Docker install).
-- **Backend job**: 2 `EvalEmailTests` fail only on the runner (pass locally) —
-  under diagnosis (suspected test-order/cache leakage).
+  `requirements-linux.txt` — now installs the Linux set (+ `libmagic1`).
+- **Backend job**: 5 PDF-render tests failed because `pypdfium2` was in
+  `requirements.txt` but not `requirements-linux.txt` — added, same pin.
+- **Backend job**: 2 `EvalEmailTests` failed only on the runner — root cause was
+  product code, not tests: `_all_recipients` joined to/cc/bcc into one strict
+  `email.utils.getaddresses` call, which on **Python 3.12** discards the whole
+  list when parsed/expected counts mismatch (the dev venv is 3.11, where it
+  passes). Now parses each non-empty field separately.
+
+After the fix: **backend CI green** (run 48727778643). The flows job now boots
+and films on the runner but **18 passed / 3 failed**: flow 07 (stop during held
+send, both viewports) times out waiting for a held send to appear, and flow 03
+(phone) times out on an assertion — both pass locally, so runner-timing in the
+harness is the prime suspect. Fix lead running on `fix/flows-runner`.
 
 ## Still open
 
 Continuation work launched 2026-12-10 (sub-agents, results appended when merged):
 
-- `fix/ci-green` — the three CI failures above.
+- `fix/ci-green` — **done** (above): backend CI green on the runner.
+- `feature/gap-phase3` — **done** (`29de86f`, merged `bcb6733`, H-202): all 118
+  Med/Low rows re-checked and dated — Med 6 Fixed / 19 Partly / 44 Still open;
+  Low 3 Fixed (+C14 partly) / 6 Partly / 39 Still open. Flagged: **C11 hides a
+  High remainder** (lead turn recomputes taint after compaction; `curation.py`
+  keeps no taint memory — `chat/turn/agent.py` ~2464), not fixed (register-only
+  pass). Most important still-open Meds: C10, C17, A18, A12, R4/R17, O4, I1/I2,
+  F12/F13, T6/T8.
 - `feature/gap-closeout` — A1 chat `update_agent` version echo; U2 Settings UI
-  (export + delete); A2 verified-and-closed as deliberate design.
-- `feature/gap-phase3` — Med/Low re-check (register-only, no code).
+  (export + delete); A2 verified-and-closed as deliberate design. (In flight;
+  first lead died on the network error with partial A1 edits in-tree, resumed.)
+- `fix/flows-runner` — the 3 runner flow failures above. (In flight.)
 
 Owner-gated, nothing started: proof runs Part B (7 paid runs, each needs its
 own go-ahead at its ceiling); deploy Phase 1 (GCS bucket, off-server backups,
