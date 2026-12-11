@@ -117,11 +117,15 @@ First real runner runs on `develop` failed where local Windows runs passed.
   list when parsed/expected counts mismatch (the dev venv is 3.11, where it
   passes). Now parses each non-empty field separately.
 
-After the fix: **backend CI green** (run 48727778643). The flows job now boots
-and films on the runner but **18 passed / 3 failed**: flow 07 (stop during held
-send, both viewports) times out waiting for a held send to appear, and flow 03
-(phone) times out on an assertion — both pass locally, so runner-timing in the
-harness is the prime suspect. Fix lead running on `fix/flows-runner`.
+After the fix: **backend CI green** (runs 48727778643, 48734209172). The flows
+job boots and films on the runner. First pass **18 passed / 3 failed**; after
+`fix/flows-runner` (H-204, merged `2108e23`) **20 passed / 2 failed** — flow 03
+fixed (cold-first-resume warmup in arrange). Flow 07's cause was diagnosed from
+runner traces: the A15 autonomy clamp (landed on develop after the flows branch
+was cut) pauses the Messenger for approval under a default Ask chat, so no hold
+ever queues; the fix arranges a Never-ask session. That passes locally but flow
+07 **still** sees `holds: []` on the runner (run 48734209033) — second
+diagnosis round running on `fix/flows07-runner` with the run artifacts.
 
 ## Still open
 
@@ -135,10 +139,15 @@ Continuation work launched 2026-12-10 (sub-agents, results appended when merged)
   keeps no taint memory — `chat/turn/agent.py` ~2464), not fixed (register-only
   pass). Most important still-open Meds: C10, C17, A18, A12, R4/R17, O4, I1/I2,
   F12/F13, T6/T8.
-- `feature/gap-closeout` — A1 chat `update_agent` version echo; U2 Settings UI
-  (export + delete); A2 verified-and-closed as deliberate design. (In flight;
-  first lead died on the network error with partial A1 edits in-tree, resumed.)
-- `fix/flows-runner` — the 3 runner flow failures above. (In flight.)
+- `feature/gap-closeout` — **done** (`7288506`, merged `cddc2ee`, H-203): A1
+  chat `update_agent` now requires `expected_updated_at` (409 on stale, chained
+  stamps); A2 verified-closed (SET_NULL survival deliberate, proven by test);
+  U2 web Settings UI shipped (export download + typed/password-confirmed
+  delete). Leftovers recorded in-row: mobile Settings UI, mobile builder echo.
+  Register now: **Highs 25 fixed / 0 partly / 1 blocked (A16) / 0 open.**
+- `fix/flows-runner` — **done** (`1a7fe1e`, merged `2108e23`, H-204): flow 03
+  warmup + visible-row clicks; flow 07 A15-aware arrange (see CI section).
+- `fix/flows07-runner` — flow 07's remaining runner-only failure. (In flight.)
 
 Owner-gated, nothing started: proof runs Part B (7 paid runs, each needs its
 own go-ahead at its ceiling); deploy Phase 1 (GCS bucket, off-server backups,
