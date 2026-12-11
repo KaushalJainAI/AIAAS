@@ -7,8 +7,11 @@ full root-cause and fix detail, now dropped to keep this readable.
 
 **Status:** C19 is fixed (2026-11-16). Every High row was re-checked
 against the code on 2026-12-10 (`GAP_REGISTER_TRIAGE_PLAN.md` Phase 1): its
-status cell says Still open, Partly or Fixed with the commit. Med and Low rows
-have not been re-checked yet and may be stale.
+status cell says Still open, Partly or Fixed with the commit. Every Med and
+Low row was likewise re-checked on 2026-12-10 (Phase 3, branch
+`feature/gap-phase3`, docs only): of 69 Med, 6 Fixed, 19 Partly fixed, 44
+Still open; of 49 Low, 3 Fixed, 7 Partly fixed (incl. C14), 39 Still open.
+High rows were not touched by Phase 3.
 Every open item here is tracked once, in [OPEN_WORK.md](OPEN_WORK.md).
 Verification (confidence) notes are dropped; the high-severity items were
 read in the code before they were listed.
