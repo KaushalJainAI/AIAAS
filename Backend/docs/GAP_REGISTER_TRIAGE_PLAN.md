@@ -5,8 +5,14 @@ Status: Phase 1 done 2026-12-10. Phase 2 done 2026-12-10 on
 G5 `3e3a4d5`, plus the late A9/A10/A15 fixes): of 26 Highs, 22 fixed,
 3 partly (A1 chat-tool echo, A2 share survival by design, U2 Settings UI),
 1 blocked with a precise reason (A16 spend reservation basis), 0 open.
-Phase 3 (Med/Low re-check) not done: 68 Med + 49 Low remain as registered
-(C12 Med was fixed inside G4).
+Phase 3 done 2026-12-10 on `feature/gap-phase3` (docs-only re-check, no
+product code changed): of 69 Med rows, 6 Fixed (C12 from G4, O3 `b8199d9`,
+U6 `9c147b0`, W7-W9 re-verified), 19 Partly fixed, 44 Still open;
+of 49 Low rows, 3 Fixed (C13 `3762287`, C19, F15 `5000c40` test-verified),
+7 Partly fixed, 39 Still open. Remaining open now: 44 Med + 39 Low still
+open outright, plus 19 Med + 7 Low partly fixed. One Med row hides a
+security-relevant remainder: C11 (lead-turn taint can still be lost to
+curation compaction; workers inherit taint). See H-202-gap-phase3.
 
 ## Why
 
