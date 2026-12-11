@@ -106,8 +106,58 @@ export async function startRunByName(
   return ((await r.json()) as { execution_id: string }).execution_id;
 }
 
+/**
+ * Warm the resume path once per test process.
+ *
+ * The first approval-resume in a fresh server process is slow on the CI
+ * runner: in run 48727778631 the phone flow-3 run completed its resume but
+ * the written file did not appear within the spec's 60s poll (later resumes
+ * in the same process landed in under a second). Rather than budget the
+ * asserted steps for that cold path, arrange absorbs it: one throwaway
+ * Weekly run is arranged paused, approved over the API into a scratch path,
+ * waited to completion, and its file trashed — all before the real arrange.
+ * This is arrange work, not a retry of any assertion.
+ */
+let resumeWarmed = false;
+
+async function warmResumePath(api: APIRequestContext): Promise<void> {
+  if (resumeWarmed) return;
+  resumeWarmed = true;
+  const executionId = await startRunByName(api, 'Weekly reporter', "Write this week's summary.");
+  await pollApi(api, `/api/logs/executions/${executionId}/`,
+    (b: { status: string }) => b.status === 'paused');
+  const pending = await api.get(`${API}/api/orchestrator/hitl/pending/`);
+  const body = (await pending.json()) as {
+    requests: { request_id: string; execution_id: string; args: { content: string } }[];
+  };
+  const request = body.requests.find((r) => r.execution_id === executionId);
+  if (!request) throw new Error('warmup run never reached the approval queue');
+  const responded = await api.post(
+    `${API}/api/orchestrator/hitl/${request.request_id}/respond/`,
+    {
+      data: {
+        action: 'approve',
+        response: 'Approve',
+        edited_arguments: { path: 'notes/e2e-warmup.md', content: request.args.content },
+      },
+    },
+  );
+  expect(responded.ok(), 'approving the warmup run').toBeTruthy();
+  await pollApi(api, `/api/logs/executions/${executionId}/`,
+    (b: { status: string }) => b.status === 'completed', { timeoutMs: 120_000 });
+  const warmup = await api.get(`${API}/api/inference/documents/search/`, {
+    params: { q: 'e2e-warmup.md' },
+  });
+  if (warmup.ok()) {
+    const found = (await warmup.json()) as { exact: { id: number }[]; fuzzy: { id: number }[] };
+    const hit = [...found.exact, ...found.fuzzy][0];
+    if (hit) await api.delete(`${API}/api/inference/documents/${hit.id}/`).catch(() => {});
+  }
+}
+
 /** Start a Weekly reporter run and wait until it pauses for approval. */
 export async function arrangePausedWeeklyRun(api: APIRequestContext): Promise<string> {
+  await warmResumePath(api);
   const executionId = await startRunByName(api, 'Weekly reporter', "Write this week's summary.");
   await pollApi(api, `/api/logs/executions/${executionId}/`,
     (b: { status: string }) => b.status === 'paused');
@@ -136,9 +186,12 @@ export async function fileTextByName(api: APIRequestContext, name: string): Prom
 export async function selectFreshApprovalRow(page: Page): Promise<void> {
   // Prefer the row stamped "just now" (the run this test arranged seconds
   // ago); the queue lists newest first, so that is the first match. Fall
-  // back to the first non-expired Weekly reporter row.
+  // back to the first non-expired Weekly reporter row. Visible rows only:
+  // on a phone the queue sits in a hidden pane while the detail is open,
+  // and clicking a hidden row burns the whole click timeout for nothing
+  // (the detail already shows the newest request then).
   const justNow = page
-    .locator('button')
+    .locator('button:visible')
     .filter({ hasText: 'Weekly reporter' })
     .filter({ hasText: 'just now' })
     .first();
@@ -147,11 +200,13 @@ export async function selectFreshApprovalRow(page: Page): Promise<void> {
     return;
   }
   const row = page
-    .locator('button')
+    .locator('button:visible')
     .filter({ hasText: 'Weekly reporter' })
     .filter({ hasNotText: 'expired' })
     .first();
-  await row.click({ timeout: 10_000 }).catch(() => {});
+  if ((await row.count()) > 0) {
+    await row.click({ timeout: 10_000 }).catch(() => {});
+  }
 }
 
 /** Poll an API path until a predicate over its JSON holds (deterministic
