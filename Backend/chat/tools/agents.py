@@ -459,6 +459,13 @@ def _agent_summary(row: dict) -> dict:
     grants = row.get("tool_grants") or {}
     return {
         "agent_id": row["id"],
+        # A1: the stamp `update_agent` asks the caller to echo back as
+        # `expected_updated_at`, so a builder edit landing between this
+        # read and that write refuses the write instead of being
+        # silently overwritten.
+        "updated_at": (
+            row["updated_at"].isoformat() if row.get("updated_at") else None
+        ),
         "name": row["name"],
         "description": (row.get("description") or "")[:_AGENT_BLURB_CHARS],
         "tags": _agent_tags(row),
@@ -516,7 +523,7 @@ def _agent_search_limit(args: Dict, max_results: int) -> int:
         "type": "function",
         "function": {
             "name": "search_agents",
-            "description": "Find the user's saved agents — the autonomous workers they have built, each with its own brief, tools and guardrails. Call this before `run_agent` to discover what exists and what each one is for, and when the user refers to an agent by name rather than by id. Returns id, name, description, granted tools and autonomy level.",
+            "description": "Find the user's saved agents — the autonomous workers they have built, each with its own brief, tools and guardrails. Call this before `run_agent` to discover what exists and what each one is for, and when the user refers to an agent by name rather than by id. Returns id, name, description, granted tools, autonomy level and `updated_at` (echo it as `expected_updated_at` when you then call `update_agent`).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -566,7 +573,7 @@ async def search_agents(args: Dict, context: Dict) -> str:
             .order_by("-updated_at")
             .values("id", "name", "description", "tags", "status",
                     "tool_grants", "guardrails", "execution_count",
-                    "last_executed_at")[:AGENT_SEARCH_MAX_LIMIT * 4]
+                    "updated_at", "last_executed_at")[:AGENT_SEARCH_MAX_LIMIT * 4]
         )
         matched = [
             row for row in rows

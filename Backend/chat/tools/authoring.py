@@ -189,7 +189,8 @@ def _clean(payload: Any) -> dict:
     return {k: v for k, v in payload.items() if k in WRITABLE}
 
 
-def _save(user, config: dict, agent_id: int | None) -> dict:
+def _save(user, config: dict, agent_id: int | None,
+          expected_updated_at: str | None = None) -> dict:
     """Create or update one agent through the serializer. Sync; called off-loop.
 
     Mirrors `agents/views/agents.py` step for step — validate, uniquify the
@@ -207,6 +208,38 @@ def _save(user, config: dict, agent_id: int | None) -> dict:
         agent = SubAgent.objects.filter(id=agent_id, user=user).first()
         if agent is None:
             return {'error': f'No agent {agent_id} belongs to you.'}
+        # A1 (the chat rest of G5): optimistic concurrency, the builder
+        # door's 409 contract through this tool. The model reads an
+        # agent through `search_agents` (which returns its `updated_at`)
+        # and echoes that stamp here as `expected_updated_at`. No echo
+        # or a stale one refuses the save — a chat edit based on an old
+        # read must not silently overwrite a newer builder save.
+        # Refusing an absent echo (rather than the builder's legacy
+        # last-write-wins) is deliberate: this tool's only caller is a
+        # model that can re-search and retry, so there is no legacy
+        # client to protect, and an optional echo is one the model
+        # forgets exactly when the read is oldest.
+        if not expected_updated_at:
+            return {
+                'error': 'Echo the agent\'s current `updated_at` as '
+                         '`expected_updated_at` before changing it. Call '
+                         '`search_agents` to read it, then retry.',
+                'updated_at': agent.updated_at.isoformat(),
+            }
+        from django.utils.dateparse import parse_datetime
+
+        parsed = (parse_datetime(str(expected_updated_at))
+                  if isinstance(expected_updated_at, str) else None)
+        if parsed is None or parsed != agent.updated_at:
+            return {
+                'error': 'This agent was changed elsewhere since you last '
+                         'saw it. Do not retry the same values blindly: '
+                         'call `search_agents` again, reconcile with what '
+                         'changed, and tell the user if their request now '
+                         'conflicts with the newer edit.',
+                'status': 409,
+                'updated_at': agent.updated_at.isoformat(),
+            }
         # PATCH semantics, exactly as the detail view does it: merge onto the
         # stored config so an unsent key cannot silently reset a grant.
         # A10: references deleted since the config named them are pruned,
@@ -259,6 +292,9 @@ def _save(user, config: dict, agent_id: int | None) -> dict:
         'granted': granted,
         'autonomy': (agent.guardrails or {}).get('autonomy', 'ask'),
         'created': agent_id is None,
+        # A1: the stamp this save landed under, so the next edit in the
+        # same conversation echoes it without re-searching.
+        'updated_at': agent.updated_at.isoformat(),
     }
 
 
@@ -292,7 +328,8 @@ def _journal(agent, *, created: bool, before, revision) -> None:
         logger.exception('[Authoring] Could not record an agent change for undo')
 
 
-async def _run(context: Dict, config: dict, agent_id: int | None) -> str:
+async def _run(context: Dict, config: dict, agent_id: int | None,
+               expected_updated_at: str | None = None) -> str:
     from django.contrib.auth import get_user_model
 
     user_id = context.get('user_id')
@@ -306,7 +343,8 @@ async def _run(context: Dict, config: dict, agent_id: int | None) -> str:
         return json.dumps({'error': 'No user in context; nothing was saved.'})
 
     try:
-        result = await sync_to_async(_save)(user, config, agent_id)
+        result = await sync_to_async(_save)(
+            user, config, agent_id, expected_updated_at)
     except Exception as e:  # noqa: BLE001
         logger.exception('[Authoring] Saving an agent failed')
         return json.dumps({'error': f'Could not save the agent: {e}'})
@@ -341,9 +379,14 @@ async def create_agent(args: Dict, context: Dict) -> str:
         "description": (
             "Change a saved agent the user already has. Send only the fields "
             "that should change — anything you leave out keeps its current "
-            "value. Find the id with `search_agents` first. Note that `tools` "
-            "replaces the whole capability set, so include every capability "
-            "the agent should end up with, not just the new one."
+            "value. Find the id with `search_agents` first and echo the "
+            "`updated_at` it returned as `expected_updated_at`: if the user "
+            "edited the agent in the builder since, the save is refused "
+            "instead of overwriting their newer edit (re-search and "
+            "reconcile; do not retry the same values blindly). A successful "
+            "save returns the new `updated_at` to echo next time. Note that "
+            "`tools` replaces the whole capability set, so include every "
+            "capability the agent should end up with, not just the new one."
         ),
         "parameters": {
             "type": "object",
@@ -352,9 +395,17 @@ async def create_agent(args: Dict, context: Dict) -> str:
                     "type": "integer",
                     "description": "The agent to change, from search_agents.",
                 },
+                "expected_updated_at": {
+                    "type": "string",
+                    "description": (
+                        "The `updated_at` `search_agents` returned for this "
+                        "agent (or the previous update's result). Required: "
+                        "an absent or stale stamp refuses the save."
+                    ),
+                },
                 **_config_schema(required=[])["properties"],
             },
-            "required": ["agent_id"],
+            "required": ["agent_id", "expected_updated_at"],
             "additionalProperties": False,
         },
     },
@@ -365,4 +416,8 @@ async def update_agent(args: Dict, context: Dict) -> str:
         agent_id = int(agent_id)
     except (TypeError, ValueError):
         return json.dumps({'error': 'Give the numeric agent_id to change.'})
-    return await _run(context, _clean(args), agent_id)
+    # Not in WRITABLE, so `_clean` drops it from the config — it is a
+    # guard on the save, not a field of it (A1).
+    expected = args.get('expected_updated_at')
+    return await _run(context, _clean(args), agent_id,
+                      expected if isinstance(expected, str) else None)

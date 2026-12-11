@@ -154,6 +154,53 @@ class AgentCrudTests(APITestCase):
         self.assertEqual(
             Mission.objects.filter(agent_id=created.data['id']).count(), 0)
 
+    def test_a2_published_share_survives_the_force_delete_of_its_source_agent(self):
+        """A2 closed by evidence, not by changing the design.
+
+        Owner decision (recorded in `SharedAgent`'s docstring, `agents/
+        models.py`): `subagent` is SET_NULL on purpose — "deleting your
+        own agent must not silently retract something other people are
+        installing, and a listing whose source is gone is still
+        perfectly installable." The register called the survival
+        "partly" only because it was unproven beside the missions
+        guard. This pins both halves through the API door: without
+        `?force=true` the delete is refused (409) and nothing moves;
+        with it the agent and its missions go, the listing stays —
+        source nulled, snapshot intact, still readable on Explore.
+        """
+        from agents.models import SharedAgent
+        from missions.models import Mission
+
+        created = self.client.post(self.list_url, config(), format='json')
+        agent_id = created.data['id']
+        url = reverse('orchestrator:agent_detail', args=[agent_id])
+        published = self.client.post(
+            reverse('orchestrator:agent_share', args=[agent_id]),
+            {'tagline': 'Reconciles invoices.'}, format='json')
+        self.assertEqual(published.status_code, status.HTTP_200_OK)
+        slug = published.data['slug']
+        Mission.objects.create(user=self.user, agent_id=agent_id,
+                               goal='keep me')
+
+        refused = self.client.delete(url)
+        self.assertEqual(refused.status_code, status.HTTP_409_CONFLICT)
+        share = SharedAgent.objects.get(slug=slug)
+        self.assertEqual(share.subagent_id, agent_id)
+
+        forced = self.client.delete(url + '?force=true')
+        self.assertEqual(forced.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(SubAgent.objects.filter(id=agent_id).exists())
+        self.assertEqual(
+            Mission.objects.filter(agent_id=agent_id).count(), 0)
+
+        share.refresh_from_db()
+        self.assertIsNone(share.subagent_id)
+        self.assertTrue(share.is_listed)
+        self.assertEqual(share.config['name'], 'Finance agent')
+        detail = self.client.get(
+            reverse('orchestrator:template_detail', args=[slug]))
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+
     def test_a10_a_deleted_knowledge_base_falls_out_of_the_next_save(self):
         """A10: after a referenced KB is deleted, every save of the
         referring agent used to 400 forever. The dead reference is pruned

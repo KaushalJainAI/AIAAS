@@ -156,9 +156,68 @@ class UpdateAgentTests(TestCase):
         self.agent_id = created["agent_id"]
 
     def _update(self, **args):
+        # The model this helper stands in for echoes the `updated_at` it
+        # just read (A1); a test that wants no echo / a stale one says so.
+        args.setdefault(
+            "expected_updated_at",
+            SubAgent.objects.get(id=self.agent_id).updated_at.isoformat(),
+        )
         return json.loads(async_to_sync(update_agent)(
             {"agent_id": self.agent_id, **args}, self.ctx,
         ))
+
+    def test_a1_a_stale_expected_updated_at_is_refused_and_changes_nothing(self):
+        """A1 (chat rest): the builder moved first, so a chat edit based on
+        the version the model read earlier must not silently overwrite the
+        builder's newer edit — the builder door's 409 contract, through
+        the chat tool: refuse, name the current `updated_at`, save nothing.
+        """
+        from datetime import timedelta
+
+        agent = SubAgent.objects.get(id=self.agent_id)
+        seen_at = agent.updated_at.isoformat()
+        # The person saves in the builder between the model's read and its
+        # write: a newer brief and a newer stamp.
+        newer = agent.updated_at + timedelta(hours=1)
+        SubAgent.objects.filter(id=self.agent_id).update(
+            prompt="builder brief", updated_at=newer)
+
+        out = self._update(brief="stale chat brief",
+                           expected_updated_at=seen_at)
+
+        self.assertIn("error", out)
+        self.assertEqual(out.get("status"), 409)
+        self.assertEqual(out.get("updated_at"), newer.isoformat())
+        self.assertEqual(SubAgent.objects.get(id=self.agent_id).prompt,
+                         "builder brief")
+
+    def test_a1_an_update_without_the_echo_is_refused(self):
+        """A1: no echo, no save. Omitting `expected_updated_at` (legacy
+        last-write-wins) is exactly the hole: the model must read the
+        agent (search_agents returns its stamp) and echo it."""
+        out = json.loads(async_to_sync(update_agent)(
+            {"agent_id": self.agent_id, "brief": "unechoed edit"}, self.ctx,
+        ))
+        self.assertIn("error", out)
+        self.assertEqual(SubAgent.objects.get(id=self.agent_id).prompt,
+                         "original brief")
+
+    def test_a1_echoing_the_current_stamp_saves_and_returns_the_next_one(self):
+        """A1: a fresh echo saves, and the result carries the new stamp so
+        a second edit in the same conversation can echo it without a
+        re-search."""
+        seen_at = SubAgent.objects.get(id=self.agent_id).updated_at.isoformat()
+        out = self._update(brief="echoed brief", expected_updated_at=seen_at)
+        self.assertNotIn("error", out)
+        self.assertEqual(SubAgent.objects.get(id=self.agent_id).prompt,
+                         "echoed brief")
+        self.assertIn("updated_at", out)
+
+        chained = self._update(description="second edit",
+                               expected_updated_at=out["updated_at"])
+        self.assertNotIn("error", chained)
+        self.assertEqual(
+            SubAgent.objects.get(id=self.agent_id).description, "second edit")
 
     def test_an_unsent_field_keeps_its_value(self):
         """PATCH semantics, and for a grant the alternative is silent widening
