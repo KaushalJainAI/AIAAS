@@ -165,12 +165,24 @@ def _agent_id(result: str, name: str) -> int | None:
             body = json.loads(result[start:end + 1])
             for agent in body.get("agents", []):
                 if str(agent.get("name", "")).lower() == name.lower():
-                    return int(agent.get("agent_id", agent["id"]))
+                    # Lazy on purpose: `agent.get("agent_id", agent["id"])`
+                    # evaluates the default eagerly and raises KeyError on
+                    # the real summary (which has no "id" key).
+                    agent_id = agent.get("agent_id")
+                    if agent_id is None:
+                        agent_id = agent.get("id")
+                    return int(agent_id) if agent_id is not None else None
         except (ValueError, TypeError, KeyError):
             pass
-    match = re.search(
-        r'"(?:agent_)?id":\s*(\d+),\s*"name":\s*"' + re.escape(name) + '"', result)
-    return int(match.group(1)) if match else None
+    # Fallback for a result that is not plain JSON (enveloped or clipped):
+    # the id precedes the name in `_agent_summary`, but `updated_at` sits
+    # between them, so adjacency must not be assumed.
+    named = re.search(r'"name":\s*"' + re.escape(name) + '"', result, re.IGNORECASE)
+    if named:
+        ids = list(re.finditer(r'"(?:agent_)?id":\s*(\d+)', result[:named.start()]))
+        if ids:
+            return int(ids[-1].group(1))
+    return None
 
 
 # ── the replies ──────────────────────────────────────────────────────────────

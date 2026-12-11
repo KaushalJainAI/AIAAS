@@ -59,8 +59,20 @@ class ChatPhraseTests(SimpleTestCase):
 
     def test_delegate_then_runs_the_found_agent(self):
         # The real `search_agents` summary shape (`_agent_summary`): the id
-        # key is `agent_id`, not `id`.
-        result = json.dumps({'agents': [{'agent_id': 41, 'name': 'Researcher'}]})
+        # key is `agent_id`, not `id`, and `updated_at` sits between the id
+        # and the name (A1). A fixture without `updated_at` passed through
+        # the regex fallback alone, which is how the parser bug reached CI:
+        # `agent.get('agent_id', agent['id'])` evaluates `agent['id']`
+        # eagerly, raising KeyError on the real shape.
+        result = json.dumps({'agents': [{
+            'agent_id': 41,
+            'updated_at': '2026-12-11T07:28:36.426961+00:00',
+            'name': 'Researcher',
+            'description': 'Researches a topic.',
+            'tags': [], 'status': 'active',
+            'granted_tools': [], 'autonomy': 'full',
+            'runs': 3, 'last_run': None,
+        }], 'count': 1})
         reply = script.respond(request(
             [system('chat'), user('ask the researcher please'),
              *tool_result('c1', result, name='search_agents')]))

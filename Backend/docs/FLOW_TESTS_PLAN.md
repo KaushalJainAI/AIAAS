@@ -14,6 +14,19 @@ fresh server process on the runner: the arrange helper now absorbs that
 cold path with a throwaway warmup cycle, and the spec polls run completion
 before the file text. Details in H-204-flows-runner.
 
+Second runner run (48734209033, after the H-204 fix): 20 passed, flow 7
+still failed at both viewports — but differently: the chat replied "I could
+not find an agent called Messenger" and no send was ever held. Root cause
+was in the harness, not the arrangement: `e2e/script.py::_agent_id` read
+the agent id with `agent.get("agent_id", agent["id"])`, whose default is
+evaluated eagerly and raises `KeyError` on the real `search_agents`
+summary (key `agent_id`, no `id`); the swallowed exception fell through to
+a regex that required `"name"` immediately after the id, which the A1
+`updated_at` field between them breaks. The unit fixture had neither
+`updated_at` nor a missing-id shape, so it passed by adjacency. Fixed in
+the parser (lazy lookup, adjacency-free fallback) and the fixture now
+mirrors `_agent_summary`. Details in H-205-flows07.
+
 Phase 1 as built (the original partial commit was finished and run by the
 takeover; running it found three defects — seed cross-loop checkpointer
 lock, script blind to the continuation nudge and to `agent_id`, seeded
