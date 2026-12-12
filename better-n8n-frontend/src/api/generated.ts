@@ -729,6 +729,28 @@ export interface paths {
         patch: operations["api_chat_sessions_partial_update"];
         trace?: never;
     };
+    "/api/chat/sessions/{id}/live/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description How many things are running in this chat: the live turn and every run it started.
+         *
+         *     The delete confirm reads this to warn the person first, because deleting
+         *     the chat stops all of them (`perform_destroy`).
+         */
+        get: operations["api_chat_sessions_live_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions/{session_id}/context/": {
         parameters: {
             query?: never;
@@ -3841,6 +3863,8 @@ export interface paths {
         /**
          * @description pause | resume | cancel one mission. Resuming re-arms `next_wake_at`
          *     now; pausing/cancelling leaves the chain stopped with its notebook intact.
+         *     The state rules and the stop of a cancelled run are `missions/service.py::act`;
+         *     a verb that does not apply to the mission's status is 409.
          */
         post: operations["api_missions_create_2"];
         delete?: never;
@@ -5763,6 +5787,9 @@ export interface components {
             file_type?: components["schemas"]["ChatAttachmentFileTypeEnum"];
             /** Format: int64 */
             file_size?: number;
+        };
+        ChatLiveRuns: {
+            live_runs: number;
         };
         ChatMessage: {
             readonly id: number;
@@ -8697,6 +8724,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatSession"];
+                };
+            };
+        };
+    };
+    api_chat_sessions_live_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatLiveRuns"];
                 };
             };
         };

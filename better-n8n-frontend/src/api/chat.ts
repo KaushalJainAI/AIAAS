@@ -495,6 +495,16 @@ export const chatService = {
     await apiClient.delete(`/chat/sessions/${id}/`);
   },
 
+  /**
+   * How many things are running in a chat (the live turn and the runs it
+   * started). Deleting the chat stops them, so the delete confirm reads this
+   * first and warns about it.
+   */
+  async liveRuns(id: string): Promise<number> {
+    const response = await apiClient.get<{ live_runs: number }>(`/chat/sessions/${id}/live/`);
+    return response.data.live_runs;
+  },
+
   /** Tick a saved reply's plan step done, or open it again (`set_plan_step`). */
   async setPlanStep(sessionId: string, messageId: number, text: string, done: boolean):
     Promise<{ todos: TodoItem[]; todo_history: { n?: number; todos?: TodoItem[]; by?: string }[] }> {

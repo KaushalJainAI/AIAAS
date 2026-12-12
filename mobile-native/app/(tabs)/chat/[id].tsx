@@ -34,8 +34,10 @@ import {
   createSession,
   deleteMessage,
   deleteSession,
+  deleteWarning,
   fetchCommands,
   fetchSession,
+  liveRuns,
   setRunAutonomy,
   updateSession,
   uploadAttachment,
@@ -428,9 +430,11 @@ export default function ConversationScreen() {
 
   const removeChat = async () => {
     const title = session.data?.title || 'Untitled chat';
+    // Deleting stops whatever is running in the chat, so the person is told first (C10).
+    const live = await liveRuns(sessionId).catch(() => 0);
     const ok = await confirm({
       title: 'Delete this chat?',
-      message: `"${title}" and its messages will be removed. This cannot be undone.`,
+      message: `"${title}" and its messages will be removed. This cannot be undone.${deleteWarning(live)}`,
       destructiveLabel: 'Delete',
     });
     if (!ok) return;

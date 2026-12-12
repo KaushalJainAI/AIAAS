@@ -929,6 +929,32 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/chat/sessions/{id}/live/:
+    get:
+      operationId: api_chat_sessions_live_retrieve
+      description: |-
+        How many things are running in this chat: the live turn and every run it started.
+
+        The delete confirm reads this to warn the person first, because deleting
+        the chat stops all of them (`perform_destroy`).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+        required: true
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatLiveRuns'
+          description: ''
   /api/chat/sessions/{session_id}/context/:
     get:
       operationId: api_chat_sessions_context_retrieve
@@ -5696,6 +5722,8 @@ paths:
       description: |-
         pause | resume | cancel one mission. Resuming re-arms `next_wake_at`
         now; pausing/cancelling leaves the chain stopped with its notebook intact.
+        The state rules and the stop of a cancelled run are `missions/service.py::act`;
+        a verb that does not apply to the mission's status is 409.
       parameters:
       - in: path
         name: mission_id
@@ -8907,6 +8935,13 @@ components:
           format: int64
       required:
       - filename
+    ChatLiveRuns:
+      type: object
+      properties:
+        live_runs:
+          type: integer
+      required:
+      - live_runs
     ChatMessage:
       type: object
       properties:
