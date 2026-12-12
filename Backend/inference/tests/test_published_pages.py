@@ -24,6 +24,7 @@ from inference import vfs
 from inference.models import PublishedPage
 from inference.pages import PublishError, publish
 from inference.utils import extract_docx_text
+from core.tests.verified_users import verified_user
 
 User = get_user_model()
 
@@ -33,8 +34,8 @@ class PageTestCase(TestCase):
         self._media = tempfile.mkdtemp()
         self._override = override_settings(MEDIA_ROOT=self._media)
         self._override.enable()
-        self.owner = User.objects.create_user('owner', 'owner@example.com', 'pw')
-        self.other = User.objects.create_user('other', 'other@example.com', 'pw')
+        self.owner = verified_user('owner', 'owner@example.com', 'pw')
+        self.other = verified_user('other', 'other@example.com', 'pw')
         self.anon = APIClient()
         self.me = APIClient()
         self.me.force_authenticate(self.owner)

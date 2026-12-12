@@ -123,6 +123,8 @@ def _profile(user) -> None:
     from core.models import UserProfile
 
     profile, _ = UserProfile.objects.get_or_create(user=user)
+    # A throwaway test account: its address counts as proven (U5 gate).
+    profile.email_verified = True
     profile.tier = "pro"
     # The default wallet (100 credits) empties after a handful of scripted
     # turns — each chat turn's priced usage debits it — and agent executes

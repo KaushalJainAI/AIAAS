@@ -221,6 +221,17 @@ class UserProfile(models.Model):
     #: sign-in tell "the owner added a password" from "someone registered this
     #: address before its owner did" (S1).
     email_verified_at = models.DateTimeField(null=True, blank=True)
+    #: U5 (2026-12-12): the gate for outbound messages, publishing above link,
+    #: sharing to an organisation and inviting members. Signup sets it False
+    #: and the link in the verification email sets it True; Google sign-in and
+    #: every inbox-proving path set it True too. Existing accounts were set True
+    #: by migration 0020 so nobody is locked out. It is deliberately separate
+    #: from `email_verified_at`: that timestamp is the S1 proof, and backfilling
+    #: it would reopen the Google-link takeover for accounts never proven.
+    email_verified = models.BooleanField(
+        default=False,
+        help_text='Owner has proven the address; gates outbound sends, public publishing, org sharing and invites',
+    )
     #: Every JWT issued before this instant is refused (`core/auth/revocation.py`).
     #: Set on password change/reset, email change and S1 linking, so a stolen
     #: token does not outlive the password it was stolen under.

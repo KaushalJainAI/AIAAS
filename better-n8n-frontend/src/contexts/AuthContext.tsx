@@ -68,6 +68,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       claimAccountData(response.user.id);
       clearAccountQueries(queryClient);
       queryClient.setQueryData(['authProfile'], response.user);
+      // The sign-in answer has no `email_verified` (U5 banner); the profile does.
+      void queryClient.invalidateQueries({ queryKey: ['authProfile'] });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Login failed';
       setError(message);
@@ -78,16 +80,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = useCallback(async (email: string, password: string, name?: string) => {
     setError(null);
     try {
+      // U4: signup does not sign anyone in; the answer is "check your email".
       const response = await authService.register({ email, password, name });
-      claimAccountData(response.user.id);
-      clearAccountQueries(queryClient);
-      queryClient.setQueryData(['authProfile'], response.user);
+      return response.message;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Registration failed';
       setError(message);
       throw err;
     }
-  }, [queryClient]);
+  }, []);
 
   const googleLogin = useCallback(async (code: string) => {
     setError(null);
@@ -96,6 +97,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       claimAccountData(response.user.id);
       clearAccountQueries(queryClient);
       queryClient.setQueryData(['authProfile'], response.user);
+      // The sign-in answer has no `email_verified` (U5 banner); the profile does.
+      void queryClient.invalidateQueries({ queryKey: ['authProfile'] });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Google login failed';
       setError(message);

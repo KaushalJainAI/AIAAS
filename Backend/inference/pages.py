@@ -84,6 +84,13 @@ def publish(user, *, title: str, kind: str, body, visibility: str):
         raise PublishError(f'Unknown kind "{kind}". Use one of: {", ".join(KINDS)}.')
     if visibility not in VISIBILITIES:
         raise PublishError(f'Unknown visibility "{visibility}". Use one of: {", ".join(VISIBILITIES)}.')
+    # U5: reaching outside the platform needs a proven address. REST and the
+    # chat tool both come through here, so one check covers both.
+    from core.email_verification import outside_refusal
+
+    refused = outside_refusal(getattr(user, 'pk', None), visibility)
+    if refused is not None:
+        raise PublishError(refused)
     if not isinstance(body, str):
         raise PublishError('Body must be text.')
     if len(body) > PUBLISHED_PAGE_BODY_CHARS:

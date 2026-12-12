@@ -26,6 +26,7 @@ from chat.tools import execute_tool
 from logs.models import CostEntry
 from messaging.models import InboundMessage, MessagingAccount, OutboundMessage
 from messaging.retention import purge_expired
+from core.tests.verified_users import verified_user
 
 User = get_user_model()
 
@@ -35,7 +36,7 @@ User = get_user_model()
 @override_settings(OUTBOUND_HOLD_SECONDS=0)
 class TalkToolTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user('talker', 't@example.com', 'pw')
+        self.user = verified_user('talker', 't@example.com', 'pw')
         self.account = MessagingAccount.objects.create(
             user=self.user, channel='slack', label='team', verified=True)
         self.ctx = {'user_id': self.user.id, 'caller': 'chat'}
@@ -146,7 +147,7 @@ class TalkToolTests(TestCase):
 
 class WebhookTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user('hooker', 'h@example.com', 'pw')
+        self.user = verified_user('hooker', 'h@example.com', 'pw')
         self.account = MessagingAccount.objects.create(
             user=self.user, channel='slack', label='team', verified=True)
 
@@ -255,7 +256,7 @@ class WebhookTests(TestCase):
 
 class RetentionTests(TestCase):
     def test_old_inbound_is_purged_outbound_stays(self):
-        user = User.objects.create_user('old', 'o@example.com', 'pw')
+        user = verified_user('old', 'o@example.com', 'pw')
         old = InboundMessage.objects.create(user=user, channel='sms', sender='x')
         InboundMessage.objects.filter(id=old.id).update(
             received_at=timezone.now() - timedelta(days=91))
@@ -270,7 +271,7 @@ class SlackTokenTests(TestCase):
     current and the legacy field names must resolve."""
 
     def setUp(self):
-        self.user = User.objects.create_user('slacktok', 's@example.com', 'pw')
+        self.user = verified_user('slacktok', 's@example.com', 'pw')
 
     def _tokens(self, data):
         from chat.tools.messaging import slack
@@ -314,7 +315,7 @@ class FakeBotResponse:
 @override_settings(OUTBOUND_HOLD_SECONDS=0)
 class TelegramTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user('gram', 'g@example.com', 'pw')
+        self.user = verified_user('gram', 'g@example.com', 'pw')
         self.account = MessagingAccount.objects.create(
             user=self.user, channel='telegram', label='shop', verified=True)
         self.ctx = {'user_id': self.user.id, 'caller': 'chat'}
@@ -398,7 +399,7 @@ class TelegramTests(TestCase):
 
 class TelegramWebhookTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user('gramhook', 'gh@example.com', 'pw')
+        self.user = verified_user('gramhook', 'gh@example.com', 'pw')
         self.account = MessagingAccount.objects.create(
             user=self.user, channel='telegram', label='shop', verified=True)
 
@@ -453,7 +454,7 @@ class ChannelListTests(APITestCase):
     def setUp(self):
         from credentials.models import CredentialType
 
-        self.user = User.objects.create_user('chan', 'c@example.com', 'pw')
+        self.user = verified_user('chan', 'c@example.com', 'pw')
         self.client.force_authenticate(user=self.user)
         # Seeded by migration, not empty: update, never create.
         CredentialType.objects.update_or_create(
@@ -503,7 +504,7 @@ class ChannelListTests(APITestCase):
 
 class AccountCreateTests(APITestCase):
     def setUp(self):
-        self.user = User.objects.create_user('acct', 'a@example.com', 'pw')
+        self.user = verified_user('acct', 'a@example.com', 'pw')
         self.client.force_authenticate(user=self.user)
 
     def test_an_unknown_channel_is_refused(self):
@@ -565,7 +566,7 @@ class WhatsappShapeTests(TestCase):
     holding `accessToken` + `phoneNumberId`."""
 
     def setUp(self):
-        self.user = User.objects.create_user('wa', 'w@example.com', 'pw')
+        self.user = verified_user('wa', 'w@example.com', 'pw')
 
     def _config(self, data):
         from chat.tools.messaging import whatsapp
@@ -587,7 +588,7 @@ class WhatsappShapeTests(TestCase):
 @override_settings(OUTBOUND_HOLD_SECONDS=0)
 class SmsTwilioTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user('sms', 's@example.com', 'pw')
+        self.user = verified_user('sms', 's@example.com', 'pw')
         self.ctx = {'user_id': self.user.id, 'caller': 'chat'}
 
     def _vault(self, data):

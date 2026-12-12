@@ -162,6 +162,12 @@ def knowledge_base_detail(request, kb_id: int):
     if turning_on and not orgs.is_member(me.id, org_id):
         # The owner has left this organisation; they may still stop sharing.
         return Response({'error': 'No such organisation.'}, status=404)
+    if turning_on:
+        from core.email_verification import refusal
+
+        refused = refusal(me.id, 'share a knowledge base with an organisation')
+        if refused is not None:
+            return Response({'error': refused, 'code': 'email_unverified'}, status=403)
 
     kb.org_id = org_id
     kb.shared_with_org = shared

@@ -16,7 +16,8 @@ interface AuthValue {
   signIn: (email: string, password: string) => Promise<void>;
   /** Resolves false when the person closed the Google sign-in before finishing. */
   signInWithGoogle: () => Promise<boolean>;
-  signUp: (input: SignUpInput) => Promise<void>;
+  /** Resolves with the "check your email" message; signs nobody in (U4). */
+  signUp: (input: SignUpInput) => Promise<string>;
   signOut: () => Promise<void>;
   /** Re-read the profile, e.g. after the name was edited. */
   refreshUser: () => Promise<void>;
@@ -80,11 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return true;
   }, []);
 
-  const signUp = useCallback(async (input: SignUpInput) => {
-    const created = await signUpWithEmail(input);
-    setUser(created);
-    setStatus('signedIn');
-  }, []);
+  const signUp = useCallback(async (input: SignUpInput) => signUpWithEmail(input), []);
 
   const signOut = useCallback(async () => {
     // Forget this phone on the server while the session can still authorise it.

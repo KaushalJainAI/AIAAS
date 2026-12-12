@@ -154,6 +154,21 @@ What an agent changed can be put back from the chat answer or the run page. An u
 | Retention | After 180 days a finished run's reasoning and tool payloads are cleared; the run record stays. Runs daily. | `logs/retention.py`, `agents/scheduler.py` |
 | Audit trail | Every run records turns (with reasoning), every tool call, every approval and who decided, and the exact agent configuration it ran under. | `logs/models.py`, `logs/revisions.py` |
 
+### Layer 7 — Accounts, sign-in and addresses (2026-12-12)
+
+| Control | What it does | Code |
+|---|---|---|
+| Sign-out ends the session on the server | `POST /api/auth/logout/` blacklists the refresh token; "Sign out everywhere" (`/api/auth/logout-all/`) bumps the revocation cutoff and blacklists every outstanding refresh token. Web and mobile clear local tokens even when the call fails. | `core/account_views.py`, `core/auth/revocation.py` |
+| API keys outlive sign-out and password reset | Decision of the owner, 2026-12-12. Sign-out and reset do not revoke API keys; a key is revoked one by one. Stated here so it is not mistaken for a gap. | `core/tests/test_sign_out_and_verification.py` |
+| Unproven addresses are held back | Signup emails a signed link (48 h). Until it is opened, the account can sign in and chat, but sending (every channel, Gmail and Calendar, via the one `outbound.check` floor), publishing at link or public, sharing a knowledge base with an organisation and inviting members are refused with "Verify your email address before you …". | `core/email_verification.py`, `core/safety/outbound.py`, `inference/pages.py` |
+| Existing accounts are not locked out | Migration 0020 marks every account that existed before the gate as verified. The S1 proof (`email_verified_at`) is not backfilled, so the Google-link guard still applies to them. | `core/migrations/0020_userprofile_email_verified.py` |
+| A taken address is not revealed | Signup answers a taken address exactly as a free one ("Check your email to continue.", no tokens) and emails the owner of the address that someone tried it. An email change to a taken address answers the same way and notifies its owner. The username clash that the email causes is masked. | `core/views.py` (`UserRegistrationView`, `EmailChangeRequestView`) |
+| Sign-in is limited per account too | After 10 failed sign-ins for one email in 15 minutes, that email is refused for the window, even with the right password, with the same answer a wrong password gets. A cache outage fails open. The known trade-off: anyone can lock a known address for 15 minutes. | `core/auth/login_lock.py`, `core/views.py` (`CustomTokenObtainPairView`) |
+
+Residual risk: a verification link opened by the person it was sent to, for an
+account somebody else created with their address, verifies that account. The
+mail says "if you did not sign up, do not open it"; nothing else stops it.
+
 ## 3. Credential storage
 
 - **Encryption at rest.** All credential data is encrypted with Fernet

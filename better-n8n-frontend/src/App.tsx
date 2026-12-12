@@ -7,6 +7,7 @@ import ThemeSync from './components/layout/ThemeSync';
 import { useAuth } from './contexts/authState';
 import Sidebar from './components/layout/Sidebar';
 import MobileTopBar from './components/layout/MobileTopBar';
+import VerifyEmailBanner from './components/layout/VerifyEmailBanner';
 import MobileBottomNav from './components/layout/MobileBottomNav';
 import HubTabs from './components/layout/HubTabs';
 import { HubHeaderProvider } from './components/layout/hubHeader';
@@ -65,6 +66,7 @@ const Credentials = lazyPage(() => import('./pages/Credentials'));
 const Documents = lazyPage(() => import('./pages/Documents'));
 const Imagine = lazyPage(() => import('./pages/Imagine'));
 const OAuthCallback = lazyPage(() => import('./pages/OAuthCallback'));
+const VerifyEmail = lazyPage(() => import('./pages/VerifyEmail'));
 const Profile = lazyPage(() => import('./pages/Profile'));
 const Runs = lazyPage(() => import('./pages/Runs'));
 const Schedules = lazyPage(() => import('./pages/Schedules'));
@@ -139,6 +141,7 @@ const Layout = () => {
   return (
     <div className="flex h-viewport w-full flex-col bg-background text-foreground overflow-hidden">
       <MobileTopBar />
+      <VerifyEmailBanner />
       <div className="flex flex-1 min-h-0 overflow-hidden">
         <Sidebar />
         <div className="flex-1 flex min-h-0 overflow-hidden relative">
@@ -286,6 +289,8 @@ const AppContent = () => {
               choosing "public" was meant to avoid. */}
           <Route path="/a/:slug" element={<PublicAgent />} />
           <Route path="/p/:slug" element={<PublishedPageView />} />
+          {/* U5: the link from the verification email. Public: the token is the credential. */}
+          <Route path="/verify-email" element={<VerifyEmail />} />
           <Route path="/" element={<LandingRoute />} />
           <Route path="/chat" element={<GuestChatRoute />} />
 

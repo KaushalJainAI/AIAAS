@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { Mail, Lock, User, Loader2, ArrowRight, AlertCircle, GitGraph } from 'lucide-react';
 import { useAuth } from '../contexts/authState';
 import { googleAuthAvailable, googleAuthorizeUrl, rememberGoogleNext } from '../lib/googleAuth';
@@ -15,13 +15,11 @@ export default function Signup() {
   });
   const [validationError, setValidationError] = useState<string | null>(null);
   const { register, isLoading, error, clearError } = useAuth();
-  const navigate = useNavigate();
-  /* Where this visitor was heading. A public agent link sends people here
-     with `?next=`, and landing them on the dashboard instead loses the page
-     they came for. `nextFrom` refuses anything that is not an in-app path,
-     so the parameter cannot become an open redirect. */
+  /** U4: the answer to signing up is the same for a free or a taken address. */
+  const [sentMessage, setSentMessage] = useState<string | null>(null);
+  /* The sign-in link keeps `?next=` (a public agent link sends people here
+     with it), so they land on the page they came for after verifying. */
   const { search } = useLocation();
-  const landing = nextFrom(search);
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,8 +39,7 @@ export default function Signup() {
     }
 
     try {
-      await register(formData.email, formData.password, formData.name);
-      navigate(landing);
+      setSentMessage(await register(formData.email, formData.password, formData.name));
     } catch {
       // Error is handled by AuthContext
     }
@@ -55,6 +52,23 @@ export default function Signup() {
   };
 
   const displayError = validationError || error;
+
+  if (sentMessage) {
+    return (
+      <AuthShell>
+        <div className="w-full max-w-sm space-y-4 animate-slide-up" role="status">
+          <h1 className="text-2xl font-semibold">{sentMessage}</h1>
+          <p className="text-sm text-muted-foreground">
+            We sent a link to {formData.email}. Open it to verify your address, then sign in.
+            The link works for 48 hours.
+          </p>
+          <Link to={`/login${search}`} className="inline-flex items-center gap-2 text-sm font-medium underline underline-offset-4">
+            Go to sign in <ArrowRight className="h-4 w-4" />
+          </Link>
+        </div>
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell>

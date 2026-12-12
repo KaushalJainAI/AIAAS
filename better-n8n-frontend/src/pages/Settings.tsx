@@ -30,6 +30,7 @@ import SpendSummary from '../components/billing/SpendSummary';
 import UsageTable from '../components/billing/UsageTable';
 import ChangeEmail from '../components/settings/ChangeEmail';
 import AccountData from '../components/settings/AccountData';
+import SignOutEverywhere from '../components/settings/SignOutEverywhere';
 import { useTheme } from '../hooks/useTheme';
 import { useIsDesktop } from '../hooks/useIsDesktop';
 import { useAuth } from '../contexts/authState';
@@ -897,6 +898,9 @@ export default function Settings() {
                   <LogOut className="w-4 h-4" />
                   Sign Out
                 </button>
+                <div className="mt-6">
+                  <SignOutEverywhere onSignedOut={handleLogout} />
+                </div>
               </div>
 
               <AccountData onDeleted={handleAccountDeleted} />

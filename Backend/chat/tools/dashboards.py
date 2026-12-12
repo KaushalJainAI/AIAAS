@@ -102,6 +102,12 @@ async def save_dashboard(args: Dict, context: Dict) -> str:
                      'and tell the person that making it public needs their approval.',
         })
 
+    from core.email_verification import outside_refusal
+
+    refused = await sync_to_async(outside_refusal)(user_id, visibility)
+    if refused is not None:
+        return json.dumps({'error': refused})
+
     def _create():
         from inference.models import Dashboard
 

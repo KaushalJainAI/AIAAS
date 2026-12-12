@@ -82,8 +82,13 @@ def check(user_id: Any, body: str) -> str | None:
     in one step. This stays for the calendar floor, which reads the cap only.
     Sync: call via sync_to_async.
     """
+    from core.email_verification import refusal as unverified_refusal
     from core.safety.content_policy import check_text
 
+    # U5: an account whose address was never proven does not send to channels.
+    refused = unverified_refusal(user_id, 'send messages')
+    if refused is not None:
+        return f'{refused} The message was not sent.'
     refused = check_text(body or '', where='outbound message')
     if refused is not None:
         return f'{refused.message} The message was not sent.'
@@ -112,6 +117,12 @@ def reserve(user_id: Any, body: str, tool: str = '') -> tuple[int | None, str | 
     from core.models import OutboundSlot
     from core.safety.content_policy import check_text
 
+    from core.email_verification import refusal as unverified_refusal
+
+    # U5: an account whose address was never proven does not send to channels.
+    refused = unverified_refusal(user_id, 'send messages')
+    if refused is not None:
+        return None, f'{refused} The message was not sent.'
     refused = check_text(body or '', where='outbound message')
     if refused is not None:
         return None, f'{refused.message} The message was not sent.'

@@ -21,6 +21,7 @@ from agents.models import SubAgent
 from agents.config import AgentSerializer
 from credentials.models import CredentialType
 from datasources.models import ApiConnection, DataConnection, SharedTool
+from core.tests.verified_users import verified_user
 
 User = get_user_model()
 
@@ -36,8 +37,8 @@ def _api(user, **overrides):
 
 class ToolSharingTests(TestCase):
     def setUp(self):
-        self.author = User.objects.create_user(username='author', password='x')
-        self.viewer = User.objects.create_user(username='viewer', password='x')
+        self.author = verified_user(username='author', password='x')
+        self.viewer = verified_user(username='viewer', password='x')
         CredentialType.objects.create(name='Test API', slug='test-api')
         self.row = _api(self.author)
         self.aclient = APIClient()
@@ -132,8 +133,8 @@ class AgentCarriesItsToolsTests(TestCase):
     """Sharing an agent shares its custom tools automatically."""
 
     def setUp(self):
-        self.author = User.objects.create_user(username='author', password='x')
-        self.viewer = User.objects.create_user(username='viewer', password='x')
+        self.author = verified_user(username='author', password='x')
+        self.viewer = verified_user(username='viewer', password='x')
         CredentialType.objects.create(name='Test API', slug='test-api')
         self.tool = _api(self.author)
         request = type('R', (), {'user': self.author})()

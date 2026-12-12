@@ -23,6 +23,7 @@ from chat.tools import execute_tool
 from messaging import holds
 from messaging.models import MessagingAccount, OutboundMessage, PendingSend
 from notifications.models import Notification
+from core.tests.verified_users import verified_user
 
 User = get_user_model()
 
@@ -32,8 +33,8 @@ SPAWN = 'chat.tools.talk.spawn'
 
 class HoldBase(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user('holder', 'h@example.com', 'pw')
-        self.other = User.objects.create_user('stranger', 's@example.com', 'pw')
+        self.user = verified_user('holder', 'h@example.com', 'pw')
+        self.other = verified_user('stranger', 's@example.com', 'pw')
         self.account = MessagingAccount.objects.create(
             user=self.user, channel='slack', label='team', verified=True)
         self.ctx = {'user_id': self.user.id, 'caller': 'chat', 'session_id': 'sess-1'}
@@ -298,8 +299,8 @@ class SweepTests(HoldBase):
 @override_settings(OUTBOUND_HOLD_SECONDS=20)
 class HoldRouteTests(APITestCase):
     def setUp(self):
-        self.user = User.objects.create_user('route', 'r@example.com', 'pw')
-        self.other = User.objects.create_user('elsewhere', 'e@example.com', 'pw')
+        self.user = verified_user('route', 'r@example.com', 'pw')
+        self.other = verified_user('elsewhere', 'e@example.com', 'pw')
         self.client.force_authenticate(user=self.user)
 
     def _hold(self, user=None, status='held', **kw):

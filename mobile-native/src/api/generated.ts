@@ -279,6 +279,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/email/verify/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description The link's door. GET checks a token without changing anything; POST verifies.
+         *
+         *     Anonymous, because the token is the credential: the link may be opened on a
+         *     phone with no session. The GET exists so a page can say "expired" before
+         *     the person presses anything; only the POST writes.
+         */
+        get: operations["api_auth_email_verify_retrieve"];
+        put?: never;
+        /**
+         * @description The link's door. GET checks a token without changing anything; POST verifies.
+         *
+         *     Anonymous, because the token is the credential: the link may be opened on a
+         *     phone with no session. The GET exists so a page can say "expired" before
+         *     the person presses anything; only the POST writes.
+         */
+        post: operations["api_auth_email_verify_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/email/verify/resend/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description POST: send the verification link again to the signed-in account's address. */
+        post: operations["api_auth_email_verify_resend_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/google/": {
         parameters: {
             query?: never;
@@ -315,6 +362,54 @@ export interface paths {
          *     Returns access token, refresh token, and user tier.
          */
         post: operations["api_auth_login_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/logout/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description POST {refresh}: end this session on the server (U3).
+         *
+         *     Anonymous on purpose: the client calls it when its access token has already
+         *     expired. The presented refresh token is blacklisted; a token that is bad or
+         *     already gone is not an error, so sign-out always succeeds on the client.
+         *     API keys are not touched (a decision of 2026-12-12: keys outlive sign-out
+         *     and password reset, and are revoked one by one).
+         */
+        post: operations["api_auth_logout_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/logout-all/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description POST: sign out everywhere (U3). Every session this account has ends.
+         *
+         *     `revoke` refuses every access token issued before now (the same cutoff a
+         *     password change sets), and every outstanding refresh token is blacklisted,
+         *     so no session can mint a new access token either.
+         */
+        post: operations["api_auth_logout_all_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7739,6 +7834,8 @@ export interface components {
             default_autonomy?: string;
             /** Format: date-time */
             paused_until?: string | null;
+            /** @description Owner has proven the address; gates outbound sends, public publishing, org sharing and invites */
+            readonly email_verified: boolean;
             /** Format: int64 */
             chat_max_steps?: number;
             /** Format: int64 */
@@ -8227,6 +8324,60 @@ export interface operations {
             };
         };
     };
+    api_auth_email_verify_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_auth_email_verify_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_auth_email_verify_resend_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     api_auth_google_create: {
         parameters: {
             query?: never;
@@ -8267,6 +8418,42 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CustomTokenObtainPair"];
                 };
+            };
+        };
+    };
+    api_auth_logout_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_auth_logout_all_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
