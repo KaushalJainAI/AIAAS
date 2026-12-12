@@ -141,14 +141,18 @@ def _claim_verified_email(user, profile) -> None:
         user.set_unusable_password()
         user.save(update_fields=['password'])
         revoke(user)
+    # Google vouches for the address, so the U5 gate opens too.
+    profile.email_verified = True
     if profile.email_verified_at is None:
         profile.email_verified_at = django_timezone.now()
-        profile.save(update_fields=['email_verified_at'])
+    profile.save(update_fields=['email_verified', 'email_verified_at'])
 
 
 def _mark_email_verified(user) -> None:
+    # An OTP reached the inbox, so the U5 gate opens with the S1 proof.
     UserProfile.objects.update_or_create(
-        user=user, defaults={'email_verified_at': django_timezone.now()})
+        user=user,
+        defaults={'email_verified_at': django_timezone.now(), 'email_verified': True})
 
 
 def _create_password_otp(user, purpose, target_email=''):
@@ -212,35 +216,38 @@ class UserRegistrationView(generics.CreateAPIView):
     permission_classes = [AllowAny]
     throttle_classes = [RegisterRateThrottle]
     
+    #: The one answer for every valid signup, whether the address was free or
+    #: taken (U4). No tokens: a free address must look exactly like a taken one.
+    GENERIC_ANSWER = {'message': 'Check your email to continue.'}
+
     def create(self, request, *args, **kwargs):
-        from rest_framework_simplejwt.tokens import RefreshToken
-        
+        from core.email_verification import notify_already_registered, send_verification
+
+        email = str(request.data.get('email') or '').strip()
+        holder = (User.objects.filter(email__iexact=email).order_by('pk').first()
+                  if email else None)
+
         serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        serializer.is_valid(raise_exception=False)
+        errors = dict(serializer.errors)
+        if holder is not None:
+            # A taken address is answered as if it were free (U4). The username is
+            # the email in this client, so its clash is the same reveal: drop it.
+            # Every other check still runs, so a weak password gets the same answer
+            # whichever kind of address was typed.
+            errors.pop('username', None)
+        if errors:
+            return Response(errors, status=status.HTTP_400_BAD_REQUEST)
+
+        if holder is not None:
+            notify_already_registered(holder)
+            return Response(self.GENERIC_ANSWER, status=status.HTTP_201_CREATED)
+
         user = serializer.save()
-        
-        # Generate tokens for immediate login
-        refresh = RefreshToken.for_user(user)
-        
-        # Get profile
-        try:
-            profile = user.profile
-        except UserProfile.DoesNotExist:
-            profile = UserProfile.objects.create(user=user)
-        
-        return Response({
-            'access': str(refresh.access_token),
-            'refresh': str(refresh),
-            'user': {
-                'id': user.id,
-                'email': user.email,
-                'name': f"{user.first_name} {user.last_name}".strip() or user.username,
-                'tier': profile.tier,
-                'credits': profile.credits_remaining,
-                'createdAt': user.date_joined.isoformat(),
-            },
-            'message': 'User registered successfully.'
-        }, status=status.HTTP_201_CREATED)
+        # The profile row exists from `create()`. The address is unproven until its
+        # link is opened: sign-in still works, the gated actions say so (U5).
+        send_verification(user)
+        return Response(self.GENERIC_ANSWER, status=status.HTTP_201_CREATED)
 
 
 class GoogleLoginView(APIView):
@@ -333,6 +340,28 @@ class CustomTokenObtainPairView(TokenObtainPairView):
     """
     serializer_class = CustomTokenObtainPairSerializer
     throttle_classes = [LoginRateThrottle]
+
+    #: The answer for a wrong password, a missing account and a locked account
+    #: alike (U4): none of them says which it was.
+    BAD_CREDENTIALS = 'Invalid email or password. Please try again.'
+
+    def post(self, request, *args, **kwargs):
+        from rest_framework.exceptions import AuthenticationFailed
+
+        from core.auth import login_lock
+
+        email = str(request.data.get('email') or '').strip().lower()
+        if email and login_lock.is_locked(email):
+            raise AuthenticationFailed(self.BAD_CREDENTIALS, code='authentication_failed')
+        try:
+            response = super().post(request, *args, **kwargs)
+        except AuthenticationFailed:
+            if email:
+                login_lock.record_failure(email)
+            raise
+        if email:
+            login_lock.clear(email)
+        return response
 
 
 class UserProfileView(generics.RetrieveUpdateAPIView):
@@ -471,9 +500,18 @@ class EmailChangeRequestView(APIView):
             if not user.check_password(password):
                 return Response({'detail': 'Your current password is incorrect.'},
                                 status=status.HTTP_400_BAD_REQUEST)
+        # U4: a taken address gets the same answer as a free one, so this does not
+        # say which addresses have accounts. Its owner is told instead, and no code
+        # is issued (nothing could be confirmed for it anyway).
         if _email_taken(email, user):
-            return Response({'detail': 'That email address is already in use.'},
-                            status=status.HTTP_400_BAD_REQUEST)
+            from core.email_verification import notify_address_in_use
+
+            holder = (User.objects.filter(email__iexact=email)
+                      .exclude(pk=user.pk).order_by('pk').first())
+            if holder is not None:
+                notify_address_in_use(holder)
+            return Response({'detail': f'A code was sent to {email}.'},
+                            status=status.HTTP_200_OK)
 
         _create_password_otp(user, PasswordOTP.PURPOSE_EMAIL_CHANGE, target_email=email)
         return Response({'detail': f'A code was sent to {email}.'},

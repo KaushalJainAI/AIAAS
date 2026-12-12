@@ -196,6 +196,12 @@ def tool_share(request, kind: str, tool_id: int):
     if visibility not in dict(SharedTool.VISIBILITY_CHOICES):
         return Response({'error': f'Unknown visibility "{visibility}".'},
                         status=status.HTTP_400_BAD_REQUEST)
+    from core.email_verification import outside_refusal
+
+    refused = outside_refusal(request.user.pk, visibility)
+    if refused is not None:
+        return Response({'error': refused, 'code': 'email_unverified'},
+                        status=status.HTTP_403_FORBIDDEN)
 
     fields = {
         'name': row.name,

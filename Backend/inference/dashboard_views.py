@@ -89,6 +89,11 @@ def dashboard_list(request):
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     fields.setdefault('visibility', 'platform')
+    from core.email_verification import outside_refusal
+
+    refused = outside_refusal(request.user.pk, fields['visibility'])
+    if refused is not None:
+        return Response({'error': refused, 'code': 'email_unverified'}, status=status.HTTP_403_FORBIDDEN)
     d = Dashboard.objects.create(user=request.user, **fields)
     return Response(_present(d), status=status.HTTP_201_CREATED)
 
@@ -115,6 +120,11 @@ def dashboard_detail(request, dashboard_id: int):
         fields = _validate_payload(request.data, partial=True)
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    from core.email_verification import outside_refusal
+
+    refused = outside_refusal(request.user.pk, fields.get('visibility', d.visibility))
+    if refused is not None:
+        return Response({'error': refused, 'code': 'email_unverified'}, status=status.HTTP_403_FORBIDDEN)
     for key, value in fields.items():
         setattr(d, key, value)
     d.save()

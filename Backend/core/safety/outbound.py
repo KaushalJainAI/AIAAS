@@ -64,8 +64,13 @@ def sent_last_24h(user_id: Any) -> int:
 
 def check(user_id: Any, body: str) -> str | None:
     """Why this message may not be sent, or None. Sync: call via sync_to_async."""
+    from core.email_verification import refusal as unverified_refusal
     from core.safety.content_policy import check_text
 
+    # U5: an account whose address was never proven does not send to channels.
+    refused = unverified_refusal(user_id, 'send messages')
+    if refused is not None:
+        return f'{refused} The message was not sent.'
     refused = check_text(body or '', where='outbound message')
     if refused is not None:
         return f'{refused.message} The message was not sent.'

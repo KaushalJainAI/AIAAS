@@ -23,7 +23,7 @@ from __future__ import annotations
 from django.core.cache import cache
 from django.utils import timezone
 from rest_framework_simplejwt.authentication import JWTAuthentication
-from rest_framework_simplejwt.exceptions import AuthenticationFailed, InvalidToken
+from rest_framework_simplejwt.exceptions import AuthenticationFailed, InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -91,6 +91,36 @@ def fresh_pair(user) -> dict:
     """A new token pair, for the one session a revocation should keep."""
     refresh = RefreshToken.for_user(user)
     return {'access': str(refresh.access_token), 'refresh': str(refresh)}
+
+
+def blacklist_refresh(token: str) -> bool:
+    """Blacklist one refresh token (U3 sign-out). True when it was accepted.
+
+    A token that is malformed, expired or forged is not an error: there is
+    nothing to revoke and sign-out must still succeed, so it returns False.
+    Blacklisting a token twice is harmless (`get_or_create`).
+    """
+    try:
+        RefreshToken(token).blacklist()
+    except (TokenError, TypeError, ValueError):
+        return False
+    return True
+
+
+def blacklist_outstanding(user) -> int:
+    """Blacklist every refresh token issued to `user`; returns how many were new.
+
+    Needs `token_blacklist` installed (it records each issued token as an
+    OutstandingToken). Used by sign-out everywhere and by account deletion.
+    """
+    from rest_framework_simplejwt.token_blacklist.models import (
+        BlacklistedToken, OutstandingToken)
+
+    count = 0
+    for token in OutstandingToken.objects.filter(user=user):
+        _, created = BlacklistedToken.objects.get_or_create(token=token)
+        count += int(created)
+    return count
 
 
 class RevocableJWTAuthentication(JWTAuthentication):

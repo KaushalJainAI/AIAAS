@@ -19,6 +19,7 @@ from chat.tools.google.client import GoogleAPIError
 from messaging import holds
 from messaging.models import PendingSend
 from notifications.models import Notification
+from core.tests.verified_users import verified_user
 
 User = get_user_model()
 
@@ -31,7 +32,7 @@ SENT = {'id': 'm1', 'threadId': 't1'}
 @override_settings(OUTBOUND_HOLD_SECONDS=20)
 class GmailHoldTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user('mailer', 'm@example.com', 'pw')
+        self.user = verified_user('mailer', 'm@example.com', 'pw')
         self.ctx = {'user_id': self.user.id, 'session_id': 'sess-g', 'caller': 'chat'}
 
     def send(self, args=ARGS, ctx=None, send_json=None):

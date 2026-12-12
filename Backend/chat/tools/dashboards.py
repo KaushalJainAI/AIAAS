@@ -87,6 +87,11 @@ async def save_dashboard(args: Dict, context: Dict) -> str:
     visibility = str(args.get('visibility') or 'platform').strip().lower()
     if visibility not in ('link', 'platform', 'public'):
         return json.dumps({'error': '`visibility` must be link, platform or public.'})
+    from core.email_verification import outside_refusal
+
+    refused = await sync_to_async(outside_refusal)(user_id, visibility)
+    if refused is not None:
+        return json.dumps({'error': refused})
 
     def _create():
         from inference.models import Dashboard

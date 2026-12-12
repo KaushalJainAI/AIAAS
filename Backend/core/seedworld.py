@@ -167,6 +167,10 @@ def seed_world(*, logins_path=None, now=None) -> dict:
         user.is_active = True
         user.set_password(password)
         user.save()
+        # Seeded accounts are local demo people: their addresses count as proven (U5).
+        from core.models import UserProfile
+
+        UserProfile.objects.update_or_create(user=user, defaults={'email_verified': True})
         org, _c = Organization.objects.get_or_create(
             name=ORG_NAME, defaults={'created_by': user})
         if role == 'owner':

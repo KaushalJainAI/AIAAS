@@ -547,6 +547,8 @@ REST_FRAMEWORK = {
         'browser_preview': '20/hour',
         'password_reset': '10/hour',
         'password_change': '10/hour',
+        # Resending the verification email (U5): each send is an email.
+        'email_verify_resend': '5/hour',
         'guest_chat_min': '3/minute',
         'guest_chat_hour': '15/hour',
         'guest_chat_day': '50/day',
