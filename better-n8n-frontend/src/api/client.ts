@@ -55,6 +55,52 @@ export const tokenManager = {
   isAuthenticated: (): boolean => !!localStorage.getItem(ACCESS_TOKEN_KEY),
 };
 
+/**
+ * Only a 401 means the credentials are no good. A network failure or a 5xx
+ * says nothing about the session, so it must not sign anyone out.
+ */
+export function isAuthFailure(err: unknown): boolean {
+  return axios.isAxiosError(err) && err.response?.status === 401;
+}
+
+/** Ends the session: forget the tokens and tell the app (which clears its caches). */
+export function endSession(): void {
+  tokenManager.clearTokens();
+  if (unauthorizedCallback) {
+    unauthorizedCallback();
+  } else if (!window.location.pathname.includes('/login')) {
+    window.location.href = '/login';
+  }
+}
+
+let refreshInFlight: Promise<string> | null = null;
+
+/**
+ * Trades the stored refresh token for a new access token.
+ *
+ * One refresh at a time: the API interceptor and the chat stream both call
+ * this when a token has expired, and two refreshes would each spend the
+ * rotated refresh token. Rejects when there is no refresh token or the server
+ * refuses it.
+ */
+export function refreshAccessToken(): Promise<string> {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      const refreshToken = tokenManager.getRefreshToken();
+      if (!refreshToken) throw new Error('No refresh token');
+      const response = await axios.post(`${API_URL}/auth/token/refresh/`, {
+        refresh: refreshToken,
+      });
+      const { access, refresh } = response.data;
+      tokenManager.setTokens(access, refresh || refreshToken);
+      return access as string;
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
 // Request interceptor - add auth token
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
@@ -117,41 +163,25 @@ apiClient.interceptors.response.use(
       originalRequest._retry = true;
       isRefreshing = true;
 
-const refreshToken = tokenManager.getRefreshToken();
-      if (!refreshToken) {
-        tokenManager.clearTokens();
-        // Use callback if registered, otherwise fallback to redirect
-        if (unauthorizedCallback) {
-          unauthorizedCallback();
-        } else if (!window.location.pathname.includes('/login')) {
-          window.location.href = '/login';
-        }
+if (!tokenManager.getRefreshToken()) {
+        endSession();
         return Promise.reject(error);
       }
 
       try {
-        const response = await axios.post(`${API_URL}/auth/token/refresh/`, {
-          refresh: refreshToken,
-        });
-        
-        const { access, refresh } = response.data;
-        const newRefreshToken = refresh || refreshToken;
-        tokenManager.setTokens(access, newRefreshToken);
+        const access = await refreshAccessToken();
         processQueue(null, access);
-        
+
         if (originalRequest.headers) {
           originalRequest.headers.Authorization = `Bearer ${access}`;
         }
         return apiClient(originalRequest);
       } catch (refreshError) {
         processQueue(refreshError as Error, null);
-        tokenManager.clearTokens();
-        
-        // Use callback if registered, otherwise fallback to redirect
-        if (unauthorizedCallback) {
-          unauthorizedCallback();
-        } else if (!window.location.pathname.includes('/login')) {
-          window.location.href = '/login';
+        // Only a refused refresh ends the session. A network blip or a 5xx
+        // leaves the tokens in place, so the request can simply be tried again.
+        if (isAuthFailure(refreshError)) {
+          endSession();
         }
         return Promise.reject(refreshError);
       } finally {

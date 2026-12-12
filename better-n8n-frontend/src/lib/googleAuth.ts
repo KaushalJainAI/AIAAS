@@ -1,4 +1,5 @@
 import { SITE_ORIGIN, siteUrl } from './origins';
+import { safeNext } from './nextPath';
 
 /**
  * Google OAuth is only usable on an origin registered with Google.
@@ -54,4 +55,36 @@ export function googleAuthorizeUrl(): string {
     prompt: 'select_account',
   });
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+
+/**
+ * Where a Google sign-in should land once it comes back.
+ *
+ * Google sends the browser away and back to `/auth/google/callback`, which
+ * carries only `code` and `state`. The landing path is kept in this tab's
+ * sessionStorage across that round trip, since the redirect is a full-page
+ * navigation in the same tab. It is validated on the way in and again on the
+ * way out (`takeGoogleNext`), so a stored value can never become an open
+ * redirect.
+ */
+const GOOGLE_NEXT_KEY = 'aiaas.googleNext';
+
+export function rememberGoogleNext(target: string): void {
+  try {
+    sessionStorage.setItem(GOOGLE_NEXT_KEY, safeNext(target));
+  } catch {
+    // Storage can be unavailable (private mode, blocked cookies); the
+    // visitor then lands on the default page, as they did before.
+  }
+}
+
+/** Reads and clears the stored landing path. Always an in-app path. */
+export function takeGoogleNext(): string {
+  try {
+    const stored = sessionStorage.getItem(GOOGLE_NEXT_KEY);
+    sessionStorage.removeItem(GOOGLE_NEXT_KEY);
+    return safeNext(stored);
+  } catch {
+    return safeNext(null);
+  }
 }

@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Mail, Lock, User, Loader2, ArrowRight, AlertCircle, GitGraph } from 'lucide-react';
 import { useAuth } from '../contexts/authState';
-import { googleAuthAvailable, googleAuthorizeUrl } from '../lib/googleAuth';
-import { nextFrom } from '../lib/nextPath';
+import { googleAuthAvailable, googleAuthorizeUrl, rememberGoogleNext } from '../lib/googleAuth';
+import { nextFrom, withNext } from '../lib/nextPath';
 import AuthShell from './AuthShell';
 
 export default function Signup() {
@@ -49,6 +49,8 @@ export default function Signup() {
   };
 
   const handleGoogleLogin = () => {
+    // Kept in sessionStorage: Google's round trip drops the query string.
+    rememberGoogleNext(landing);
     window.location.href = googleAuthorizeUrl();
   };
 
@@ -214,7 +216,7 @@ export default function Signup() {
 
         <p className="text-center text-sm text-muted-foreground">
           Already have an account?{' '}
-          <Link to="/login" className="font-semibold text-primary transition-colors hover:text-primary/80">
+          <Link to={search ? withNext('/login', landing) : '/login'} className="font-semibold text-primary transition-colors hover:text-primary/80">
             Sign in
           </Link>
         </p>

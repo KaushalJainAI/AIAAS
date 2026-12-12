@@ -7,7 +7,7 @@
 import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { authService } from '../api/auth';
-import { tokenManager, setUnauthorizedCallback } from '../api/client';
+import { tokenManager, setUnauthorizedCallback, isAuthFailure } from '../api/client';
 import { abortAllChatRuns } from '../lib/chatRuns';
 import { claimAccountData, clearAccountQueries, forgetAccountData } from '../lib/accountData';
 
@@ -31,11 +31,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return userData;
       } catch (err) {
         console.error('Operation failed', err);
-        tokenManager.clearTokens();
-        return null;
+        // Only a refused session is signed out. The API client has already
+        // tried a refresh by the time a 401 gets here. A network blip or a
+        // 5xx keeps the tokens and is thrown, so react-query retries it below.
+        if (isAuthFailure(err)) {
+          tokenManager.clearTokens();
+          return null;
+        }
+        throw err;
       }
     },
     staleTime: 5 * 60 * 1000,
+    retry: (failureCount, err) => !isAuthFailure(err) && failureCount < 4,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
   });
 
   const isAuthenticated = !!user;

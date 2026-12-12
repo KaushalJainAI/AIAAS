@@ -57,6 +57,18 @@ describe('explainRunError: the backend sentences', () => {
       { label: 'See usage', to: '/settings?tab=billing' },
     ],
     [
+      'google connection revoked',
+      'The Google connection has expired or was revoked. Ask the user to reconnect Google on the Connections page.',
+      'Google needs to be reconnected.',
+      { label: 'Reconnect Google', to: '/connections' },
+    ],
+    [
+      'google refused the connection after a refresh',
+      'Google refused the connection even after refreshing it. Ask the user to reconnect Google on the Connections page.',
+      'Google needs to be reconnected.',
+      { label: 'Reconnect Google', to: '/connections' },
+    ],
+    [
       'no verified credential, with the exception prefix',
       'LLMNoCredential: No verified OpenRouter credential. Add one in Credentials, then Verify it — an unverified key is not used — or pick a model from a provider you have set up.',
       'No verified key is set up for this provider.',
