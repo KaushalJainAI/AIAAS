@@ -2537,9 +2537,6 @@ def _tool_context(turn: TurnContext, state: AgentState) -> dict[str, Any]:
     return tool_context
 
 
-<<<<<<< HEAD
-async def _model_taint(state: AgentState, user_id: int) -> str | None:
-=======
 def _taint_sources(
     turn: TurnContext, state: AgentState,
     tool_texts: Sequence[tuple[str, str]] | None = None,
@@ -2569,8 +2566,7 @@ def _taint_sources(
     return list(dict.fromkeys(sources))
 
 
-async def _model_taint(messages: Sequence[BaseMessage]) -> str | None:
->>>>>>> feature/taint-sticky
+async def _model_taint(messages: Sequence[BaseMessage], user_id: int | None = None) -> str | None:
     """The newest untrusted tool result a model reads as orders to an AI, or None.
 
     Only results inside an envelope are asked: that is third-party text. The
@@ -2715,13 +2711,9 @@ async def tools_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
     # batches were already asked at the end of their batch (below), so this
     # only catches what that check could not reach (a verdict that timed out).
     if tool_context["tainted_by"] is None and tool_context["autonomy"] in ("auto", "full"):
-<<<<<<< HEAD
-        tool_context["tainted_by"] = await _model_taint(state, turn.user_id)
-=======
-        if (hit := await _model_taint(state["messages"])) is not None:
+        if (hit := await _model_taint(state["messages"], turn.user_id)) is not None:
             tool_context["taint"] = [hit]
             tool_context["tainted_by"] = hit
->>>>>>> feature/taint-sticky
     approved = set(meta.get("approved_tool_calls", []) or [])
     calls, edited = _calls_with_edits(last.tool_calls, meta, approved)
     batch = _Batch(
@@ -2775,7 +2767,7 @@ async def tools_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
         *_taint_sources(turn, {**state, "messages": [*state["messages"], *results]}),
     ]))
     if not sources and tool_context["autonomy"] in ("auto", "full"):
-        if (hit := await _model_taint(results)) is not None:
+        if (hit := await _model_taint(results, turn.user_id)) is not None:
             sources = [hit]
     return {
         "messages": results, "metadata": batch.meta, "tool_trace": batch.trace,
