@@ -100,8 +100,10 @@ class LifecycleTests(PageTestCase):
         page.refresh_from_db()
         self.assertTrue(page.is_listed)
 
-    def test_slugs_do_not_collide(self):
-        self.assertNotEqual(self.page().slug, self.page().slug)
+    def test_different_pages_do_not_collide(self):
+        # The same title and kind is the same page now (see test_stable_urls),
+        # so two different pages need two different titles.
+        self.assertNotEqual(self.page(title='One').slug, self.page(title='Two').slug)
 
     def test_a_file_page_is_a_snapshot_not_a_pointer(self):
         scope = vfs.chat_scope(self.owner)
@@ -144,8 +146,10 @@ class PublishToolTests(PageTestCase):
 
     def test_publishes_and_returns_the_link(self):
         out = self.call({'title': 'Launch notes', 'kind': 'report', 'body': '# Hi', 'visibility': 'link'})
-        self.assertEqual(out['url'], '/p/launch-notes')
-        self.assertIn('[Launch notes](/p/launch-notes)', out['rendered'])
+        # A link page's slug carries a random part, so the title alone is not enough to find it.
+        self.assertTrue(out['url'].startswith('/p/launch-notes-'), out['url'])
+        self.assertGreaterEqual(len(out['url']) - len('/p/launch-notes-'), 16)
+        self.assertIn(f"[Launch notes]({out['url']})", out['rendered'])
 
     def test_an_unattended_run_cannot_publish_wider_than_link(self):
         out = self.call({'title': 'x', 'kind': 'report', 'body': 'y', 'visibility': 'public'}, caller='trigger')
