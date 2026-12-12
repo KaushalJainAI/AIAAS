@@ -1195,3 +1195,206 @@ def revision_detail(user, agent_id: int, number: int) -> dict[str, Any] | None:
         "created_at": revision.created_at,
         "run_count": ExecutionLog.objects.filter(revision=revision).count(),
     }
+
+
+# ======================== Usage by model and by day ========================
+
+#: Rows of the per-model table this endpoint returns at most. The page shows
+#: the costliest; `by_model_truncated` says when there were more.
+USAGE_MODEL_ROWS = 50
+USAGE_MAX_DAYS = 365
+_USAGE_MEDIA = ('image', 'video', 'audio')
+#: The ledger kind to the field it fills in a usage row.
+_USAGE_MEDIA_FIELD = {'image': 'images', 'video': 'videos', 'audio': 'audio'}
+
+
+def _usage_acc() -> dict[str, Any]:
+    return {
+        'calls': 0, 'input_tokens': 0, 'output_tokens': 0,
+        'images': 0, 'videos': 0, 'audio': 0,
+        'cost_usd': Decimal('0'), 'cost_inr': Decimal('0'),
+        'failed_attempts': 0, 'failed_cost_usd': Decimal('0'),
+        'failed_cost_inr': Decimal('0'),
+        'rows': 0, 'unpriced': 0, 'billed': 0,
+    }
+
+
+def _usage_collect(acc_by_key: dict, key: str, field: str, value) -> None:
+    acc_by_key.setdefault(key, _usage_acc())[field] += value
+
+
+def _usage_gather(user, since, by: str) -> dict[str, dict[str, Any]]:
+    """Every call the user made since `since`, summed per `by` ('model' or 'day').
+
+    Three sources, read with one GROUP BY each:
+    - chat answers (`ChatMessage`, assistant rows): tokens and price per message.
+      A reply with `metadata.failed` is a failed attempt.
+    - agent model calls (`AgentTurn`): tokens and price per call. A call made
+      by a run that ended failed is a failed attempt.
+    - generated media (`logs.CostEntry` of the image, video and audio kinds):
+      one row per provider call. Outputs count in images/videos/audio; a call
+      with `failed` set is a failed attempt, and its charge still counts.
+
+    USD comes from the provider's figure or our estimate; rupees come from the
+    ledger for media (rounded up per charge) and from USD for tokens.
+    """
+    from django.db.models import F
+    from django.db.models.functions import TruncDate
+
+    from chat.models import ChatMessage
+    from llm.pricing import usd_to_inr
+    from logs.models import AgentTurn, CostEntry
+
+    def key_of(row) -> str:
+        if by == 'day':
+            return row['key'].isoformat() if row['key'] else 'unknown'
+        return row['key'] or 'unknown'  # a row written before the model was recorded
+
+    acc: dict[str, dict[str, Any]] = {}
+
+    chat = ChatMessage.objects.filter(
+        session__user=user, role='assistant', created_at__gte=since)
+    chat = (chat.annotate(key=TruncDate('created_at')) if by == 'day'
+            else chat.annotate(key=F('model_id')))
+    for row in chat.order_by().values('key').annotate(
+        calls=Count('id'),
+        tin=Sum('input_tokens'), tout=Sum('output_tokens'),
+        usd=Sum('cost_usd'),
+        rows_n=Count('id'),
+        unpriced_n=Count('id', filter=Q(cost_source__in=('', 'unpriced'))),
+        billed_n=Count('id', filter=Q(cost_source='billed')),
+        failed_n=Count('id', filter=Q(metadata__failed=True)),
+        failed_usd=Sum('cost_usd', filter=Q(metadata__failed=True)),
+    ):
+        k = key_of(row)
+        for field, value in (
+            ('calls', row['calls']), ('input_tokens', row['tin'] or 0),
+            ('output_tokens', row['tout'] or 0), ('rows', row['rows_n']),
+            ('unpriced', row['unpriced_n']), ('billed', row['billed_n']),
+            ('failed_attempts', row['failed_n']),
+        ):
+            _usage_collect(acc, k, field, value)
+        _usage_collect(acc, k, 'cost_usd', row['usd'] or Decimal('0'))
+        _usage_collect(acc, k, 'cost_inr', usd_to_inr(row['usd'] or 0))
+        _usage_collect(acc, k, 'failed_cost_usd', row['failed_usd'] or Decimal('0'))
+        _usage_collect(acc, k, 'failed_cost_inr', usd_to_inr(row['failed_usd'] or 0))
+
+    turns = AgentTurn.objects.filter(execution__user=user, created_at__gte=since)
+    turns = (turns.annotate(key=TruncDate('created_at')) if by == 'day'
+             else turns.annotate(key=F('model_id')))
+    for row in turns.order_by().values('key').annotate(
+        calls=Count('id'),
+        tin=Sum('input_tokens'), tout=Sum('output_tokens'),
+        usd=Sum('cost_usd'),
+        rows_n=Count('id'),
+        unpriced_n=Count('id', filter=Q(cost_source__in=('', 'unpriced'))),
+        billed_n=Count('id', filter=Q(cost_source='billed')),
+        failed_n=Count('id', filter=Q(execution__status='failed')),
+        failed_usd=Sum('cost_usd', filter=Q(execution__status='failed')),
+    ):
+        k = key_of(row)
+        for field, value in (
+            ('calls', row['calls']), ('input_tokens', row['tin'] or 0),
+            ('output_tokens', row['tout'] or 0), ('rows', row['rows_n']),
+            ('unpriced', row['unpriced_n']), ('billed', row['billed_n']),
+            ('failed_attempts', row['failed_n']),
+        ):
+            _usage_collect(acc, k, field, value)
+        _usage_collect(acc, k, 'cost_usd', row['usd'] or Decimal('0'))
+        _usage_collect(acc, k, 'cost_inr', usd_to_inr(row['usd'] or 0))
+        _usage_collect(acc, k, 'failed_cost_usd', row['failed_usd'] or Decimal('0'))
+        _usage_collect(acc, k, 'failed_cost_inr', usd_to_inr(row['failed_usd'] or 0))
+
+    media = CostEntry.objects.filter(
+        user=user, kind__in=_USAGE_MEDIA, created_at__gte=since)
+    media = (media.annotate(key=TruncDate('created_at')) if by == 'day'
+             else media.annotate(key=F('model')))
+    failed_q = Q(failed=True)
+    aggregates = {
+        'rows_n': Count('id'),
+        'inr': Sum('amount_inr'),
+        'usd': Sum('amount_usd'),
+        'unpriced_n': Count('id', filter=Q(amount_usd__isnull=True)),
+        'billed_n': Count('id', filter=Q(estimated=False, amount_usd__isnull=False)),
+        'failed_n': Count('id', filter=failed_q),
+        'failed_inr': Sum('amount_inr', filter=failed_q),
+        'failed_usd': Sum('amount_usd', filter=failed_q),
+    }
+    for kind in _USAGE_MEDIA:
+        aggregates[kind] = Count('id', filter=Q(kind=kind) & ~failed_q)
+    for row in media.order_by().values('key').annotate(**aggregates):
+        k = key_of(row)
+        for kind in _USAGE_MEDIA:
+            _usage_collect(acc, k, _USAGE_MEDIA_FIELD[kind], row[kind] or 0)
+        for field, value in (
+            ('rows', row['rows_n']), ('unpriced', row['unpriced_n']),
+            ('billed', row['billed_n']), ('failed_attempts', row['failed_n']),
+        ):
+            _usage_collect(acc, k, field, value)
+        _usage_collect(acc, k, 'cost_usd', row['usd'] or Decimal('0'))
+        _usage_collect(acc, k, 'cost_inr', Decimal(row['inr'] or 0))
+        _usage_collect(acc, k, 'failed_cost_usd', row['failed_usd'] or Decimal('0'))
+        _usage_collect(acc, k, 'failed_cost_inr', Decimal(row['failed_inr'] or 0))
+    return acc
+
+
+def _usage_wire(acc: dict[str, Any], *, by: str | None, key: str | None = None) -> dict[str, Any]:
+    """One usage row as it leaves the module: money as strings, one source label.
+
+    `by` names the identity field ('model' or 'day'); None (the totals row)
+    carries no identity.
+    """
+    cents = Decimal('0.01')
+    out: dict[str, Any] = {
+        'calls': acc['calls'],
+        'input_tokens': acc['input_tokens'],
+        'output_tokens': acc['output_tokens'],
+        'images': acc['images'],
+        'videos': acc['videos'],
+        'audio': acc['audio'],
+        'cost_usd': format_usd(acc['cost_usd']),
+        'cost_inr': str(acc['cost_inr'].quantize(cents)),
+        'cost_source': _source_of(acc['rows'], acc['unpriced'], acc['billed']),
+        'failed_attempts': acc['failed_attempts'],
+        'failed_cost_usd': format_usd(acc['failed_cost_usd']),
+        'failed_cost_inr': str(acc['failed_cost_inr'].quantize(cents)),
+    }
+    if by == 'day':
+        out['date'] = key
+    elif by == 'model':
+        out['model'] = key
+    return out
+
+
+def usage_summary(user, *, days: int) -> dict[str, Any]:
+    """Model usage and spend over the last `days`, by model and by day.
+
+    Backs the Usage table on the billing page (`GET /api/logs/usage/`). The
+    per-model table is capped at `USAGE_MODEL_ROWS`, costliest first, and says
+    so when it was cut; the per-day table has at most one row per day in the
+    window. Days with no calls are left out.
+    """
+    days = max(1, min(int(days), USAGE_MAX_DAYS))
+    since = _since(days)
+
+    by_model_acc = _usage_gather(user, since, 'model')
+    by_day_acc = _usage_gather(user, since, 'day')
+
+    total = _usage_acc()
+    for acc in by_model_acc.values():
+        for field, value in acc.items():
+            total[field] += value
+
+    models = sorted(
+        by_model_acc.items(),
+        key=lambda item: (item[1]['cost_usd'], item[1]['calls']),
+        reverse=True,
+    )
+    return {
+        'period_days': days,
+        'totals': _usage_wire(total, by=None),
+        'by_model': [_usage_wire(a, by='model', key=k) for k, a in models[:USAGE_MODEL_ROWS]],
+        'by_model_truncated': len(models) > USAGE_MODEL_ROWS,
+        'by_day': [_usage_wire(a, by='day', key=k)
+                   for k, a in sorted(by_day_acc.items(), reverse=True)],
+    }

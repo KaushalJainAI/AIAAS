@@ -107,3 +107,51 @@ class ChangeRevertSerializer(serializers.Serializer):
         child=serializers.IntegerField(min_value=1),
         max_length=CHANGE_LIST_LIMIT, required=False,
     )
+
+
+class UsageFilterSerializer(serializers.Serializer):
+    """The window for `/api/logs/usage/`: whole days back from now."""
+
+    days = serializers.IntegerField(default=30, min_value=1, max_value=365)
+
+
+class _UsageFigures(serializers.Serializer):
+    """The figures every usage row carries. Money is a string, never a float."""
+
+    calls = serializers.IntegerField()
+    input_tokens = serializers.IntegerField()
+    output_tokens = serializers.IntegerField()
+    images = serializers.IntegerField()
+    videos = serializers.IntegerField()
+    audio = serializers.IntegerField()
+    cost_usd = serializers.CharField()
+    cost_inr = serializers.CharField()
+    #: `billed` | `estimated` | `unpriced`: the weakest part of the row.
+    cost_source = serializers.CharField()
+    #: Calls that did not produce their output (a failed reply, a run that
+    #: ended failed, a generation the provider failed). Their charge is in the
+    #: cost columns and again in `failed_cost_*`.
+    failed_attempts = serializers.IntegerField()
+    failed_cost_usd = serializers.CharField()
+    failed_cost_inr = serializers.CharField()
+
+
+class UsageTotalsSerializer(_UsageFigures):
+    pass
+
+
+class UsageModelRowSerializer(_UsageFigures):
+    model = serializers.CharField()
+
+
+class UsageDayRowSerializer(_UsageFigures):
+    date = serializers.CharField()
+
+
+class UsageSummarySerializer(serializers.Serializer):
+    period_days = serializers.IntegerField()
+    totals = UsageTotalsSerializer()
+    by_model = UsageModelRowSerializer(many=True)
+    #: True when there were more models than `by_model` holds (costliest kept).
+    by_model_truncated = serializers.BooleanField()
+    by_day = UsageDayRowSerializer(many=True)

@@ -4899,6 +4899,26 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/logs/usage/:
+    get:
+      operationId: api_logs_usage_retrieve
+      description: |-
+        Model usage and spend, by model and by day (`/api/logs/usage/?days=30`).
+
+        Read live, not cached: the table is what a person checks after a run, and
+        the per-model rows are capped in the query (`queries.USAGE_MODEL_ROWS`).
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageSummary'
+          description: ''
   /api/mcp/servers/:
     get:
       operationId: api_mcp_servers_list
@@ -10114,12 +10134,14 @@ components:
       enum:
       - pending
       - processing
+      - rendering
       - completed
       - failed
       type: string
       description: |-
         * `pending` - Pending
         * `processing` - Processing
+        * `rendering` - Still rendering
         * `completed` - Completed
         * `failed` - Failed
     GenerationTypeEnum:
@@ -12441,6 +12463,161 @@ components:
       required:
       - mode
       - subagent
+    UsageDayRow:
+      type: object
+      description: The figures every usage row carries. Money is a string, never a
+        float.
+      properties:
+        calls:
+          type: integer
+        input_tokens:
+          type: integer
+        output_tokens:
+          type: integer
+        images:
+          type: integer
+        videos:
+          type: integer
+        audio:
+          type: integer
+        cost_usd:
+          type: string
+        cost_inr:
+          type: string
+        cost_source:
+          type: string
+        failed_attempts:
+          type: integer
+        failed_cost_usd:
+          type: string
+        failed_cost_inr:
+          type: string
+        date:
+          type: string
+      required:
+      - audio
+      - calls
+      - cost_inr
+      - cost_source
+      - cost_usd
+      - date
+      - failed_attempts
+      - failed_cost_inr
+      - failed_cost_usd
+      - images
+      - input_tokens
+      - output_tokens
+      - videos
+    UsageModelRow:
+      type: object
+      description: The figures every usage row carries. Money is a string, never a
+        float.
+      properties:
+        calls:
+          type: integer
+        input_tokens:
+          type: integer
+        output_tokens:
+          type: integer
+        images:
+          type: integer
+        videos:
+          type: integer
+        audio:
+          type: integer
+        cost_usd:
+          type: string
+        cost_inr:
+          type: string
+        cost_source:
+          type: string
+        failed_attempts:
+          type: integer
+        failed_cost_usd:
+          type: string
+        failed_cost_inr:
+          type: string
+        model:
+          type: string
+      required:
+      - audio
+      - calls
+      - cost_inr
+      - cost_source
+      - cost_usd
+      - failed_attempts
+      - failed_cost_inr
+      - failed_cost_usd
+      - images
+      - input_tokens
+      - model
+      - output_tokens
+      - videos
+    UsageSummary:
+      type: object
+      properties:
+        period_days:
+          type: integer
+        totals:
+          $ref: '#/components/schemas/UsageTotals'
+        by_model:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageModelRow'
+        by_model_truncated:
+          type: boolean
+        by_day:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageDayRow'
+      required:
+      - by_day
+      - by_model
+      - by_model_truncated
+      - period_days
+      - totals
+    UsageTotals:
+      type: object
+      description: The figures every usage row carries. Money is a string, never a
+        float.
+      properties:
+        calls:
+          type: integer
+        input_tokens:
+          type: integer
+        output_tokens:
+          type: integer
+        images:
+          type: integer
+        videos:
+          type: integer
+        audio:
+          type: integer
+        cost_usd:
+          type: string
+        cost_inr:
+          type: string
+        cost_source:
+          type: string
+        failed_attempts:
+          type: integer
+        failed_cost_usd:
+          type: string
+        failed_cost_inr:
+          type: string
+      required:
+      - audio
+      - calls
+      - cost_inr
+      - cost_source
+      - cost_usd
+      - failed_attempts
+      - failed_cost_inr
+      - failed_cost_usd
+      - images
+      - input_tokens
+      - output_tokens
+      - videos
     UsageTracking:
       type: object
       description: Usage metrics for a day

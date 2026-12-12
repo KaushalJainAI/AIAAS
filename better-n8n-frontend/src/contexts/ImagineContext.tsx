@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import { toast } from 'sonner';
-import { imagineApi, type Generation } from '../api/imagine';
+import { imagineApi, isInFlight, type Generation } from '../api/imagine';
 import { useSocket } from '../lib/websocket';
 import { useAuth } from './authState';
 
@@ -36,7 +36,7 @@ export function ImagineProvider({ children }: { children: ReactNode }) {
     try {
       const all = await imagineApi.list();
       const pending = all.filter(
-        (g) => g.status === 'pending' || g.status === 'processing',
+        (g) => isInFlight(g.status),
       );
       setActive(pending);
     } catch {

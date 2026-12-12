@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSocket } from '../lib/websocket';
 import { usePersistedState } from './usePersistedState';
+import { isInFlight } from '../api/imagine';
 import { imagineAgent, type ImagineChatResponse, type ImagineConversation, type ImagineGeneration, type ImagineIntent, type ImagineMessage } from '../api/imagineAgent';
 import { useImagineOptional } from '../contexts/imagineState';
 import { apiErrorMessage } from '../lib/apiError';
@@ -74,7 +75,7 @@ export function useImagineAgent() {
             intent: m.intent ?? undefined,
             requiresHitl: m.requires_hitl,
             generation: m.generation,
-            pending: m.generation?.status === 'pending' || m.generation?.status === 'processing',
+            pending: isInFlight(m.generation?.status),
           }));
           setState((s) => ({
             ...s,
@@ -148,7 +149,7 @@ export function useImagineAgent() {
       imagineAgent
         .getConversation(cid)
         .then((conv) => {
-          const pendingStill = conv.messages?.some((m) => m.generation?.status === 'pending');
+          const pendingStill = conv.messages?.some((m) => isInFlight(m.generation?.status));
           if (!pendingStill) {
             const items: ChatItem[] = (conv.messages || []).map((m: ImagineMessage) => ({
               key: `m-${m.id}`,
@@ -157,7 +158,7 @@ export function useImagineAgent() {
               intent: m.intent ?? undefined,
               requiresHitl: m.requires_hitl,
               generation: m.generation,
-              pending: m.generation?.status === 'pending' || m.generation?.status === 'processing',
+              pending: isInFlight(m.generation?.status),
             }));
             setState((s) => ({ ...s, items }));
           }
@@ -179,7 +180,7 @@ export function useImagineAgent() {
         intent: res.intent_preview,
         requiresHitl: res.requires_hitl,
         generation: res.generation,
-        pending: res.generation?.status === 'pending',
+        pending: isInFlight(res.generation?.status),
       });
       return {
         ...s,
@@ -232,7 +233,7 @@ export function useImagineAgent() {
       intent: m.intent ?? undefined,
       requiresHitl: m.requires_hitl,
       generation: m.generation,
-      pending: m.generation?.status === 'pending',
+      pending: isInFlight(m.generation?.status),
     }));
     setState(s => ({
       ...s,

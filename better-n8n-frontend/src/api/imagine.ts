@@ -11,7 +11,16 @@
 import apiClient from './client';
 
 export type MediaKind = 'image' | 'video' | 'audio';
-export type GenerationStatus = 'pending' | 'processing' | 'completed' | 'failed';
+export type GenerationStatus = 'pending' | 'processing' | 'rendering' | 'completed' | 'failed';
+
+/**
+ * A generation the server is still working on: queued, running, or a video the
+ * provider is still rendering past the fast poll (`rendering`, not a failure).
+ * Anything that polls or shows a spinner asks this rather than comparing strings.
+ */
+export function isInFlight(status: string | null | undefined): boolean {
+  return status === 'pending' || status === 'processing' || status === 'rendering';
+}
 
 /** An inclusive numeric window a model advertises for one dial. */
 export interface Range {

@@ -13,6 +13,12 @@
  */
 
 import apiClient from './client';
+import type { components } from './generated';
+
+/** `GET /api/logs/usage/`: model usage by model and by day, from the contract. */
+export type UsageSummary = components['schemas']['UsageSummary'];
+/** The figures every usage row carries (a model row, a day row, or the totals). */
+export type UsageFigures = components['schemas']['UsageTotals'];
 import type { ChangeSetSummary } from './changes';
 
 // Execution types
@@ -370,6 +376,17 @@ export const logsService = {
    */
   async getCostBreakdown(days: number = 30): Promise<CostBreakdown> {
     const response = await apiClient.get<CostBreakdown>('/logs/insights/costs/', {
+      params: { days },
+    });
+    return response.data;
+  },
+
+  /**
+   * Model usage over the last `days`: calls, tokens, media counts, cost and
+   * failed attempts, by model and by day (`/api/logs/usage/`).
+   */
+  async getUsage(days: number = 30): Promise<UsageSummary> {
+    const response = await apiClient.get<UsageSummary>('/logs/usage/', {
       params: { days },
     });
     return response.data;

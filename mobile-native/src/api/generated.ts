@@ -3296,6 +3296,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/logs/usage/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Model usage and spend, by model and by day (`/api/logs/usage/?days=30`).
+         *
+         *     Read live, not cached: the table is what a person checks after a run, and
+         *     the per-model rows are capped in the query (`queries.USAGE_MODEL_ROWS`).
+         */
+        get: operations["api_logs_usage_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp/servers/": {
         parameters: {
             query?: never;
@@ -6273,11 +6295,12 @@ export interface components {
         /**
          * @description * `pending` - Pending
          *     * `processing` - Processing
+         *     * `rendering` - Still rendering
          *     * `completed` - Completed
          *     * `failed` - Failed
          * @enum {string}
          */
-        GenerationStatusEnum: "pending" | "processing" | "completed" | "failed";
+        GenerationStatusEnum: "pending" | "processing" | "rendering" | "completed" | "failed";
         /**
          * @description * `image` - Image
          *     * `video` - Video
@@ -7527,6 +7550,60 @@ export interface components {
             starts_at?: string | null;
             /** Format: date-time */
             ends_at?: string | null;
+        };
+        /** @description The figures every usage row carries. Money is a string, never a float. */
+        UsageDayRow: {
+            calls: number;
+            input_tokens: number;
+            output_tokens: number;
+            images: number;
+            videos: number;
+            audio: number;
+            cost_usd: string;
+            cost_inr: string;
+            cost_source: string;
+            failed_attempts: number;
+            failed_cost_usd: string;
+            failed_cost_inr: string;
+            date: string;
+        };
+        /** @description The figures every usage row carries. Money is a string, never a float. */
+        UsageModelRow: {
+            calls: number;
+            input_tokens: number;
+            output_tokens: number;
+            images: number;
+            videos: number;
+            audio: number;
+            cost_usd: string;
+            cost_inr: string;
+            cost_source: string;
+            failed_attempts: number;
+            failed_cost_usd: string;
+            failed_cost_inr: string;
+            model: string;
+        };
+        UsageSummary: {
+            period_days: number;
+            totals: components["schemas"]["UsageTotals"];
+            by_model: components["schemas"]["UsageModelRow"][];
+            by_model_truncated: boolean;
+            by_day: components["schemas"]["UsageDayRow"][];
+        };
+        /** @description The figures every usage row carries. Money is a string, never a float. */
+        UsageTotals: {
+            calls: number;
+            input_tokens: number;
+            output_tokens: number;
+            images: number;
+            videos: number;
+            audio: number;
+            cost_usd: string;
+            cost_inr: string;
+            cost_source: string;
+            failed_attempts: number;
+            failed_cost_usd: string;
+            failed_cost_inr: string;
         };
         /** @description Usage metrics for a day */
         UsageTracking: {
@@ -12610,6 +12687,25 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    api_logs_usage_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageSummary"];
                 };
             };
         };
