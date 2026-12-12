@@ -39,6 +39,14 @@ from django.db import models
 from django.utils.text import slugify
 
 
+def default_sweep_ceiling() -> int:
+    """The ceiling a new suite starts with (`EVAL_SWEEP_DEFAULT_MAX_RUPEES`).
+
+    A module-level function so migrations can refer to it by name, and read
+    at call time so a settings override in a test takes effect."""
+    return int(getattr(settings, 'EVAL_SWEEP_DEFAULT_MAX_RUPEES', 200))
+
+
 class EvalSuite(models.Model):
     """A named set of cases, and the policy for who checks the checker."""
 
@@ -108,12 +116,14 @@ class EvalSuite(models.Model):
         default=2, validators=[MinValueValidator(1)],
         help_text='Cases run in parallel. Capped by EVAL_MAX_CONCURRENCY.',
     )
-    #: Sweep cost ceiling in rupees (null = unlimited). Checked in
-    #: `runner._run_case` after acquiring the semaphore: a benchmark must never
+    #: Sweep cost ceiling in rupees. Checked before each case starts and again
+    #: while a case runs (`runner.SweepSpendGuard`): a benchmark must never
     #: exhaust a user's real agent budget, so eval spend is excluded from the
-    #: agent spend cap and bounded here instead.
+    #: agent spend cap and bounded here instead. A new suite starts at
+    #: `EVAL_SWEEP_DEFAULT_MAX_RUPEES`; null is unlimited, and only an explicit
+    #: choice makes it so.
     max_cost_rupees = models.PositiveIntegerField(
-        null=True, blank=True,
+        null=True, blank=True, default=default_sweep_ceiling,
         help_text='Sweep cost ceiling in rupees (agent + judge). Null = unlimited.',
     )
 

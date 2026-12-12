@@ -60,6 +60,8 @@ async def respond_to_hitl(request, request_id: str):
     """
     from django.utils import timezone
 
+    from agents.agent.spend_cap import SpendCapRefused, is_spend_cap_call
+
     hitl_request = await HITLRequest.objects.filter(
         request_id=request_id,
         user=request.user,
@@ -119,7 +121,23 @@ async def respond_to_hitl(request, request_id: str):
         if resumable:
             from chat.turn.agent import ApprovalRefused, approve_tool_call, reject_tool_call
 
-            if resolution == 'approved':
+            if resolution == 'approved' and is_spend_cap_call(call_id):
+                # A run paused at its spend cap: "approve" means raise the cap.
+                # Its own answer (a number or unlimited), defaulting to the
+                # cap the pause offered. Refused values leave the row pending.
+                from agents.agent.spend_cap import SUGGESTED, decide, parse_cap
+
+                has_value = 'value' in request.data or 'response' in request.data
+                try:
+                    await decide(
+                        agent, request.user, thread_id=thread_id, call_id=call_id,
+                        approve=True,
+                        new_cap=parse_cap(value) if has_value else SUGGESTED,
+                    )
+                except SpendCapRefused as exc:
+                    await _unclaim()
+                    return Response({'error': str(exc)}, status=400)
+            elif resolution == 'approved':
                 try:
                     await approve_tool_call(
                         thread_id, call_id,

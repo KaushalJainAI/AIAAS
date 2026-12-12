@@ -1011,13 +1011,26 @@ export default function AgentBuilder() {
     </Knob>
   );
 
+  // null is unlimited; 0 is a real cap (no spend at all). The number box is
+  // greyed out while unlimited, and unticking brings back the last sensible
+  // default rather than 0, which would stop the agent dead.
+  const unlimitedSpend = cfg.spendCapRupees === null;
   const spendCapKnob = (
-    <Knob path="spendCapRupees" label="Spend cap" hint="per month">
-      <div className="flex items-center gap-2">
-        <span className="text-sm text-muted-foreground">₹</span>
-        <input type="number" min={0} step={50} value={cfg.spendCapRupees}
-          onChange={(e) => set('spendCapRupees', Number(e.target.value))}
-          className="w-full h-11 md:h-9 px-2 rounded-md border border-input bg-background text-sm" />
+    <Knob path="spendCapRupees" label="Spend cap"
+      hint={unlimitedSpend ? 'unlimited' : 'per month'}>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex items-center gap-2">
+          <span className="text-sm text-muted-foreground">₹</span>
+          <input type="number" min={0} step={50} disabled={unlimitedSpend}
+            value={cfg.spendCapRupees ?? ''}
+            onChange={(e) => set('spendCapRupees', Math.max(0, Number(e.target.value) || 0))}
+            className="w-full h-11 md:h-9 px-2 rounded-md border border-input bg-background text-sm disabled:opacity-50" />
+        </div>
+        <label className="flex items-center gap-2 text-sm cursor-pointer">
+          <input type="checkbox" checked={unlimitedSpend}
+            onChange={(e) => set('spendCapRupees', e.target.checked ? null : 500)} />
+          Unlimited
+        </label>
       </div>
     </Knob>
   );

@@ -469,6 +469,7 @@ CONTEXT_SUMMARY_PROVIDER=nvidia     # Provider for the context fold (platform ke
 CONTEXT_SUMMARY_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b  # Agent's summaryModel overrides
 EVAL_JUDGE_PROVIDER=openrouter      # Default provider for the llm_judge grader
 EVAL_JUDGE_MODEL=meta/muse-spark-1.3-contributor  # Judge for llm_judge; see "Model IDs" below
+EVAL_SWEEP_DEFAULT_MAX_RUPEES=200  # Cost ceiling a new eval suite starts with (agent + judge); a suite set to null is unlimited (eval/models.py)
 AUTO_REVIEWER_PROVIDER=openrouter   # Chat `auto` judge; must be fast + non-reasoning
 AUTO_REVIEWER_MODEL=meta-llama/llama-4-scout  # Blank = the chat's own model
 AUTO_REVIEWER_TIMEOUT_S=3           # Over this, the call asks

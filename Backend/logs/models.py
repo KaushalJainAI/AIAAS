@@ -316,6 +316,11 @@ class ExecutionLog(models.Model):
     #: a zero that means "free" and a zero that means "unknown" must never
     #: render alike. See `llm/pricing.py`.
     cost_source = models.CharField(max_length=12, blank=True, default='')
+    #: Rupees of this run's non-token spend that the ledger write refused twice
+    #: (`logs/costs.py::record`). Parked here so the spend cap still sees it:
+    #: a failed write must never make spend look smaller than it was. Logged
+    #: at ERROR when it happens; nothing else reads it except `agents/spend.py`.
+    unrecorded_rupees = models.IntegerField(default=0, validators=[MinValueValidator(0)])
 
     supervision_level = models.CharField(
         max_length=20, blank=True, help_text='Level of supervision used for this run'
@@ -693,6 +698,12 @@ class CostEntry(models.Model):
     #: False only when a provider reported the charge. True means our estimate,
     #: which still counts — an unpriced call must never read as free.
     estimated = models.BooleanField(default=True)
+    #: `failed` is a provider charge for an attempt that then did not produce
+    #: its result (billed, then the bytes would not decode or save). It still
+    #: counts toward the cap, and it is never the rolled-up kind, so the
+    #: exclusion for rolled kinds does not apply to it (`agents/spend.py`).
+    STATUS_CHOICES = [('ok', 'Charged'), ('failed', 'Billed, then failed')]
+    status = models.CharField(max_length=8, choices=STATUS_CHOICES, default='ok')
     source = models.CharField(
         max_length=100, blank=True, default='',
         help_text='Tool or provider that produced the charge, e.g. generate_image',

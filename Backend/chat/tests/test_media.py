@@ -145,3 +145,63 @@ class ImageCostReachesTheBillTests(TestCase):
             )
         _roll_up_cost(log)
         self.assertEqual(log.cost_usd, Decimal('0.08'))
+
+
+class _BrokenImageService:
+    """Answers as the provider does, but the image it points at cannot be read."""
+
+    def __init__(self, cost=0.02, error=None):
+        self.cost = cost
+        self.error = error
+
+    def generate_image(self, prompt, model, config):
+        if self.error:
+            return {'error': self.error, 'cost': self.cost}
+        return {'url': '', 'urls': [], 'cost': self.cost}
+
+
+class BilledFailureTests(TestCase):
+    """O5: a generation the provider billed is recorded even when the picture
+    then fails, and the model is told not to make the call again."""
+
+    def setUp(self):
+        cache.clear()
+        self._media = tempfile.mkdtemp()
+        self._override = override_settings(MEDIA_ROOT=self._media)
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+        self.addCleanup(shutil.rmtree, self._media, True)
+        self.user = User.objects.create_user('billed', 'billed@example.com', 'pw')
+        self.scope = vfs.chat_scope(self.user)
+
+    def call(self, service):
+        ctx = {'user_id': self.user.id, 'file_scope': self.scope}
+        with mock.patch('imagine.services.openrouter.OpenRouterService.for_user',
+                        return_value=service), \
+             mock.patch('imagine.services.capabilities.capabilities_for', return_value=CAPS):
+            return json.loads(async_to_sync(execute_tool)('generate_image', {'prompt': 'x'}, ctx))
+
+    def test_a_billed_image_that_cannot_be_saved_is_recorded_and_not_retried(self):
+        from logs.models import CostEntry
+
+        out = self.call(_BrokenImageService(cost=0.02))
+        self.assertIn('generated and billed but could not be saved', out['error'])
+        self.assertIn('Do not retry automatically; tell the user.', out['error'])
+        self.assertNotIn('simpler prompt', out['error'])
+        row = CostEntry.objects.get(user=self.user, kind='image')
+        self.assertEqual(row.status, 'failed')
+        self.assertGreater(row.amount_inr, 0)
+
+    def test_a_provider_error_with_no_charge_records_nothing(self):
+        from logs.models import CostEntry
+
+        out = self.call(_BrokenImageService(cost=None, error='rate limited'))
+        self.assertIn('could not be generated', out['error'])
+        self.assertFalse(CostEntry.objects.filter(user=self.user).exists())
+
+    def test_a_successful_image_is_recorded_as_charged(self):
+        from logs.models import CostEntry
+
+        out = json.loads(json.dumps(self.call(_FakeService())))
+        self.assertNotIn('error', out)
+        self.assertEqual(CostEntry.objects.get(user=self.user).status, 'ok')

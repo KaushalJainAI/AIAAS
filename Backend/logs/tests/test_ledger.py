@@ -130,3 +130,68 @@ class ImageLedgerMoveTests(TestCase):
         self.assertEqual(row.source, 'generate_image:img-1')
         self.assertFalse(row.estimated)
         self.assertGreater(row.amount_inr, 0)
+
+
+class FailedLedgerWriteTests(TestCase):
+    """T7: a ledger write that fails is retried once, then parked on the run
+    so the spend cap still counts it. The write itself is what is made to
+    raise; the cap is read through its real path."""
+
+    def setUp(self):
+        self.user = User.objects.create_user('failing', 'failing@example.com', 'pw')
+        self.agent = SubAgent.objects.create(user=self.user, name='Ledger cap',
+                                             guardrails={'spendCapRupees': 100})
+        self.run = ExecutionLog.objects.create(subagent=self.agent, user=self.user,
+                                               status='running')
+
+    def test_a_write_that_fails_once_is_retried_and_lands(self):
+        from logs import costs
+
+        real = costs._write
+        calls = []
+
+        def flaky(kwargs, dedupe_key):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError('connection dropped')
+            return real(kwargs, dedupe_key)
+
+        with mock.patch('logs.costs._write', side_effect=flaky):
+            entry = record(user=self.user, kind='sms', amount_inr=7, execution=self.run)
+        self.assertIsNotNone(entry)
+        self.assertEqual(len(calls), 2)
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.unrecorded_rupees, 0)
+
+    def test_a_write_that_fails_twice_is_parked_on_the_run_and_logged(self):
+        from agents.spend import run_rupees
+
+        with mock.patch('logs.costs._write', side_effect=RuntimeError('db gone')) as write, \
+             self.assertLogs('logs.costs', level='ERROR') as logged:
+            entry = record(user=self.user, kind='sms', amount_inr=40, execution=self.run)
+
+        self.assertIsNone(entry)
+        self.assertEqual(write.call_count, 2)
+        self.assertEqual(CostEntry.objects.count(), 0)
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.unrecorded_rupees, 40)
+        self.assertTrue(any('₹40' in line for line in logged.output))
+        self.assertEqual(run_rupees(self.run.pk), 40)
+
+    def test_a_parked_amount_makes_the_cap_refuse_the_next_run(self):
+        from agents.agent.runtime import AgentRunRefused, check_guardrails
+
+        with mock.patch('logs.costs._write', side_effect=RuntimeError('db gone')), \
+             self.assertLogs('logs.costs', level='ERROR'):
+            record(user=self.user, kind='sms', amount_inr=100, execution=self.run)
+        self.run.status = 'completed'
+        self.run.save(update_fields=['status'])
+
+        with self.assertRaises(AgentRunRefused):
+            async_to_sync(check_guardrails)(self.agent, self.user, caller='trigger')
+
+    def test_a_failed_write_with_no_run_is_logged_and_not_counted_to_any_agent(self):
+        with mock.patch('logs.costs._write', side_effect=RuntimeError('db gone')), \
+             self.assertLogs('logs.costs', level='ERROR') as logged:
+            self.assertIsNone(record(user=self.user, kind='sms', amount_inr=9))
+        self.assertTrue(any('NOT recorded' in line for line in logged.output))

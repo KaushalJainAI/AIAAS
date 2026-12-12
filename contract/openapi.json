@@ -8333,6 +8333,7 @@ components:
         spendCapRupees:
           type: integer
           minimum: 0
+          nullable: true
           default: 500
         maxRunSeconds:
           type: integer
@@ -8655,6 +8656,7 @@ components:
         spendCapRupees:
           type: integer
           minimum: 0
+          nullable: true
           default: 500
         maxRunSeconds:
           type: integer
@@ -11374,6 +11376,7 @@ components:
         spendCapRupees:
           type: integer
           minimum: 0
+          nullable: true
           default: 500
         maxRunSeconds:
           type: integer

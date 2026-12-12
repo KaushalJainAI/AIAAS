@@ -412,6 +412,14 @@ class TurnContext:
     #: the workers they start, so a worker of a watched chat is watched too.
     attended: bool | None = None
 
+    #: Asked before every model call whether the run is still under its spend
+    #: cap: an object with `async check() -> SpendCapHit | None`, the hit
+    #: carrying `ask`/`stop` sentences, and a `pausable` flag (a person is
+    #: watching, so the run may pause and ask; otherwise it stops). None (chat,
+    #: and any caller with no cap) means no check. Built by
+    #: `agents/agent/runtime.py::run_agent`; see `agents/spend.py::AgentSpendGuard`.
+    spend_guard: Any = None
+
     #: The organisation this conversation belongs to (`ChatSession.org`), or
     #: None for a personal chat. An agent run carries the org of the chat that
     #: started it (`runtime._remember_org`), re-checked against live
@@ -1188,10 +1196,64 @@ def iteration_effort(base: str | None, iteration: int, *, at_limit: bool) -> str
     return LADDER[max(0, rank - 1)]
 
 
+#: Metadata key a run's graph writes when it stops at its spend cap. Read by
+#: `agents/agent/runtime.py::run_agent`, which closes the run as failed.
+SPEND_STOP_KEY = "spend_stop"
+#: The call id a spend-cap pause is filed under (`spend-cap:<model turn>`). The
+#: Inbox row and the approve/reject calls are keyed on it, as on a tool call.
+SPEND_CAP_CALL = "spend-cap"
+#: The tool name the pause is shown under. Not a real tool: nothing dispatches it.
+SPEND_CAP_TOOL = "spend_cap"
+
+
+async def _spend_gate(turn: TurnContext, state: AgentState, iteration: int) -> dict[str, Any] | None:
+    """Before a model call: is the run still under its spend cap?
+
+    None when it is, or has no cap: the model is called. Otherwise the run either
+    pauses for a person to raise the cap (watched), or stops (nobody is there to
+    be asked, or the person already said no). Checked before the model is called
+    rather than after, for the reason the guardrail is: money spent is not
+    returned by a later check.
+    """
+    hit = await turn.spend_guard.check()
+    if hit is None:
+        return None
+    meta = dict(state.get("metadata") or {})
+    call_id = f"{SPEND_CAP_CALL}:{iteration}"
+    rejected = call_id in (meta.get("rejected_tool_calls") or {})
+    if rejected or not turn.spend_guard.pausable:
+        # Stopped: `provider_error` ends the graph at once (`_next_step`), and
+        # `run_agent` reads the metadata key before it reads the error.
+        return {
+            "messages": [AIMessage(content=hit.stop)],
+            "provider_error": hit.stop,
+            "metadata": {**meta, SPEND_STOP_KEY: hit.stop},
+        }
+    logger.info("[Agent] Pausing: spend cap %s reached on thread %s",
+                hit.cap, turn.session_id)
+    # The same stop an approval makes, with a different frame: the run's
+    # observer files it as an approval row in the Inbox (`agents/agent/stream.py`),
+    # answered by raising the cap or by rejecting (`agents/agent/spend_cap.py`).
+    await turn.sink(Event.ASK_PERMISSION, {
+        "tool": SPEND_CAP_TOOL, "call_id": call_id, "args": {},
+        "kind": "spend_cap",
+        "detail": {
+            "title": "Raise the spend cap?", "sentence": hit.ask,
+            "spent": hit.spent, "cap": hit.cap, "suggested": hit.suggested,
+        },
+    })
+    interrupt(f"Spend cap reached ({call_id})")
+    return None  # unreachable: `interrupt` raises until the run is resumed
+
+
 async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     """One model turn: answer, or ask for tools."""
     turn = _context(config)
     iteration = _turn_number(state["messages"])
+    if turn.spend_guard is not None:
+        stopped = await _spend_gate(turn, state, iteration)
+        if stopped is not None:
+            return stopped
     # Two ways to reach the last pass, one mechanism. Running out of *steps* and
     # running out of *time* both mean "answer now with what you have", and both
     # are served by withholding tools below — a run stopped any other way has
