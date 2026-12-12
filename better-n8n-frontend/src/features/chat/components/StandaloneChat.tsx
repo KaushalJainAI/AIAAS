@@ -100,6 +100,7 @@ import { appendTranscript } from '@/lib/voice';
 import { useVoiceInput, voiceInputSupported } from '@/hooks/useVoiceInput';
 import { VoiceInputButton } from './VoiceInputButton';
 import { isChatMode, nextChatMode, toChatMode, type ChatMode } from '../lib/chatMode';
+import { clearOnAccepted } from '../lib/cardAnswer';
 import CommandPalette from './CommandPalette';
 import CommandCard from './CommandCard';
 import { useCommands } from '../hooks/useCommands';
@@ -1096,13 +1097,14 @@ export default function StandaloneChat() {
     if (!conversationId || !pendingToolCall) return;
 
     dismissNudges();
-    clearPendingToolCall();
     setIsLoading(true);
 
     // Same background-run treatment as a normal send: approving a tool starts
-    // another streamed turn, and it must survive leaving the page too.
+    // another streamed turn, and it must survive leaving the page too. The card
+    // stays up until the server has taken the approval, so a failed send keeps it.
     startChatRun(
       conversationId,
+      clearOnAccepted(
       (onEvent, signal) =>
         chatService.sendMessageStream(
           conversationId,
@@ -1122,6 +1124,8 @@ export default function StandaloneChat() {
             editedArguments: edited,
           },
         ),
+        clearPendingToolCall,
+      ),
       { intent: activeIntent },
     );
   };
@@ -1143,11 +1147,11 @@ export default function StandaloneChat() {
     dismissNudges();
     if (!conversationId || !pendingToolCall) return;
 
-    clearPendingToolCall();
     setIsLoading(true);
 
     startChatRun(
       conversationId,
+      clearOnAccepted(
       (onEvent, signal) =>
         chatService.sendMessageStream(
           conversationId,
@@ -1163,6 +1167,8 @@ export default function StandaloneChat() {
           effortToSend,
           { rejectToolCall: callId },
         ),
+        clearPendingToolCall,
+      ),
       { intent: activeIntent },
     );
   };
@@ -1177,16 +1183,18 @@ export default function StandaloneChat() {
     dismissNudges();
     const callId = pendingQuestion?.call_id;
     if (!conversationId || !callId) return;
-    clearPendingQuestion();
     setIsLoading(true);
     startChatRun(
       conversationId,
-      (onEvent, signal) =>
-        chatService.sendMessageStream(
-          conversationId, 'Answer', activeIntent, onEvent, undefined, signal,
-          llmProvider, llmModel, undefined, undefined, effortToSend,
-          { answerToolCall: callId, answer },
-        ),
+      clearOnAccepted(
+        (onEvent, signal) =>
+          chatService.sendMessageStream(
+            conversationId, 'Answer', activeIntent, onEvent, undefined, signal,
+            llmProvider, llmModel, undefined, undefined, effortToSend,
+            { answerToolCall: callId, answer },
+          ),
+        clearPendingQuestion,
+      ),
       { intent: activeIntent },
     );
   };
@@ -1196,16 +1204,18 @@ export default function StandaloneChat() {
     dismissNudges();
     const callId = pendingQuestion?.call_id;
     if (!conversationId || !callId) return;
-    clearPendingQuestion();
     setIsLoading(true);
     startChatRun(
       conversationId,
-      (onEvent, signal) =>
-        chatService.sendMessageStream(
-          conversationId, 'Skip', activeIntent, onEvent, undefined, signal,
-          llmProvider, llmModel, undefined, undefined, effortToSend,
-          { rejectToolCall: callId, rejectReason: 'skipped' },
-        ),
+      clearOnAccepted(
+        (onEvent, signal) =>
+          chatService.sendMessageStream(
+            conversationId, 'Skip', activeIntent, onEvent, undefined, signal,
+            llmProvider, llmModel, undefined, undefined, effortToSend,
+            { rejectToolCall: callId, rejectReason: 'skipped' },
+          ),
+        clearPendingQuestion,
+      ),
       { intent: activeIntent },
     );
   };

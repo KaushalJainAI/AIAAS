@@ -8,7 +8,7 @@
  * `response.ok` check, so a 500 surfaced as an empty stream instead of an error.
  */
 
-import { API_URL, tokenManager } from './client';
+import { API_URL, endSession, isAuthFailure, refreshAccessToken, tokenManager } from './client';
 
 export interface SseEvent {
   type: string;
@@ -76,17 +76,34 @@ export async function streamSse({
   signal,
   authenticated = true,
 }: StreamRequest): Promise<void> {
-  const token = authenticated ? tokenManager.getAccessToken() : null;
+  const post = (token: string | null) =>
+    fetch(`${API_URL}${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
 
-  const response = await fetch(`${API_URL}${path}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify(body),
-    signal,
-  });
+  let response = await post(authenticated ? tokenManager.getAccessToken() : null);
+
+  // An expired access token is not the end of the answer. The server refuses
+  // a 401 before it reads the body, so refreshing and sending once more cannot
+  // send the message twice. A refused refresh ends the session, as it does for
+  // a plain API call.
+  if (response.status === 401 && authenticated && tokenManager.getRefreshToken()) {
+    try {
+      response = await post(await refreshAccessToken());
+    } catch (refreshError) {
+      if (isAuthFailure(refreshError)) {
+        endSession();
+        throw new StreamRequestError('Stream request failed: 401', 401);
+      }
+      throw refreshError;
+    }
+  }
 
   if (!response.ok) {
     let errorMessage = `Stream request failed: ${response.status}`;

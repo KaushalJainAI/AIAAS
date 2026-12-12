@@ -33,6 +33,8 @@ import { useRecentPagesTracker } from './hooks/useRecentPages';
 import { ShortcutsHelpHost } from './components/layout/ShortcutsHelp';
 import { useDocumentHead } from './hooks/useDocumentHead';
 import { withNext } from './lib/nextPath';
+import { tokenManager } from './api/client';
+import { Button } from './components/ui/Button';
 
 // Route-level code splitting.
 //
@@ -81,8 +83,21 @@ const NotFound = lazyPage(() => import('./pages/NotFound'));
 const CommandMenu = lazy(() => import('./components/command/CommandMenu'));
 
 // Protected route wrapper
+/**
+ * The tokens are still stored but the profile could not be read: the server
+ * was unreachable, not refusing us. Offer a retry rather than signing out.
+ */
+function SessionUnreachable({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-background px-6 text-center">
+      <p className="text-muted-foreground">We could not reach the server to check your session.</p>
+      <Button variant="secondary" onClick={onRetry}>Try again</Button>
+    </div>
+  );
+}
+
 function ProtectedRoute({ children }: { children?: React.ReactNode }) {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, refreshUser } = useAuth();
   const { pathname, search, hash } = useLocation();
 
   if (isLoading) {
@@ -90,6 +105,9 @@ function ProtectedRoute({ children }: { children?: React.ReactNode }) {
   }
 
   if (!isAuthenticated) {
+    if (tokenManager.isAuthenticated()) {
+      return <SessionUnreachable onRetry={() => void refreshUser()} />;
+    }
     // Sign-in brings the visitor back to the page they asked for (`?next=`),
     // not to chat. The login screens read it through safeNext.
     return <Navigate to={withNext('/login', `${pathname}${search}${hash}`)} replace />;
