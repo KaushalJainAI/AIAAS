@@ -298,3 +298,17 @@ cap only bounds the worst case. Tests: `chat/tests/test_image_injection_check.py
 Build phases 1 and 2 first; they need no decision. Phase 3 needed the user to
 approve the vision model and its per-image cost; the model is the one in the
 table above, and the labelled measurement run is still to be approved.
+
+## Taint is sticky for the turn (gap C11, built 2026-12-12)
+
+Not one of the two gaps above, but the same mechanism. The taint used to be
+recomputed on every batch from the tool results still in the transcript, so
+curation folding a poisoned result out of it also lifted the taint, and the
+turn regained full `auto` autonomy. The taint is now a list in graph state
+(`AgentState.taint`, first seen first) that only grows. `tools_node` records
+what each batch's results taint right after they are produced, before
+`curate_node` can compact them, and `_tool_context` reads the list before the
+transcript. `tainted_by` is the first source, so it never changes once set. A
+resume keeps the checkpoint's list; a new turn starts it empty. A worker still
+inherits the lead's `tainted_by`. Tests: `chat/tests/test_taint_sticky.py`.
+DESIGN_HISTORY H-2XX.

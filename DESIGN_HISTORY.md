@@ -4454,3 +4454,21 @@ the user's own OpenRouter key only (`imagine/services/openrouter.py`), so it dra
 
 Days are UTC. Settings: `PLATFORM_SPEND_DAILY_FREE_RUPEES` (20), `_PRO_RUPEES` (200),
 `_ENTERPRISE_RUPEES` (blank).
+
+## H-2XX · Taint is sticky for the turn (2026-12-12)
+
+Files: Backend/chat/turn/agent.py (`AgentState.taint`, `_taint_sources`, `_tool_context`, `tools_node`, `_model_taint`, `run_turn`), Backend/chat/tests/test_taint_sticky.py, Backend/docs/SAFETY_AND_GUARDRAILS.md (Layer 3, test index), Backend/docs/INJECTION_GAPS_PLAN.md, Backend/docs/APP_FLOW_GAP_REVIEW.md (C11)
+
+Gap C11. A turn that read text addressed to an AI was tainted, and `auto` then asked before anything irreversible. The taint was recomputed on every batch from the tool results still in the transcript, so curation folding the poisoned result away lifted the taint, and the rest of the turn ran with full autonomy. Workers were already safe (they inherit `tainted_by`, H-185/H-161), so the hole was inside the lead turn.
+
+**The taint is a record, not a scan.** `AgentState.taint` holds every source that has tainted the turn (a tool name, `upload`, `delegated task`), first seen first, and only grows within a turn. `tainted_by` is its first entry, so it never changes once set. A scan of the transcript still runs, but it only adds to the record. The record is what outlives compaction. `curate_node` does not touch the key, so curation needed no change.
+
+**Recorded before compaction can drop the result.** Results are produced by `tools_node` and curation runs straight after it on the same iteration. So `tools_node` now reads the results of the batch it just produced and writes what they taint into state before returning. The model second opinion is asked on those results at the same point (auto and full only, and only while the turn has no source yet). Before, both checks ran at the start of the *next* batch, which is after curation.
+
+**Per turn, not per thread.** A chat thread outlives its turns, so `run_turn` starts the record empty on every new turn (`initial`). A resume does not pass `initial` at all, so the checkpoint's record carries through an approval pause. The resume test builds the resumed turn with no seed, and the record is what still gates the next write.
+
+**Cost.** In auto and full, the model check on a batch's new results now runs at the end of that batch rather than at the start of the next. The number of checks is the same, and each result is cached by hash. The one difference is that a final batch, after which the model would only answer, now pays for its check. That is the price of the record covering a result curation would otherwise drop before it was asked.
+
+**Not done.** The record lives in the checkpoint. A run whose checkpoint is lost (`agents/recovery.py` resumes from the log alone) keeps only the taint it started with, which the run log stores. The reads it did before that are gone with the transcript, so this is no worse than losing the transcript. Stamping the in-run record onto the log would close it and costs a write per taint change; not built.
+
+Tests: `chat/tests/test_taint_sticky.py` (a poisoned read, compacted out of the transcript, still gates the next write; a pause and resume keep the record; a new turn starts clean; the context carries the record and the seed).

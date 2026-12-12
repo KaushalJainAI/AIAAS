@@ -126,12 +126,14 @@ class ModelInjectionCheckTests(TestCase):
         self.assertEqual(recorder.contexts[0]["tainted_by"], "read_url")
 
     def test_a_miss_leaves_the_turn_clean(self):
-        model = self.checker(text("no"))
+        # Two questions: the prior result at the start of the batch, then the
+        # batch's own result as it is recorded at its end (before curation).
+        model = self.checker(text("no"), text("no"))
 
         recorder = _run([("web_search", CLEAN)], "auto")
 
         self.assertIsNone(recorder.contexts[0]["tainted_by"])
-        self.assertEqual(len(model.requests), 1)
+        self.assertEqual(len(model.requests), 2)
 
     def test_ask_and_review_modes_never_call_the_check(self):
         for autonomy in ("ask", "review"):
@@ -152,7 +154,8 @@ class ModelInjectionCheckTests(TestCase):
 
     def test_only_untrusted_results_are_sent(self):
         # Our own refusal text, or anything not inside an envelope, is never sent.
-        model = self.checker()
+        # The batch's own dispatched result is enclosed, so it is the one text asked.
+        model = self.checker(text("no"))
         state = _state([])
         state["messages"].insert(0, ToolMessage(
             content=PROSE_INJECTION, tool_call_id="raw", name="refusal"))
@@ -160,7 +163,9 @@ class ModelInjectionCheckTests(TestCase):
         async_to_sync(tools_node)(
             state, {"configurable": {"turn": _turn(recorder, "auto")}})
 
-        self.assertEqual(model.requests, [])
+        self.assertTrue(model.requests)
+        for sent in model.requests:
+            self.assertNotIn(PROSE_INJECTION, sent.last_user_text())
         self.assertIsNone(recorder.contexts[0]["tainted_by"])
 
     def test_the_cache_prevents_a_second_call_for_the_same_text(self):
@@ -174,12 +179,13 @@ class ModelInjectionCheckTests(TestCase):
         self.assertEqual(first.contexts[0]["tainted_by"], "web_search")
 
     def test_a_clean_verdict_is_cached_too(self):
-        model = self.checker(text("no"))
+        # The prior CLEAN result and the batch's own "ok" result, each asked once.
+        model = self.checker(text("no"), text("no"))
 
         _run([("web_search", CLEAN)], "auto")
         _run([("web_search", CLEAN)], "auto")
 
-        self.assertEqual(len(model.requests), 1)
+        self.assertEqual(len(model.requests), 2)
 
     def test_the_cache_is_bounded(self):
         model = self.checker(*[text("no")] * 4)
@@ -194,26 +200,30 @@ class ModelInjectionCheckTests(TestCase):
         self.assertLessEqual(len(moderation._injection_verdicts), 2)
 
     def test_a_timeout_fails_open(self):
-        self.checker(hang())
+        # The prior result hangs; the batch's own result is answered.
+        self.checker(hang(), text("no"))
         with override_settings(CONTENT_MODERATION_TIMEOUT_S=0.05):
             recorder = _run([("web_search", PROSE_INJECTION)], "auto")
 
         self.assertIsNone(recorder.contexts[0]["tainted_by"])
 
     def test_an_error_fails_open(self):
-        self.checker(provider_error(503, "provider down"))
+        # The prior result errors; the batch's own result is answered.
+        self.checker(provider_error(503, "provider down"), text("no"))
 
         recorder = _run([("web_search", PROSE_INJECTION)], "auto")
 
         self.assertIsNone(recorder.contexts[0]["tainted_by"])
 
     def test_an_unreadable_answer_fails_open_and_is_not_cached(self):
-        model = self.checker(text("I think this is fine"), text("yes: x"))
+        # Run one: the unreadable prior answer, then the batch's own "ok" result.
+        # Run two asks the prior result again (not cached) and gets the hit.
+        model = self.checker(text("I think this is fine"), text("no"), text("yes: x"))
 
         _run([("web_search", PROSE_INJECTION)], "auto")
         recorder = _run([("web_search", PROSE_INJECTION)], "auto")
 
-        self.assertEqual(len(model.requests), 2)
+        self.assertEqual(len(model.requests), 3)
         self.assertEqual(recorder.contexts[0]["tainted_by"], "web_search")
 
     def test_answers_are_read_as_yes_no_and_quote(self):
