@@ -145,6 +145,10 @@ class InboundMessage(models.Model):
     thread_id = models.CharField(max_length=255, blank=True, default='')
     body = models.TextField(blank=True)
     raw = models.JSONField(default=dict, blank=True)
+    #: The provider's id for this message (Slack `event_id`, Telegram
+    #: `update_id`, WhatsApp/SMS message ids). A provider retry or replay
+    #: carries the same id, so the unique constraint below stores it once (T5).
+    provider_id = models.CharField(max_length=255, blank=True, default='')
     received_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -152,6 +156,13 @@ class InboundMessage(models.Model):
         indexes = [
             models.Index(fields=['user', 'channel', '-received_at']),
             models.Index(fields=['account', '-received_at']),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['account', 'channel', 'provider_id'],
+                condition=models.Q(provider_id__gt=''),
+                name='uniq_inbound_provider_message',
+            ),
         ]
 
     def __str__(self):
