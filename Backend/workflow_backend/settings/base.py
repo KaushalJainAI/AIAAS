@@ -1083,6 +1083,10 @@ VIDEO_MAX_RENDER_MINUTES = int(os.environ.get('VIDEO_MAX_RENDER_MINUTES', '120')
 # from an agent failure. It is a reasoning model: see `JUDGE_MAX_TOKENS`.
 EVAL_JUDGE_PROVIDER = os.environ.get('EVAL_JUDGE_PROVIDER', 'openrouter')
 EVAL_JUDGE_MODEL = os.environ.get('EVAL_JUDGE_MODEL', 'meta/muse-spark-1.3-contributor')
+# Cost ceiling, in rupees, a new eval suite starts with (agent + judge spend in
+# one sweep). A suite's own value can be set to null to mean unlimited, which
+# is an explicit choice, never the default (`eval/models.py`).
+EVAL_SWEEP_DEFAULT_MAX_RUPEES = int(os.environ.get('EVAL_SWEEP_DEFAULT_MAX_RUPEES', '200'))
 
 
 # ==================== Auto-mode reviewer ====================

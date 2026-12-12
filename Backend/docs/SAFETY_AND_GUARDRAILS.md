@@ -93,7 +93,7 @@ configures tool by tool.
 
 | Control | Code |
 |---|---|
-| Spend cap per agent, enforced on the recorded number | `agents/spend.py`, `check_guardrails` |
+| Spend cap per agent (`null` = unlimited, `0` = no spend), enforced on the recorded number before the run and again before every model call; a watched run pauses to ask to raise it, an unwatched run stops. A failed ledger write is parked on the run, not dropped | `agents/spend.py`, `check_guardrails`, `chat/turn/agent.py::_spend_gate`, `agents/agent/spend_cap.py`, `logs/costs.py` |
 | Iteration cap, wall-clock limit, graceful last answer | `TurnContext.max_iterations`, `agents/budget.py` |
 | Delegation depth, budget split up front, result-size caps | `agents/agent/orchestrator.py` |
 | Tool output bounded; the rest archived, not silently cut | `chat/tools/tool_output.py` |

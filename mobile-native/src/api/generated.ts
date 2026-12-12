@@ -5557,7 +5557,7 @@ export interface components {
             /** @default true */
             notifyOnHitl: boolean;
             /** @default 500 */
-            spendCapRupees: number;
+            spendCapRupees: number | null;
             /** @default 3600 */
             maxRunSeconds: number;
             /** @default 36 */
@@ -5674,7 +5674,7 @@ export interface components {
             /** @default true */
             notifyOnHitl: boolean;
             /** @default 500 */
-            spendCapRupees: number;
+            spendCapRupees: number | null;
             /** @default 3600 */
             maxRunSeconds: number;
             /** @default 36 */
@@ -7023,7 +7023,7 @@ export interface components {
             /** @default true */
             notifyOnHitl: boolean;
             /** @default 500 */
-            spendCapRupees: number;
+            spendCapRupees: number | null;
             /** @default 3600 */
             maxRunSeconds: number;
             /** @default 36 */

@@ -1180,7 +1180,8 @@ async def invoke_subagent(args: Dict, context: Dict) -> str:
     # none of them has recorded anything yet, so each would see the full
     # remaining cap and all N would proceed.
     cap = (worker_agent.guardrails or {}).get("spendCapRupees")
-    if cap:
+    if cap is not None:
+        # `None` is unlimited, and nothing is divided. A cap of 0 divides to 0.
         share = divide_budget(cap, len(tasks))
         worker_agent.guardrails = dict(worker_agent.guardrails or {},
                                        spendCapRupees=share)

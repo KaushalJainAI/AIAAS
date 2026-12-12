@@ -102,7 +102,7 @@ export function summaryFor(key: AgentSection, cfg: AgentConfig, ctx: SummaryCont
     case 'autonomy':
       return AUTONOMY_COPY[cfg.autonomy]?.label ?? cfg.autonomy;
     case 'guardrails':
-      return `₹${cfg.spendCapRupees} cap · ${Math.round(cfg.maxRunSeconds / 60)} min a run`;
+      return `${cfg.spendCapRupees === null ? 'No spend cap' : `₹${cfg.spendCapRupees} cap`} · ${Math.round(cfg.maxRunSeconds / 60)} min a run`;
     case 'output':
       return CONTRACT_COPY[cfg.outputContract]?.label ?? 'Prose';
     case 'schedule':
