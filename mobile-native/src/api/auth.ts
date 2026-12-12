@@ -3,7 +3,7 @@
 //   GET  /api/auth/profile/        -> {user: {id, email, first_name, last_name, username}, tier, credits_remaining, ...}
 // Refresh lives in client.ts (POST /api/auth/token/refresh/).
 import { ApiError, api } from './client';
-import { clearTokens, setTokens } from './tokens';
+import { clearTokens, getRefreshToken, setTokens } from './tokens';
 
 export interface AuthUser {
   id: number;
@@ -49,8 +49,22 @@ export async function login(email: string, password: string): Promise<AuthUser> 
   return data.user;
 }
 
+/**
+ * Sign out on this phone (U3). The server blacklists this session's refresh
+ * token first; the local tokens are cleared whether or not that call worked,
+ * so a dead connection can never leave the phone signed in.
+ */
 export async function logout(): Promise<void> {
-  await clearTokens();
+  const refresh = getRefreshToken();
+  try {
+    if (refresh) {
+      await api('/auth/logout/', { method: 'POST', body: { refresh }, auth: false });
+    }
+  } catch {
+    // The token may already be gone server-side; the local sign-out still happens.
+  } finally {
+    await clearTokens();
+  }
 }
 
 export async function me(): Promise<AuthUser> {

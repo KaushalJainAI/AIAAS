@@ -3,9 +3,7 @@
  * register (better-n8n-frontend/src/api/auth.ts): the email is the username,
  * the name is split into first and last name.
  */
-import { me, type AuthUser } from '../api/auth';
 import { ApiError, api } from '../api/client';
-import { setTokens } from '../api/tokens';
 
 export interface SignUpInput {
   name: string;
@@ -14,11 +12,15 @@ export interface SignUpInput {
 }
 
 interface RegisterResponse {
-  access: string;
-  refresh: string;
+  message: string;
 }
 
-export async function signUpWithEmail(input: SignUpInput): Promise<AuthUser> {
+/**
+ * Returns the server's "Check your email to continue." (U4). The answer is the
+ * same for a free and a taken address, so no session is started here: the
+ * person opens the link, then signs in.
+ */
+export async function signUpWithEmail(input: SignUpInput): Promise<string> {
   const parts = input.name.trim().split(/\s+/);
   const firstName = parts[0] ?? '';
   const lastName = parts.slice(1).join(' ');
@@ -39,8 +41,7 @@ export async function signUpWithEmail(input: SignUpInput): Promise<AuthUser> {
   } catch (error) {
     throw signUpError(error);
   }
-  await setTokens(data.access, data.refresh);
-  return me();
+  return data.message;
 }
 
 function signUpError(error: unknown): Error {
