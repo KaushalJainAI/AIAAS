@@ -263,7 +263,7 @@ def _finish(run, *, status: str | None = None, error: str = '', tokens: int = 0)
                             'completed_at', 'duration_ms', 'updated_at'])
     # `recompute` owns status for a sweep that got through its cases; it leaves
     # 'failed' and 'cancelled' alone, so calling it here is safe for both.
-    supervision.recompute(run)
+    supervision.recompute(run, sweep_done=True)
     return run
 
 
