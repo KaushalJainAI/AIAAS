@@ -514,6 +514,12 @@ class AgentState(TypedDict):
     #: Whether the latest `await_reports` visit heard nothing for its whole
     #: window, so the router waits again rather than waking the model.
     await_idle: bool
+    #: Every source that has made this turn untrusted (a tool name, `upload`,
+    #: `delegated task`), first seen first. It only grows: a poisoned result
+    #: that curation later compacts away still taints the turn, and so does
+    #: the autonomy check that reads it. `run_turn` starts it empty for each
+    #: new turn; a resume keeps the checkpoint's list.
+    taint: list[str]
 
 
 def _context(config: RunnableConfig | None) -> TurnContext:
@@ -2461,14 +2467,42 @@ def _tool_context(turn: TurnContext, state: AgentState) -> dict[str, Any]:
            if isinstance(entry, dict)]
         + [text for _, text in tool_texts]
     ))
-    tool_context["tainted_by"] = next(
-        (name for name, text in tool_texts if provenance.instruction_shaped(text)),
-        None,
-    ) or turn.initial_taint
+    sources = _taint_sources(turn, state, tool_texts)
+    tool_context["taint"] = list(sources)
+    tool_context["tainted_by"] = sources[0] if sources else None
     return tool_context
 
 
-async def _model_taint(state: AgentState) -> str | None:
+def _taint_sources(
+    turn: TurnContext, state: AgentState,
+    tool_texts: Sequence[tuple[str, str]] | None = None,
+) -> list[str]:
+    """Every source that has made this turn untrusted, first seen first.
+
+    Sticky, so the list only grows within a turn. `state["taint"]` is what an
+    earlier batch recorded; the scan adds the results still in the transcript
+    (`tool_texts`, or read here); `turn.initial_taint` is the seed the pipeline
+    scanned before the first model call. Curation can drop a result from the
+    transcript, but not from here, and `tainted_by` is the first source, so it
+    never changes once set.
+    """
+    if tool_texts is None:
+        tool_texts = [
+            (message.name or "tool", provenance.unwrap_untrusted(
+                message.content if isinstance(message.content, str)
+                else str(message.content)))
+            for message in state["messages"] if isinstance(message, ToolMessage)
+        ]
+    sources = list(state.get("taint") or [])
+    sources += [
+        name for name, text in tool_texts if provenance.instruction_shaped(text)
+    ]
+    if turn.initial_taint:
+        sources.append(turn.initial_taint)
+    return list(dict.fromkeys(sources))
+
+
+async def _model_taint(messages: Sequence[BaseMessage]) -> str | None:
     """The newest untrusted tool result a model reads as orders to an AI, or None.
 
     Only results inside an envelope are asked: that is third-party text. The
@@ -2478,7 +2512,7 @@ async def _model_taint(state: AgentState) -> str | None:
     from core.safety import moderation
 
     results: list[tuple[str, str]] = []
-    for message in reversed(state["messages"]):
+    for message in reversed(messages):
         if not isinstance(message, ToolMessage) or not isinstance(message.content, str):
             continue
         parsed = provenance.parse_untrusted(message.content)
@@ -2606,11 +2640,15 @@ async def tools_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
     sensitive, policy = _approval_rules(turn)
     tool_context = _tool_context(turn, state)
     # The model second opinion on tool results, only where it can change a
-    # decision: no pattern hit yet, and an `auto`/`full` turn. `ask` and `review`
+    # decision: no source yet, and an `auto`/`full` turn. `ask` and `review`
     # already stop before anything irreversible, so a verdict would buy nothing.
-    # A hit taints the turn exactly as a pattern hit does.
+    # A hit taints the turn exactly as a pattern hit does. Results from earlier
+    # batches were already asked at the end of their batch (below), so this
+    # only catches what that check could not reach (a verdict that timed out).
     if tool_context["tainted_by"] is None and tool_context["autonomy"] in ("auto", "full"):
-        tool_context["tainted_by"] = await _model_taint(state)
+        if (hit := await _model_taint(state["messages"])) is not None:
+            tool_context["taint"] = [hit]
+            tool_context["tainted_by"] = hit
     approved = set(meta.get("approved_tool_calls", []) or [])
     calls, edited = _calls_with_edits(last.tool_calls, meta, approved)
     batch = _Batch(
@@ -2654,7 +2692,22 @@ async def tools_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
         logger.info("[Pace] %s promoted by %s at step %d",
                     pace.summary(batch.meta),
                     batch.meta["pace"]["promoted_by"], batch.iteration)
-    return {"messages": results, "metadata": batch.meta, "tool_trace": batch.trace}
+    # Read the results this batch just produced, and record what they taint
+    # before `curate_node` runs: compaction may drop them from the transcript
+    # on this very step, and the taint must outlive them.
+    # `tool_context["taint"]` carries a model hit found at the start of this
+    # batch, which the transcript scan below cannot see (it is not a pattern).
+    sources = list(dict.fromkeys([
+        *tool_context["taint"],
+        *_taint_sources(turn, {**state, "messages": [*state["messages"], *results]}),
+    ]))
+    if not sources and tool_context["autonomy"] in ("auto", "full"):
+        if (hit := await _model_taint(results)) is not None:
+            sources = [hit]
+    return {
+        "messages": results, "metadata": batch.meta, "tool_trace": batch.trace,
+        "taint": sources,
+    }
 
 
 async def _settle_gates(batch: _Batch) -> None:
@@ -4144,6 +4197,9 @@ async def run_turn(
         "empty_reason": "",
         "await_rounds": 0,
         "await_idle": False,
+        # A new turn starts clean. A resume does not pass `initial` at all, so
+        # the checkpoint's list carries through the pause.
+        "taint": [],
     }
     # The envelope tag rides in graph state, so a run resumed after a pause can
     # read back the tag it started under (`_restore_untrusted_tag`).
