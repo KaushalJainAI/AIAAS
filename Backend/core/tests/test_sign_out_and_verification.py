@@ -322,7 +322,7 @@ class MigrationBackfillTests(TestCase):
     """Migration 0020 marks every existing account verified, without touching S1."""
 
     def test_existing_accounts_are_marked_verified_and_profileless_ones_get_a_profile(self):
-        migration = importlib.import_module('core.migrations.0020_userprofile_email_verified')
+        migration = importlib.import_module('core.migrations.0021_userprofile_email_verified')
         has_profile = User.objects.create_user('old', email='old@example.com', password='x' * 12)
         UserProfile.objects.update_or_create(user=has_profile, defaults={'email_verified': False})
         profileless = User.objects.create_user('bare', email='bare@example.com', password='x' * 12)

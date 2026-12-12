@@ -117,6 +117,8 @@ class OutboundFloorTests(TestCase):
         from logs.models import ExecutionLog
 
         self.user = User.objects.create_user('sender', 's@example.com', 'x')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=self.user, defaults={'email_verified': True})  # U5 gate
         agent = SubAgent.objects.create(user=self.user, name='Mailer')
         self.log = ExecutionLog.objects.create(
             user=self.user, subagent=agent, status='completed',

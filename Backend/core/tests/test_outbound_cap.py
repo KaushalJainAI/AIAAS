@@ -16,6 +16,8 @@ from core.safety import outbound
 class ReserveTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user('cap', 'cap@example.com', 'x')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=self.user, defaults={'email_verified': True})  # U5 gate
 
     @override_settings(OUTBOUND_DAILY_CAP=3)
     def test_slots_stop_at_the_cap_and_a_refusal_takes_none(self):
@@ -59,12 +61,28 @@ class ReserveTests(TestCase):
         self.assertEqual(OutboundSlot.objects.count(), 0)
 
 
+class UnverifiedReserveTests(TestCase):
+    """U5 holds on the reserving path too: sends no longer call `check`."""
+
+    def test_an_unverified_account_takes_no_slot_and_is_told_why(self):
+        from core.models import UserProfile
+
+        user = get_user_model().objects.create_user('unv', 'unv@example.com', 'x')
+        UserProfile.objects.update_or_create(user=user, defaults={'email_verified': False})
+        slot, why = outbound.reserve(user.pk, 'hello')
+        self.assertIsNone(slot)
+        self.assertIn('The message was not sent.', why)
+        self.assertFalse(OutboundSlot.objects.filter(user=user).exists())
+
+
 class ConcurrentReserveTests(TransactionTestCase):
     """Real threads, real connections: the cap holds when runs race."""
 
     @override_settings(OUTBOUND_DAILY_CAP=2)
     def test_racing_reservations_never_pass_the_cap(self):
         user = get_user_model().objects.create_user('race', 'race@example.com', 'x')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=user, defaults={'email_verified': True})  # U5 gate
         outbound.reserve(user.id, 'first')  # cap - 1 taken
         outcomes = []
         barrier = threading.Barrier(2)

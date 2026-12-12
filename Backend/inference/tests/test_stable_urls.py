@@ -32,6 +32,8 @@ class StableUrlTests(TestCase):
         self._override = override_settings(MEDIA_ROOT=self._media)
         self._override.enable()
         self.owner = User.objects.create_user('owner', 'owner@example.com', 'pw')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=self.owner, defaults={'email_verified': True})  # U5 gate
         self.anon = APIClient()
         self.me = APIClient()
         self.me.force_authenticate(self.owner)
@@ -89,12 +91,16 @@ class StableUrlTests(TestCase):
 
         # Another account with the same title gets a different, unguessable slug.
         stranger = User.objects.create_user('stranger', 'stranger@example.com', 'pw')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=stranger, defaults={'email_verified': True})  # U5 gate
         b = publish(stranger, title='Launch notes', kind='report', body='# x', visibility='link')
         self.assertNotEqual(a.slug, b.slug)
 
     def test_public_slugs_stay_readable_and_unique(self):
         first = publish(self.owner, title='Notes', kind='report', body='# a', visibility='public')
         stranger = User.objects.create_user('stranger2', 'stranger2@example.com', 'pw')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=stranger, defaults={'email_verified': True})  # U5 gate
         second = publish(stranger, title='Notes', kind='report', body='# b', visibility='public')
         self.assertEqual(first.slug, 'notes')
         self.assertEqual(second.slug, 'notes-2')
@@ -121,6 +127,8 @@ class StableFileUrlTests(TestCase):
         self._override = override_settings(MEDIA_ROOT=self._media)
         self._override.enable()
         self.owner = User.objects.create_user('fileowner', 'fo@example.com', 'pw')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=self.owner, defaults={'email_verified': True})  # U5 gate
         self.anon = APIClient()
         self.scope = vfs.chat_scope(self.owner)
         self.written = vfs.write_file(self.scope, '/Chat/notes.md', 'version one')

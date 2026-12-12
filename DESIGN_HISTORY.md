@@ -4320,7 +4320,7 @@ How it was done, for next time: the AA figures were collected by an
 the AA pages; figures it could not find were taken from the leaderboard page's
 embedded JSON (`"intelligenceIndex"`). The AA index scale moved since H-145
 (Gemma 4 now scores about 4), so compare within one day's pull only.
-## H-2XX · Chat delete stops its work; mission states are guarded; the outbound cap is reserved (2026-12-12)
+## H-207 · Chat delete stops its work; mission states are guarded; the outbound cap is reserved (2026-12-12)
 
 Files: Backend/chat/views.py (`stop_chat_work`, `live_run_count`, `ChatSessionViewSet.perform_destroy`, `live`), Backend/missions/service.py (`TRANSITIONS`, `act`, `stop_run`), Backend/missions/sweep.py (`_record_launch`, `_release`, `sweep`), Backend/chat/commands/views.py (`mission_action`), Backend/chat/commands/missions.py (`_mission_action`), Backend/core/safety/outbound.py (`reserve`, `release`, `check`), Backend/core/models.py (`OutboundSlot`), Backend/core/migrations/0020_outboundslot.py, Backend/chat/tools/talk.py, Backend/chat/tools/google/gmail.py, better-n8n-frontend/src/features/chat/components/StandaloneChat.tsx, mobile-native/app/(tabs)/chat/index.tsx, mobile-native/app/(tabs)/chat/[id].tsx
 
@@ -4333,7 +4333,7 @@ Three gaps from the app-flow review (C10, R4, R17, T6), decided by the owner.
 **The daily send cap is reserved, not checked (T6).** The old check counted completed `AgentStep`s and then sent, so concurrent runs at cap-1 all passed. `outbound.reserve` now runs the content check and inserts an `OutboundSlot` inside one transaction, after a `select_for_update` on the account row, so reservations for one account serialise. A send that fails at once releases its slot. Consequences, accepted: a slot is kept for a queued send that is later cancelled or fails in the send window (the same as before, when the queued send's step counted); slots are not purged yet (a cleanup can follow); sends made in the 24 h before this migration are not counted, so the cap can be exceeded once after deploy by up to the day's sends. Calendar invites still use the read-only `check`, as before.
 
 Tests: `chat/tests/test_chat_delete_stops.py`, `missions/tests/test_mission_actions.py`, `core/tests/test_outbound_cap.py` (including real threads racing at cap-1), `core/tests/test_content_policy.py` (cap counts now read slots).
-## H-2XX · Imagine spend in the ledger, daily caps, and a video that is still rendering is not failed (2026-12-12)
+## H-208 · Imagine spend in the ledger, daily caps, and a video that is still rendering is not failed (2026-12-12)
 
 Files: Backend/imagine/spend.py, Backend/imagine/services/dispatcher.py, Backend/imagine/services/video_poll.py, Backend/imagine/tasks.py, Backend/imagine/services/openrouter.py, Backend/imagine/models.py, Backend/chat/tools/media.py, Backend/logs/costs.py, Backend/logs/models.py, Backend/logs/queries.py, Backend/logs/views.py, Backend/logs/urls.py, Backend/logs/serializers.py, Backend/workflow_backend/settings/base.py, Backend/docs/APP_FLOW_GAP_REVIEW.md (O6, T8), Backend/docs/API.md, CLAUDE.md, Backend/.env.example
 
@@ -4349,7 +4349,7 @@ Decision: one rupee cap for all Imagine kinds together, not one per kind. The ow
 
 **Not done.** Chat-side failed image calls (the tool raises before the ledger write) are not counted as failed attempts; that is a known gap, not an oversight. Legacy ledger rows (before `amount_usd`) show ₹ but no $.
 
-## H-2XX · Outward dashboards need a person; one URL per published page (O4, O7; 2026-12-12)
+## H-209 · Outward dashboards need a person; one URL per published page (O4, O7; 2026-12-12)
 
 Files: Backend/chat/tools/dashboards.py, Backend/chat/tools/permissions.py, Backend/chat/turn/reviewer.py, Backend/chat/tools/publish.py, Backend/agents/grants.py, Backend/inference/pages.py, Backend/inference/models.py, Backend/inference/migrations/0029_published_page_source_key.py, Backend/inference/page_views.py, Backend/chat/tests/test_outward_gates.py, Backend/inference/tests/test_stable_urls.py, Backend/inference/tests/test_published_pages.py, better-n8n-frontend/src/components/files/ShareDialog.tsx
 
@@ -4359,7 +4359,7 @@ Files: Backend/chat/tools/dashboards.py, Backend/chat/tools/permissions.py, Back
 
 Not done, on purpose: no history of previous snapshots (replacing is cheaper than a history table, and nothing asked for it); no backfill of `source_key` on old rows; the same title in one account is one page, so two different reports with the same title will share a URL. The API response stays 201 on a republish to keep the contract unchanged.
 
-## H-2XX · Spend caps: unlimited is null, a watched run asks before it spends past its cap, ledger failures are parked (2026-12-12)
+## H-210 · Spend caps: unlimited is null, a watched run asks before it spends past its cap, ledger failures are parked (2026-12-12)
 
 Files: Backend/agents/spend.py (`AgentSpendGuard`, `run_rupees`, `agent_rupees_this_month`, `make_hit`, `SpendCapHit`), Backend/agents/agent/spend_cap.py (`decide`, `parse_cap`), Backend/agents/agent/runtime.py (`check_guardrails`, `spend_cap_of`, `SpendCapStopped`, `_tell_owner_spend_capped`), Backend/chat/turn/agent.py (`_spend_gate`, `SPEND_STOP_KEY`, `TurnContext.spend_guard`), Backend/agents/agent/stream.py (`_spend_cap_requested`), Backend/agents/views/hitl.py, Backend/agents/views/runs.py, Backend/agents/config.py (`spendCapRupees` allow_null), Backend/agents/migrations/0030_spend_cap_zero_is_unlimited_to_null.py, Backend/logs/costs.py (`record`, `_write`, `_park`), Backend/logs/models.py (`ExecutionLog.unrecorded_rupees`, `CostEntry.status`), Backend/logs/migrations/0029_costentry_status_executionlog_unrecorded_rupees.py, Backend/chat/tools/media.py (`BilledFailure`, `_generate`, `generate_image`), Backend/eval/models.py (`default_sweep_ceiling`, `EvalSuite.max_cost_rupees`), Backend/eval/migrations/0009_alter_evalsuite_max_cost_rupees.py, Backend/eval/runner.py (`SweepSpendGuard`, `_run_case`), Backend/workflow_backend/settings/base.py (`EVAL_SWEEP_DEFAULT_MAX_RUPEES`), Backend/chat/tools/agents.py (worker share), better-n8n-frontend/src/pages/AgentBuilder.tsx, mobile-native/src/features/builder/screens/Run.tsx
 
@@ -4380,7 +4380,7 @@ Known gaps, left open: the context-curation fold is not counted until the run cl
 Tests: `agents/tests/test_spend_caps.py`, `logs/tests/test_ledger.py::FailedLedgerWriteTests`, `chat/tests/test_media.py::BilledFailureTests`, `eval/tests/test_sweep_ceiling.py`, and the two `SpendCapTests` in `agents/tests/test_agent_runtime.py` that encoded zero-is-unlimited.
 
 
-## H-2XX · No lost work: editors, office files, inbound and sweeps (2026-12-12)
+## H-211 · No lost work: editors, office files, inbound and sweeps (2026-12-12)
 
 **Files:** `better-n8n-frontend/src/api/client.ts` (`keepaliveRequest`), `better-n8n-frontend/src/api/documents.ts`, `better-n8n-frontend/src/components/apps/useEditorSafety.ts`, `better-n8n-frontend/src/components/apps/{SheetEditor,OfficeEditors,TipTapEditor,EditorChrome,TextEditors}.tsx`, `better-n8n-frontend/src/hooks/useTextFile.ts`, `Backend/inference/vfs.py` (`read_binary_versioned`, `write_binary(expected_version)`, `_replace_in_place`), `Backend/chat/tools/office.py` (`edit_workbook`), `Backend/inference/drafts.py` (`sweep_orphaned_drafts`), `Backend/inference/tasks.py`, `Backend/agents/scheduler.py`, `Backend/workflow_backend/settings/base.py`, `Backend/inference/views.py` (`document_share`), `Backend/messaging/models.py` + `views.py` + migration 0005, `Backend/workspaces/views.py`, `Backend/eval/supervision.py`, `Backend/eval/runner.py`, `Backend/eval/views.py`, `Backend/eval/recovery.py`, `Backend/chat/views.py`, `Backend/chat/serializers.py`.
 
@@ -4401,13 +4401,13 @@ The owner's rule is no lost work, so every write path now either lands, says why
 
 Tests: `inference/tests/test_lost_work.py`, `test_share_marking.py`, `messaging/tests/test_inbound_dedupe.py`, `workspaces/tests/test_job_hook_idempotent.py`, `eval/tests/test_no_lost_work.py`, `chat/tests/test_send_while_answering.py`, `chat/tests/test_memory_switch_paused.py`, frontend `src/api/__tests__/keepalive.test.ts` and `src/components/apps/__tests__/useEditorSafety.test.tsx`. `test_regressions.py::ShareCommitsBeforeTheWorkerStartsTests` was rewritten for the new rule (the view writes nothing before spawning the worker).
 
-## H-2XX · UI group 4: sign-in lands on the page asked for, sessions survive a blip, modal stack, field errors (2026-12-12)
+## H-212 · UI group 4: sign-in lands on the page asked for, sessions survive a blip, modal stack, field errors (2026-12-12)
 
 Files: better-n8n-frontend/src/App.tsx, better-n8n-frontend/src/lib/googleAuth.ts, better-n8n-frontend/src/lib/nextPath.ts, better-n8n-frontend/src/pages/GoogleCallback.tsx, better-n8n-frontend/src/pages/Login.tsx, better-n8n-frontend/src/pages/Signup.tsx, better-n8n-frontend/src/api/client.ts, better-n8n-frontend/src/api/sse.ts, better-n8n-frontend/src/contexts/AuthContext.tsx, better-n8n-frontend/src/features/chat/lib/cardAnswer.ts, better-n8n-frontend/src/features/chat/components/StandaloneChat.tsx, better-n8n-frontend/src/components/ui/Modal.tsx, better-n8n-frontend/src/pages/AgentBuilder.tsx, better-n8n-frontend/src/lib/fieldErrors.ts, better-n8n-frontend/src/api/agents.ts, better-n8n-frontend/src/lib/grantAvailability.ts, better-n8n-frontend/src/lib/explainRunError.ts, better-n8n-frontend/src/components/activity/RunDetail.tsx, better-n8n-frontend/src/components/activity/HistoryList.tsx, better-n8n-frontend/src/api/triggers.ts, better-n8n-frontend/src/pages/Schedules.tsx
 
 **The page the visitor asked for survives a sign-in.** A protected route sends `/login?next=<path>`; Google sign-in keeps the landing path in sessionStorage across its full-page round trip (Google drops the query string). Both ends go through `safeNext`, so a stored value cannot become an open redirect. **A flaky connection is not a sign-out.** Only a 401 ends a session. A failed profile read at boot is retried; a failed refresh on a chat stream is retried once; a network error during a refresh keeps the tokens. **A pause card stays until the server accepts the answer** (its first frame), so a failed approve, deny or answer keeps the card and what was typed. **Modals stack.** Escape closes only the top one, and a modal traps Tab and returns focus to its opener. **Server answers are shown where they belong:** a builder 400 sits beside its field, and an engine that is off on this server is shown as unavailable with the server's reason. Tests: `lib/__tests__/googleNext.test.ts`, `lib/__tests__/nextPath.test.ts`, `features/chat/lib/__tests__/cardAnswer.test.ts`, `api/__tests__/streamRefresh.test.ts`, `contexts/__tests__/sessionAtBoot.test.tsx`, `components/ui/__tests__/Modal.test.tsx`, `api/__tests__/triggersTruncated.test.ts`, `lib/__tests__/fieldErrors.test.ts`, `lib/__tests__/grantAvailability.test.ts`, `lib/__tests__/explainRunError.test.ts`.
 
-## H-2XX · Per-user daily budget on the platform's key (gap U10, 2026-12-12)
+## H-213 · Per-user daily budget on the platform's key (gap U10, 2026-12-12)
 
 **Every call the platform pays for on a user's behalf draws on one daily budget in rupees, by plan tier.**
 Before this, a free account could make the platform pay without limit through chat, the context fold,
@@ -4455,7 +4455,7 @@ the user's own OpenRouter key only (`imagine/services/openrouter.py`), so it dra
 Days are UTC. Settings: `PLATFORM_SPEND_DAILY_FREE_RUPEES` (20), `_PRO_RUPEES` (200),
 `_ENTERPRISE_RUPEES` (blank).
 
-## H-2XX · Taint is sticky for the turn (2026-12-12)
+## H-214 · Taint is sticky for the turn (2026-12-12)
 
 Files: Backend/chat/turn/agent.py (`AgentState.taint`, `_taint_sources`, `_tool_context`, `tools_node`, `_model_taint`, `run_turn`), Backend/chat/tests/test_taint_sticky.py, Backend/docs/SAFETY_AND_GUARDRAILS.md (Layer 3, test index), Backend/docs/INJECTION_GAPS_PLAN.md, Backend/docs/APP_FLOW_GAP_REVIEW.md (C11)
 
@@ -4473,7 +4473,7 @@ Gap C11. A turn that read text addressed to an AI was tainted, and `auto` then a
 
 Tests: `chat/tests/test_taint_sticky.py` (a poisoned read, compacted out of the transcript, still gates the next write; a pause and resume keep the record; a new turn starts clean; the context carries the record and the seed).
 
-## H-2XX · Sign-out reaches the server; unproven addresses are held back; the account system stops naming people (2026-12-12)
+## H-215 · Sign-out reaches the server; unproven addresses are held back; the account system stops naming people (2026-12-12)
 
 Files: `Backend/core/account_views.py`, `Backend/core/auth/revocation.py`, `Backend/core/auth/login_lock.py`, `Backend/core/email_verification.py`, `Backend/core/views.py`, `Backend/core/serializers.py`, `Backend/core/models.py`, `Backend/core/migrations/0020_userprofile_email_verified.py`, `Backend/core/safety/outbound.py`, `Backend/inference/pages.py`, `Backend/inference/dashboard_views.py`, `Backend/inference/kb_views.py`, `Backend/chat/tools/dashboards.py`, `Backend/datasources/views.py`, `Backend/agents/views/gallery.py`, `Backend/core/orgs.py`, `Backend/workflow_backend/settings/base.py`, `better-n8n-frontend/src/api/auth.ts`, `better-n8n-frontend/src/pages/Signup.tsx`, `mobile-native/src/api/auth.ts`, `mobile-native/src/auth/signUp.ts`.
 
@@ -4486,3 +4486,8 @@ Two fields carry "proven", and they do different jobs, so keep them apart. `User
 **Signup and email change stop naming accounts (U4).** Signup answered "An account with this email already exists", so the answer itself said who had an account. Now a taken address gets the same `201 {"message": "Check your email to continue."}` as a free one, with no tokens. Its owner is emailed that someone tried. The username clash that the email causes (the web client uses the email as the username) is masked. A weak password gets the same answer whichever kind of address was typed. An email change to a taken address gets the same 200 and no code, with the owner notified. Sign-in is limited per account as well as per IP: 10 failed attempts for an email in 15 minutes refuse that email for the window, with the same 401 a wrong password gets. The known trade-off is that anyone can lock a known address for 15 minutes; a cache outage fails open.
 
 Residual risk, stated in `SAFETY_AND_GUARDRAILS.md` Layer 7: someone who registers another person's address gets a verification mail sent there. If that person opens it, the account is verified.
+
+## H-216 · Merging the 2026-12-12 gap branches: one "billed, then failed" flag, and U5 on the reserving send path (2026-12-12)
+Files: Backend/logs/models.py, Backend/logs/costs.py, Backend/agents/spend.py, Backend/chat/tools/media.py, Backend/core/safety/outbound.py, Backend/core/migrations/0021_userprofile_email_verified.py, Backend/logs/migrations/0030_executionlog_unrecorded_rupees.py
+
+Nine branches merged into integration/gaps-2026-12-12. Two collisions were semantic, not textual. (1) media-spend added `CostEntry.failed` (bool) and spend-caps added `CostEntry.status` (ok/failed) for the same fact. Kept `failed`, the one the usage table reads; `agents/spend.py` now excludes rolled kinds with `failed=False`, and spend-caps' status migration was replaced by one that only adds `ExecutionLog.unrecorded_rupees`. (2) auth-hardening put the unverified-email refusal in `outbound.check`, but chat-delete-missions had moved every send to `outbound.reserve`, which never called `check`, so unverified accounts could still send. `reserve` now refuses first, with a test. Both branches also numbered a core migration 0020; email verification became 0021. Tests that create users to send or publish now mark them verified: new users start unverified.

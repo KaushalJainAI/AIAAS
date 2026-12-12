@@ -269,13 +269,19 @@ class PlanningAgentTests(TestCase):
 class JudgeEvidenceTests(TestCase):
     """The judge sees how an answer was produced, and still fails closed."""
 
+    def setUp(self):
+        # A real account: the judge's platform-key spend is counted per user (U10).
+        from django.contrib.auth import get_user_model
+
+        self.user = get_user_model().objects.create_user('judged', 'judged@example.com', 'x')
+
     def test_prompt_carries_real_tool_calls_and_reasoning(self):
         from llm.testing import scripted_model, text
 
         with scripted_model(text('{"score": 1, "reason": "ok"}')) as model:
             graded = async_to_sync(evals.grade_answer)(
                 'The rate is 83.1', [{'type': 'llm_judge', 'rubric': 'labels expectations'}],
-                user_id=1, reasoning='I will pretend I searched.',
+                user_id=self.user.id, reasoning='I will pretend I searched.',
                 tool_trace=[{'tool': 'web_search', 'args': {'query': 'usd inr'}}],
             )
         self.assertTrue(graded['passed'])
@@ -296,7 +302,7 @@ class JudgeEvidenceTests(TestCase):
 
         with scripted_model(provider_error(503, 'provider down')):
             graded = async_to_sync(evals.grade_answer)(
-                'x', [{'type': 'llm_judge', 'rubric': 'r'}], user_id=1, reasoning='r')
+                'x', [{'type': 'llm_judge', 'rubric': 'r'}], user_id=self.user.id, reasoning='r')
         self.assertFalse(graded['passed'])
 
 

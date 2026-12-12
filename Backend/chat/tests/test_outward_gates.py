@@ -29,6 +29,8 @@ TILES = [{'kind': 'text', 'text': 'hi'}]
 class DashboardVisibilityTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='dash', password='x')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=self.user, defaults={'email_verified': True})  # U5 gate
 
     def save(self, visibility=None, caller='chat'):
         args = {'title': 'Sales', 'tiles': TILES}
@@ -65,6 +67,8 @@ class DashboardVisibilityTests(TestCase):
 class PublicDashboardApprovalTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='gate', password='x')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=self.user, defaults={'email_verified': True})  # U5 gate
         self.ctx = {'user_id': self.user.id, 'caller': 'chat'}
 
     def test_only_a_public_save_needs_a_person(self):
@@ -108,6 +112,8 @@ class PublicDashboardApprovalTests(TestCase):
 class PublishToolUnattendedTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='pub', password='x')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=self.user, defaults={'email_verified': True})  # U5 gate
 
     def publish(self, visibility, caller):
         ctx = {'user_id': self.user.id, 'caller': caller}
