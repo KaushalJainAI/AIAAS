@@ -41,13 +41,21 @@ def _finish_job(secret: str, data) -> tuple | None:
     ws = Workspace.objects.filter(secret=secret).first()
     if ws is None:
         return None
-    job = WorkspaceJob.objects.filter(id=data.get('job_id'), workspace=ws).first()
-    if job is None:
-        return None
-    job.status = 'done' if data.get('ok', True) else 'failed'
-    job.exit_code = data.get('exit_code')
-    job.ended_at = timezone.now()
-    job.save(update_fields=['status', 'exit_code', 'ended_at'])
+    from django.db import transaction
+
+    with transaction.atomic():
+        job = WorkspaceJob.objects.select_for_update().filter(
+            id=data.get('job_id'), workspace=ws).first()
+        if job is None:
+            return None
+        if job.status != 'running':
+            # Already finished (or cancelled): a retried delivery changes nothing
+            # and wakes no waiter a second time (T9).
+            return job, []
+        job.status = 'done' if data.get('ok', True) else 'failed'
+        job.exit_code = data.get('exit_code')
+        job.ended_at = timezone.now()
+        job.save(update_fields=['status', 'exit_code', 'ended_at'])
 
     # An event trigger keeps its event in `config` ({"event": ..., "job_id":
     # ...}); there is no `event` or `filter` column. The old query named both,
