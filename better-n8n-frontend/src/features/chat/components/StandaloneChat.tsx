@@ -880,10 +880,16 @@ export default function StandaloneChat() {
 
   /** The conversation the person is being asked to delete, or null. */
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  /** How many tasks are running in it: deleting the chat stops them (C10). */
+  const [pendingDeleteLive, setPendingDeleteLive] = useState(0);
 
   const handleDeleteConversation = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     setPendingDeleteId(id);
+    setPendingDeleteLive(0);
+    chatService.liveRuns(id)
+      .then(setPendingDeleteLive)
+      .catch(() => setPendingDeleteLive(0));
   };
 
   const deleteConversation = async (id: string) => {
@@ -2151,7 +2157,9 @@ export default function StandaloneChat() {
       {pendingDeleteId && (
         <ConfirmDialog
           title="Delete conversation"
-          body="Are you sure you want to delete this conversation?"
+          body={pendingDeleteLive > 0
+            ? `This chat has ${pendingDeleteLive} ${pendingDeleteLive === 1 ? 'task' : 'tasks'} running. Deleting it will stop ${pendingDeleteLive === 1 ? 'it' : 'them'}.`
+            : 'Are you sure you want to delete this conversation?'}
           confirmLabel="Delete"
           onCancel={() => setPendingDeleteId(null)}
           onConfirm={() => {

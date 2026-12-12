@@ -46,6 +46,21 @@ export function deleteSession(id: string): Promise<void> {
 }
 
 /**
+ * How many things are running in a chat: the live turn and the runs it started.
+ * Deleting the chat stops them, so the delete confirm warns with this count.
+ */
+export async function liveRuns(id: string): Promise<number> {
+  const data = await api<{ live_runs: number }>(`/chat/sessions/${id}/live/`);
+  return data.live_runs;
+}
+
+/** The delete confirm's text: the count of tasks Deleting will stop (C10). */
+export function deleteWarning(live: number): string {
+  if (live <= 0) return '';
+  return ` This chat has ${live} ${live === 1 ? 'task' : 'tasks'} running. Deleting it will stop ${live === 1 ? 'it' : 'them'}.`;
+}
+
+/**
  * PATCH a session: title, system prompt, memory, model, effort or mode. Sends
  * only the fields given. Answers the updated session without its messages.
  */

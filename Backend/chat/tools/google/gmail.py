@@ -419,7 +419,10 @@ async def gmail_send_message(args: Dict, context: Dict) -> str:
     refused = outbound.eval_refusal(context, _all_recipients(args))
     if refused:
         return json.dumps({"status": "error", "error": refused})
-    refused = await sync_to_async(outbound.check)(context.get("user_id"), args.get("body") or "")
+    # The slot is taken in the same step as the cap check (T6); a send that
+    # fails at once gives it back below.
+    slot_id, refused = await sync_to_async(outbound.reserve)(
+        context.get("user_id"), args.get("body") or "", "gmail_send_message")
     if refused:
         return json.dumps({"status": "error", "error": refused})
     args = {**args, "body": outbound.disclose(args.get("body") or "", context)}
@@ -445,6 +448,7 @@ async def gmail_send_message(args: Dict, context: Dict) -> str:
     try:
         sent = await deliver_gmail(context.get("user_id"), args)
     except DeliveryError as exc:
+        await sync_to_async(outbound.release)(slot_id)
         # The same shape `GoogleAPIError.as_json()` gave before the split.
         return json.dumps({"error": str(exc), "code": exc.code})
     return json.dumps(sent)

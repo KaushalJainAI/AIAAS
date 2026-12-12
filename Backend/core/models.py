@@ -652,3 +652,24 @@ class OrgInvite(models.Model):
 
     def __str__(self):
         return f'{self.email} invited to {self.org_id} as {self.role}'
+
+
+class OutboundSlot(models.Model):
+    """One message an account's agents were allowed to send, counted for the daily cap.
+
+    Written before the send, inside the transaction that counts the day's slots
+    (`core/safety/outbound.py::reserve`), so two runs at once cannot both see
+    room for the last one. Deleted again when the send fails at once. A slot
+    older than the window no longer counts.
+    """
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name='+')
+    tool = models.CharField(max_length=32, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', 'created_at'])]
+
+    def __str__(self):
+        return f'{self.tool or "send"} slot for user {self.user_id}'
