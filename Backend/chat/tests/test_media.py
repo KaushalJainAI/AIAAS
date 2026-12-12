@@ -145,3 +145,51 @@ class ImageCostReachesTheBillTests(TestCase):
             )
         _roll_up_cost(log)
         self.assertEqual(log.cost_usd, Decimal('0.08'))
+
+
+class ImageDailyCapTests(TestCase):
+    """O6: the chat image tool draws on the same daily allowance as Imagine,
+    and every image it makes is in the cost ledger, zero-priced ones included."""
+
+    def setUp(self):
+        cache.clear()
+        self._media = tempfile.mkdtemp()
+        self._override = override_settings(MEDIA_ROOT=self._media)
+        self._override.enable()
+        self.user = User.objects.create_user('capped', 'capped@example.com', 'pw')
+        self.scope = vfs.chat_scope(self.user)
+        _FakeService.calls = []
+
+    def tearDown(self):
+        self._override.disable()
+        shutil.rmtree(self._media, ignore_errors=True)
+
+    def call(self, service=None):
+        ctx = {'user_id': self.user.id, 'file_scope': self.scope}
+        with mock.patch('imagine.services.openrouter.OpenRouterService.for_user',
+                        return_value=service or _FakeService()), \
+             mock.patch('imagine.services.capabilities.capabilities_for', return_value=CAPS):
+            return json.loads(async_to_sync(execute_tool)(
+                'generate_image', {'prompt': 'A lighthouse'}, ctx))
+
+    @override_settings(IMAGINE_DAILY_IMAGES=0)
+    def test_zero_means_no_image_and_no_provider_call(self):
+        out = self.call()
+        self.assertIn('turned off', out['error'])
+        self.assertEqual(_FakeService.calls, [])
+
+    @override_settings(IMAGINE_DAILY_IMAGES=1)
+    def test_the_second_image_of_the_day_is_refused_with_a_reason(self):
+        self.assertNotIn('error', self.call())
+        out = self.call()
+        self.assertIn("today's limit of 1 images", out['error'])
+        self.assertEqual(len(_FakeService.calls), 1)
+
+    @override_settings(IMAGINE_DAILY_IMAGES=50)
+    def test_a_free_image_is_still_one_call_in_the_ledger(self):
+        from logs.models import CostEntry
+
+        self.call(service=_FakeService(cost=0))
+        row = CostEntry.objects.get(user=self.user, kind='image')
+        self.assertEqual(row.amount_inr, 0)
+        self.assertTrue(row.model)

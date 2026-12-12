@@ -46,14 +46,17 @@ class VideoPollSweepO2Tests(TestCase):
         self.assertEqual(gen.status, 'pending')
         self.assertEqual(gen.metadata['polls'], 1)
 
-    def test_o2_sweep_fails_a_video_that_never_finishes(self):
+    def test_t8_a_job_past_the_fast_budget_is_rendering_not_failed(self):
+        """The old behaviour failed the job here while the provider kept
+        rendering and billing it. It is now collected later (T8)."""
         gen = self._gen(metadata={'polls': 20})
         service = Mock()
         service.poll_video_status.return_value = {'status': 'in_progress'}
         with patch('imagine.services.video_poll.OpenRouterService.for_user',
                    return_value=service):
             tally = sweep_pending_videos()
-        self.assertEqual(tally['failed'], 1)
+        self.assertEqual(tally['rendering'], 1)
+        self.assertEqual(tally['failed'], 0)
         gen.refresh_from_db()
-        self.assertEqual(gen.status, 'failed')
-        self.assertIn('polling limit', gen.error_message)
+        self.assertEqual(gen.status, 'rendering')
+        self.assertEqual(gen.error_message, None)

@@ -1045,6 +1045,34 @@ IMAGINE_AGENT_MODEL = os.environ.get('IMAGINE_AGENT_MODEL', 'openrouter/openai/g
 IMAGINE_HITL_COST_THRESHOLD = float(os.environ.get('IMAGINE_HITL_COST_THRESHOLD', '0.10'))
 
 
+def _daily_cap(name, default):
+    """A per-account daily limit read from the environment.
+
+    Unset → `default`. Blank or negative → None, which means unlimited. Zero
+    is a real limit: nothing of that kind may be made (`imagine/spend.py`).
+    """
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    if raw.strip() == '':
+        return None
+    value = int(raw)
+    return None if value < 0 else value
+
+
+# Imagine and the chat image tool: most generations per account per day, by
+# kind, and the most rupees of Imagine spend per account per day. Checked
+# before the provider is called (`imagine/spend.py::check_caps`). Blank or -1
+# = unlimited; 0 = none allowed.
+IMAGINE_DAILY_IMAGES = _daily_cap('IMAGINE_DAILY_IMAGES', 50)
+IMAGINE_DAILY_VIDEOS = _daily_cap('IMAGINE_DAILY_VIDEOS', 5)
+IMAGINE_DAILY_AUDIO = _daily_cap('IMAGINE_DAILY_AUDIO', 30)
+IMAGINE_DAILY_RUPEES = _daily_cap('IMAGINE_DAILY_RUPEES', 500)
+# A video still rendering after the fast poll budget is collected until this
+# many minutes after it was submitted, then declared failed (`video_poll.py`).
+VIDEO_MAX_RENDER_MINUTES = int(os.environ.get('VIDEO_MAX_RENDER_MINUTES', '120'))
+
+
 # ==================== Evaluation ====================
 # Default provider/model for the `llm_judge` grader when a case does not name
 # one. Pinned to Meta Muse Spark 1.3 Contributor
