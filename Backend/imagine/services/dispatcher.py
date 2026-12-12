@@ -174,7 +174,8 @@ def run_generation(generation: Generation) -> Generation:
         # The model second opinion, only once the patterns passed.
         from core.safety import moderation
 
-        refused = moderation.check(generation.prompt or '', where='image prompt')
+        refused = moderation.check(generation.prompt or '', where='image prompt',
+                                   user_id=generation.user_id)
     if refused is not None:
         generation.status = "failed"
         generation.error_message = refused.message

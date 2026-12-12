@@ -4406,3 +4406,51 @@ Tests: `inference/tests/test_lost_work.py`, `test_share_marking.py`, `messaging/
 Files: better-n8n-frontend/src/App.tsx, better-n8n-frontend/src/lib/googleAuth.ts, better-n8n-frontend/src/lib/nextPath.ts, better-n8n-frontend/src/pages/GoogleCallback.tsx, better-n8n-frontend/src/pages/Login.tsx, better-n8n-frontend/src/pages/Signup.tsx, better-n8n-frontend/src/api/client.ts, better-n8n-frontend/src/api/sse.ts, better-n8n-frontend/src/contexts/AuthContext.tsx, better-n8n-frontend/src/features/chat/lib/cardAnswer.ts, better-n8n-frontend/src/features/chat/components/StandaloneChat.tsx, better-n8n-frontend/src/components/ui/Modal.tsx, better-n8n-frontend/src/pages/AgentBuilder.tsx, better-n8n-frontend/src/lib/fieldErrors.ts, better-n8n-frontend/src/api/agents.ts, better-n8n-frontend/src/lib/grantAvailability.ts, better-n8n-frontend/src/lib/explainRunError.ts, better-n8n-frontend/src/components/activity/RunDetail.tsx, better-n8n-frontend/src/components/activity/HistoryList.tsx, better-n8n-frontend/src/api/triggers.ts, better-n8n-frontend/src/pages/Schedules.tsx
 
 **The page the visitor asked for survives a sign-in.** A protected route sends `/login?next=<path>`; Google sign-in keeps the landing path in sessionStorage across its full-page round trip (Google drops the query string). Both ends go through `safeNext`, so a stored value cannot become an open redirect. **A flaky connection is not a sign-out.** Only a 401 ends a session. A failed profile read at boot is retried; a failed refresh on a chat stream is retried once; a network error during a refresh keeps the tokens. **A pause card stays until the server accepts the answer** (its first frame), so a failed approve, deny or answer keeps the card and what was typed. **Modals stack.** Escape closes only the top one, and a modal traps Tab and returns focus to its opener. **Server answers are shown where they belong:** a builder 400 sits beside its field, and an engine that is off on this server is shown as unavailable with the server's reason. Tests: `lib/__tests__/googleNext.test.ts`, `lib/__tests__/nextPath.test.ts`, `features/chat/lib/__tests__/cardAnswer.test.ts`, `api/__tests__/streamRefresh.test.ts`, `contexts/__tests__/sessionAtBoot.test.tsx`, `components/ui/__tests__/Modal.test.tsx`, `api/__tests__/triggersTruncated.test.ts`, `lib/__tests__/fieldErrors.test.ts`, `lib/__tests__/grantAvailability.test.ts`, `lib/__tests__/explainRunError.test.ts`.
+
+## H-2XX · Per-user daily budget on the platform's key (gap U10, 2026-12-12)
+
+**Every call the platform pays for on a user's behalf draws on one daily budget in rupees, by plan tier.**
+Before this, a free account could make the platform pay without limit through chat, the context fold,
+notes, capture, OCR and the moderation and injection checks. Only the balance in `llm/credits.py` limited
+chat, and nothing limited the checks at all.
+
+Files: Backend/llm/platform_budget.py, Backend/llm/models.py (`PlatformSpendDay`, migration
+0007_platformspendday), Backend/llm/access.py (`_platform_hold`, `complete`, `stream`, `preflight`),
+Backend/core/safety/moderation.py (`classify`, `check`, `injection_check`, `first_injection`,
+`image_injection_check`, `first_image_injection`, `BUDGET_EXHAUSTED`, `CHECK_BUDGET_SPENT`),
+Backend/chat/turn/agent.py (`check_raw_images`, `_model_taint`), Backend/chat/turn/pipeline.py,
+Backend/chat/tools/media.py, Backend/imagine/services/dispatcher.py, Backend/inference/pages.py,
+Backend/solutions/capture.py, Backend/chat/turn/session_notes.py, Backend/workflow_backend/thresholds.py
+(`PLATFORM_SPEND_DAILY_RUPEES`), Backend/.env.example, CLAUDE.md,
+Backend/llm/tests/test_platform_budget.py, Backend/core/tests/test_moderation.py,
+Backend/chat/tests/test_image_injection_check.py, Backend/chat/tests/test_injection_model_check.py,
+Backend/docs/APP_FLOW_GAP_REVIEW.md (U10)
+
+**The door.** `reserve(user, est)` adds the estimate to today's `PlatformSpendDay` row in one UPDATE
+with the condition `spent + est <= limit` in the WHERE clause, so the database decides between racing
+calls (a test runs 40 threads at a limit of ten). `record`/`settle` then moves the row by
+(actual − reserved). The limit is read from the user's tier, the same way storage quotas read it.
+Blank enterprise means unlimited, but spend is still counted. Money is kept in paise, because one
+moderation check costs a fraction of a rupee and whole-rupee counting would refuse the twentieth check
+of a 20-rupee day as if it were the first.
+
+**Settled to usage, or left at the reservation.** The price is the provider's own charge when it
+sent one, else the price table, else the blended rate. A call that reports no usage (a failure, a
+timeout, a cancelled stream) keeps its reservation. A billed failure is never turned into a refund,
+and a call that was never billed costs the reservation too. That is the conservative choice; it is
+also why a provider outage on a free account spends its budget faster than the calls that succeed.
+
+**Safety checks fail closed; convenience calls degrade.** When the budget is spent, moderation refuses
+the image prompt or the published page with "Daily safety-check budget reached; try tomorrow or
+upgrade." The injection checks taint the turn instead of passing. The image check taints even in
+`auto`, where a provider failure still fails open, because a spent budget is not a failure to answer.
+Chat is refused at preflight. Notes keep the index without prose, capture returns `budget`, the
+context fold and the OCR reader already degrade on a failed call, and the auto-mode reviewer asks.
+
+**Left out, on purpose or for now.** Guest chat (`chat/guest/runtime.py`) has no user to charge.
+Speech-to-text and text-to-speech (`voice/stt.py`, `voice/tts.py`) read the platform key directly and
+price by audio duration, not tokens, so they need their own estimate before they count. Imagine uses
+the user's own OpenRouter key only (`imagine/services/openrouter.py`), so it draws on nothing here.
+
+Days are UTC. Settings: `PLATFORM_SPEND_DAILY_FREE_RUPEES` (20), `_PRO_RUPEES` (200),
+`_ENTERPRISE_RUPEES` (blank).
