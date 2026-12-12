@@ -4,6 +4,8 @@ import { useAuth } from '../contexts/authState';
 import { Loader2 } from 'lucide-react';
 import { toast } from '../lib/toastStore';
 import { appReturnUrl } from '../lib/appHandoff';
+import { takeGoogleNext } from '../lib/googleAuth';
+import { withNext } from '../lib/nextPath';
 
 export default function GoogleCallback() {
   const [searchParams] = useSearchParams();
@@ -28,6 +30,10 @@ export default function GoogleCallback() {
     if (processedRef.current) return;
     processedRef.current = true;
 
+    // Where the visitor was heading before they went to Google (read once,
+    // and cleared, so a later sign-in does not inherit it).
+    const landing = takeGoogleNext();
+
     // An app-started sign-in is returned to the app, which exchanges the code itself.
     // Nothing is exchanged here, and this tab keeps no session from it.
     if (appLink) {
@@ -37,12 +43,12 @@ export default function GoogleCallback() {
 
     if (error) {
       toast.error('Google login failed');
-      navigate('/login');
+      navigate(withNext('/login', landing));
       return;
     }
 
     if (!code) {
-      navigate('/login');
+      navigate(withNext('/login', landing));
       return;
     }
 
@@ -50,11 +56,11 @@ export default function GoogleCallback() {
       try {
         await googleLogin(code);
         toast.success('Successfully logged in with Google');
-        navigate('/ai-chat', { replace: true });
+        navigate(landing, { replace: true });
       } catch (err) {
         console.error('Login error:', err);
         toast.error('Failed to log in with Google');
-        navigate('/login');
+        navigate(withNext('/login', landing));
       }
     };
 

@@ -32,6 +32,7 @@ import { useShortcuts } from './hooks/useShortcuts';
 import { useRecentPagesTracker } from './hooks/useRecentPages';
 import { ShortcutsHelpHost } from './components/layout/ShortcutsHelp';
 import { useDocumentHead } from './hooks/useDocumentHead';
+import { withNext } from './lib/nextPath';
 
 // Route-level code splitting.
 //
@@ -82,13 +83,16 @@ const CommandMenu = lazy(() => import('./components/command/CommandMenu'));
 // Protected route wrapper
 function ProtectedRoute({ children }: { children?: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth();
+  const { pathname, search, hash } = useLocation();
 
   if (isLoading) {
     return <AppLoader label="Checking your session" />;
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    // Sign-in brings the visitor back to the page they asked for (`?next=`),
+    // not to chat. The login screens read it through safeNext.
+    return <Navigate to={withNext('/login', `${pathname}${search}${hash}`)} replace />;
   }
 
   return children ? <>{children}</> : <Outlet />;
