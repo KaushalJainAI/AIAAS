@@ -69,8 +69,12 @@ following: …`. Response: `data[0].b64_json` (or `data[0].url`) → a data URL;
 Async: submit returns a job; `poll_video_generation` does
 `self.retry(countdown=30)`, max 20 retries, for `pending`/`in_progress`/
 `error`. `completed` reads `unsigned_urls[0]` → `Generation.output_url`.
-Terminal failure sets `error_message`; exhausting retries marks the row
-`failed` and names the limit.
+Terminal failure sets `error_message`. Exhausting the fast budget no longer
+fails the row (T8): it moves to `rendering` ("Still rendering" in the UI), and
+the in-process sweep keeps polling it with backoff (60 s up to 5 min, via
+`next_poll_at`) until it completes, the provider fails it, or
+`VIDEO_MAX_RENDER_MINUTES` (120) passes since submission. The provider's
+`usage.cost` is settled in the cost ledger when it reports one.
 
 ### Audio (TTS) — `POST /audio/speech`
 
@@ -105,8 +109,12 @@ estimate is model-generated and shares the classifier's context.
 
 - **The classifier never 500s.** A syntactically valid but non-object
   response routes through the heuristic fallback (`agent/intent.py`).
-- **Video polls stop, not spin.** `error` is retried like `pending`;
-  `MaxRetriesExceededError` marks the row `failed`.
+- **Video polls stop, not spin.** `error` is retried like `pending`; a job
+  still running after the fast budget is `rendering` and polled with backoff
+  until the hard limit (`video_poll.keep_waiting`).
+- **Daily caps before the call.** `imagine/spend.py::check_caps` refuses an
+  over-cap generation before the provider is called; every call is a
+  `logs.CostEntry` row (`IMAGINE_DAILY_*`, `CLAUDE.md`).
 - **`?refresh=1` cannot stampede.** Concurrent refreshes are serialised by a
   short lock (`capabilities.py`); the loser serves the cache.
 - **The conversation list is not N+1.** `last_message` is a `Subquery` on the

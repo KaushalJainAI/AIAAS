@@ -27,6 +27,7 @@ import {
 import { cn } from '../lib/utils';
 import InsightsDashboard from '../components/billing/InsightsDashboard';
 import SpendSummary from '../components/billing/SpendSummary';
+import UsageTable from '../components/billing/UsageTable';
 import ChangeEmail from '../components/settings/ChangeEmail';
 import AccountData from '../components/settings/AccountData';
 import { useTheme } from '../hooks/useTheme';
@@ -1081,6 +1082,7 @@ export default function Settings() {
                 </p>
               </div>
               <SpendSummary />
+              <UsageTable />
             </div>
           </div>
         );

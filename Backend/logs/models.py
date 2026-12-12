@@ -657,6 +657,8 @@ class CostEntry(models.Model):
 
     KIND_CHOICES = [
         ('image', 'Image generation'),
+        ('video', 'Video generation'),
+        ('audio', 'Audio generation'),
         ('sms', 'SMS'),
         ('whatsapp', 'WhatsApp'),
         ('browser', 'Browser minutes'),
@@ -697,6 +699,17 @@ class CostEntry(models.Model):
         max_length=100, blank=True, default='',
         help_text='Tool or provider that produced the charge, e.g. generate_image',
     )
+    #: The model the call ran on (`''` on rows written before this column).
+    model = models.CharField(max_length=200, blank=True, default='')
+    #: The same charge in dollars, as the provider reported it or as our
+    #: estimate. Null on rows written before this column, and when unknown.
+    amount_usd = models.DecimalField(
+        max_digits=12, decimal_places=6, null=True, blank=True,
+    )
+    #: The provider call did not produce its output. Its charge still counts
+    #: (an unpriced failure is estimated, never free), but a usage table shows
+    #: failed attempts apart from the outputs people kept.
+    failed = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -9,13 +9,20 @@ interface Props {
 export function GenerationBubble({ generation, onOpen }: Props) {
   const { type, status, output_url, error_message, prompt } = generation;
 
-  if (status === 'pending' || status === 'processing') {
+  if (status === 'pending' || status === 'processing' || status === 'rendering') {
+    // A video past the fast poll is still rendering at the provider. That is
+    // not a failure, so it does not look like one: no red, and it says so.
+    const rendering = status === 'rendering';
     return (
       <div className="rounded-md border border-border/50 bg-muted/30 p-4 my-2 flex items-center gap-3">
         <Loader2 className="animate-spin text-primary" size={18} />
         <div>
-          <div className="text-sm font-medium">Generating {type}…</div>
-          <div className="text-xs text-muted-foreground truncate max-w-[260px]">{prompt}</div>
+          <div className="text-sm font-medium">
+            {rendering ? `Still rendering ${type}…` : `Generating ${type}…`}
+          </div>
+          <div className="text-xs text-muted-foreground truncate max-w-[260px]">
+            {rendering ? 'The provider is still working on it. It will appear here when it is ready.' : prompt}
+          </div>
         </div>
       </div>
     );

@@ -17,7 +17,7 @@ export interface ImagineGeneration {
   type: 'image' | 'video' | 'audio';
   prompt: string;
   model: string;
-  status: 'pending' | 'processing' | 'completed' | 'failed';
+  status: 'pending' | 'processing' | 'rendering' | 'completed' | 'failed';
   output_url: string | null;
   error_message: string | null;
 }

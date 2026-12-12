@@ -28,16 +28,28 @@ def record(
     estimated: bool = True,
     source: str = '',
     dedupe_key: str = '',
+    model: str = '',
+    amount_usd: Decimal | float | str | None = None,
+    failed: bool = False,
 ) -> Any | None:
     """Write one cost row. Never raises — a failed ledger write must not fail
-    the tool call it accounts for."""
+    the tool call it accounts for.
+
+    `dedupe_key` makes the write idempotent: a row with the same key, kind and
+    owner (run, or — for platform-attributed rows such as Imagine generations —
+    the user alone) is updated instead of added to. That is how a generation
+    reserves its estimate when the call is made and then settles to the
+    provider's reported cost without a second charge."""
     from logs.models import CostEntry
 
     try:
         amount = int(amount_inr or 0)
-        if amount <= 0:
+        if amount <= 0 and not dedupe_key:
             # Unpriced is estimated, never free — but zero is zero, not a
-            # charge. Callers that cannot price must pass at least 1.
+            # charge. Callers that cannot price must pass at least 1. A keyed
+            # row is still written at zero: it records a call (a free model's
+            # generation counts against the daily count), and nothing sums it
+            # as money.
             return None
         kwargs: dict[str, Any] = dict(
             user=user,
@@ -49,11 +61,23 @@ def record(
             unit=unit,
             estimated=estimated,
             source=source,
+            model=model or '',
+            amount_usd=(Decimal(str(amount_usd)) if amount_usd is not None else None),
+            failed=failed,
         )
         if dedupe_key and execution is not None:
             # One charge per step attempt: `source` carries the step's call id.
             entry, created = CostEntry.objects.update_or_create(
                 execution=execution,
+                source=dedupe_key,
+                kind=kind,
+                defaults=kwargs,
+            )
+            return entry
+        if dedupe_key:
+            entry, created = CostEntry.objects.update_or_create(
+                user=user,
+                execution=None,
                 source=dedupe_key,
                 kind=kind,
                 defaults=kwargs,

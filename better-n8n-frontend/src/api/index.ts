@@ -58,6 +58,8 @@ export {
   type InsightsOverview,
   type OverviewToolRow,
   type OverviewAgentRow,
+  type UsageSummary,
+  type UsageFigures,
 } from './logs';
 export {
   notificationsService,

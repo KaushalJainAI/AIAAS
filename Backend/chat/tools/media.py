@@ -36,11 +36,13 @@ import binascii
 import json
 import logging
 import re
+import uuid
 from decimal import Decimal
 from typing import Any, Dict
 
 from asgiref.sync import sync_to_async
 
+from imagine.spend import ESTIMATE_USD
 from workflow_backend.thresholds import AGENT_FILE_BINARY_BYTES
 
 from .registry import tool
@@ -50,7 +52,7 @@ logger = logging.getLogger(__name__)
 #: Charged when OpenRouter returns no price for a generation. Roughly the
 #: middle of the recommended models' per-image prices; a blast-radius figure
 #: for the spend cap, not billing.
-IMAGE_COST_ESTIMATE_USD = Decimal('0.04')
+IMAGE_COST_ESTIMATE_USD = ESTIMATE_USD['image']
 
 ASPECT_RATIOS = ('1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3')
 PROMPT_CHARS = 2000
@@ -114,8 +116,6 @@ def _record_cost(user, context: Dict[str, Any], out: dict) -> None:
         from logs.costs import record
 
         cost = _Decimal(str(out.get('cost_usd') or '0'))
-        if cost <= 0:
-            return
         execution = None
         session_id = context.get('session_id')
         if session_id:
@@ -125,6 +125,12 @@ def _record_cost(user, context: Dict[str, Any], out: dict) -> None:
             # carries an indexed copy of it — so this joins without threading
             # an execution id through `TurnContext` and every tool context.
             execution = ExecutionLog.objects.filter(thread_id=session_id).first()
+        # Keyed by the call id where there is one, so a retried write updates
+        # the row instead of charging twice (`logs/costs.py::record`). A zero
+        # cost is still a call for the daily count, so it is written too.
+        # A caller with no call id gets a fresh one, so the row is keyed (and a
+        # zero-priced image still counts) without two calls ever colliding.
+        call_id = context.get('call_id') or uuid.uuid4().hex
         record(
             user=user,
             kind='image',
@@ -133,8 +139,10 @@ def _record_cost(user, context: Dict[str, Any], out: dict) -> None:
             units=1,
             unit='image',
             estimated=(out.get('cost_source') != 'billed'),
-            source=f"generate_image:{context.get('call_id') or ''}",
-            dedupe_key=f"generate_image:{context.get('call_id') or ''}" if execution else '',
+            source=f"generate_image:{call_id}",
+            dedupe_key=f"generate_image:{call_id}",
+            model=str(out.get('model') or ''),
+            amount_usd=cost,
         )
     except Exception:  # noqa: BLE001
         logger.exception('[Media] Failed to record image cost')
@@ -180,6 +188,15 @@ def _prepare(scope, user, args: Dict[str, Any], prompt_cap: int = PROMPT_CHARS):
             f'{exc} Image generation uses your own OpenRouter key — add one on the '
             f'Credentials page. Tell the user rather than retrying.'
         ) from exc
+
+    # The same daily allowance Imagine draws on (`imagine/spend.py`), checked
+    # before the provider is called. The sentence goes back to the model as
+    # the tool's error, so it says what happened and does not retry.
+    from imagine.spend import check_caps
+
+    refusal_caps = check_caps(user, 'image')
+    if refusal_caps is not None:
+        raise MediaError(refusal_caps)
 
     caps = capabilities_for(user)
     model_id = str(args.get('model') or '').strip() or default_model_id('image', caps.get('image') or [])

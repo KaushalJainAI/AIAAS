@@ -506,6 +506,11 @@ ESIGN_EXPIRY_DAYS=30               # Days an e-sign envelope stays valid before 
 ESIGN_SWEEP_SECONDS=86400        # Beat interval for the e-sign expiry sweep
 CHANGE_HISTORY_DAYS=               # Days a change set is kept for undo; blank = RECYCLE_BIN_RETENTION_DAYS
 CHANGE_SET_SWEEP_SECONDS=86400     # Beat interval for the purge of old change sets (logs/changes.py)
+IMAGINE_DAILY_IMAGES=50            # Images per account per day (Imagine and the chat image tool); blank or -1 = unlimited, 0 = none. Checked before the call (imagine/spend.py)
+IMAGINE_DAILY_VIDEOS=5             # Videos per account per day; same rules as IMAGINE_DAILY_IMAGES
+IMAGINE_DAILY_AUDIO=30             # Audio clips per account per day; same rules
+IMAGINE_DAILY_RUPEES=500           # Rupees of Imagine + chat-image spend per account per day, the next call's estimate included; same rules
+VIDEO_MAX_RENDER_MINUTES=120       # A video still rendering this long after submission is given up; before that the sweep keeps collecting it (imagine/services/video_poll.py)
 OUTBOUND_AI_DISCLOSURE=unattended  # AI line on sent messages: unattended | always | never (evals always)
 EVAL_SEND_ALLOWLIST=               # Recipients (or @domain) an eval may really message; empty = none (core/safety/outbound.py)
 CONTENT_MODERATION_MODEL=openai/gpt-oss-safeguard-20b  # Model check on image prompts + pages; blank = off
