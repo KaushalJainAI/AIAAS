@@ -93,9 +93,11 @@ def _run(results, autonomy: str) -> _Recorder:
 
 
 @override_settings(CONTENT_MODERATION_MODEL=MODEL, OPENROUTER_API_KEY="k")
-class ModelInjectionCheckTests(SimpleTestCase):
+class ModelInjectionCheckTests(TestCase):
     def setUp(self) -> None:
         moderation._injection_verdicts.clear()
+        self.uid = User.objects.create_user(
+            username="model-check", email="model-check@example.com", password="pw").id
 
     def checker(self, *answers):
         """The checker model, answering with `answers` in order."""
@@ -184,8 +186,8 @@ class ModelInjectionCheckTests(SimpleTestCase):
         texts = [f"{CLEAN} {index}" for index in range(3)]
         with patch("core.safety.moderation.INJECTION_CHECK_CACHE_ENTRIES", 2):
             for body in texts:
-                async_to_sync(moderation.injection_check)(body)
-            async_to_sync(moderation.injection_check)(texts[0])
+                async_to_sync(moderation.injection_check)(body, user_id=self.uid)
+            async_to_sync(moderation.injection_check)(texts[0], user_id=self.uid)
 
         # The oldest was evicted, so it is asked again.
         self.assertEqual(len(model.requests), 4)

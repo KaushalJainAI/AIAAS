@@ -67,7 +67,7 @@ def publish(user, *, title: str, kind: str, body, visibility: str):
         # rewording (`core/safety/moderation.py`).
         from core.safety import moderation
 
-        refused = moderation.check(f'{title}\n{body}', where='published page')
+        refused = moderation.check(f'{title}\n{body}', where='published page', user_id=user.id)
     if refused is not None:
         raise PublishError(refused.message)
 

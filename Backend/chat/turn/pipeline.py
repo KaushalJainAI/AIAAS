@@ -1328,14 +1328,16 @@ async def _run_chat_turn(
     if turn.initial_taint is None and session_autonomy in ("auto", "full"):
         from core.safety import moderation
 
-        if seed_text and await moderation.injection_check(seed_text):
+        if seed_text and await moderation.injection_check(seed_text, user_id=turn.user_id):
             turn = replace(turn, initial_taint=_INTENT_SEED_TOOL[intent][0])
-        elif extracted_text and await moderation.injection_check(extracted_text):
+        elif extracted_text and await moderation.injection_check(
+                extracted_text, user_id=turn.user_id):
             turn = replace(turn, initial_taint="upload")
-        elif scan_text and await moderation.injection_check(scan_text):
+        elif scan_text and await moderation.injection_check(scan_text, user_id=turn.user_id):
             turn = replace(turn, initial_taint="upload")
         elif await agent.check_raw_images(
-                attachments, fail_closed=(session_autonomy == "full")):
+                attachments, user_id=turn.user_id,
+                fail_closed=(session_autonomy == "full")):
             turn = replace(turn, initial_taint="upload")
 
     turn_started = time.monotonic()

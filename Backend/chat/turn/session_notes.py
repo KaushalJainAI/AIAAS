@@ -666,6 +666,8 @@ async def update(session_id) -> dict:
 
     outcome = 'indexed'
     tokens = 0
+    from llm.access import LLMQuotaExhausted
+
     if exchange:
         exposed = await sync_to_async(_exposed)(exchange)
         decision = None
@@ -675,6 +677,10 @@ async def update(session_id) -> dict:
                     session.user_id, file_text or render(state, title=session.title),
                     state, earlier[-4:] + exchange,
                 )
+            except LLMQuotaExhausted:
+                # Today's platform spend is used up: the index is kept without prose.
+                logger.info('[Notes] platform budget spent; index kept without prose for %s',
+                            session_id)
             except Exception:  # noqa: BLE001 — prose is optional
                 logger.exception('[Notes] model call failed for %s', session_id)
         apply_exchange(state, exchange, decision, exposed=exposed)

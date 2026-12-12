@@ -265,6 +265,38 @@ STORAGE_QUOTA_MB = {
     'pro': _int_env('STORAGE_QUOTA_PRO_MB', 10 * 1024),
     'enterprise': _int_env('STORAGE_QUOTA_ENTERPRISE_MB', 100 * 1024),
 }
+
+
+def _optional_int_env(name: str, default: int | None) -> int | None:
+    """An integer limit where a blank value means 'no limit' (None).
+
+    Unset keeps the default. A value that is not an integer keeps the default,
+    as `_int_env` does: a typo must not refuse to boot the process.
+    """
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    raw = raw.strip()
+    if raw == '':
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+# ==================== Platform Spend Budget ====================
+# Rupees per account per day that may be spent on the platform's own key
+# (`llm/platform_budget.py`): chat, the context fold, notes, capture, OCR and
+# the safety checks (moderation, injection). Keyed by the same tier names as
+# storage. A blank enterprise value means unlimited; spend is still counted.
+# The budget is a blast-radius control on the bill the platform pays, not
+# invoicing. Read here, as the storage tiers are.
+PLATFORM_SPEND_DAILY_RUPEES: dict[str, int | None] = {
+    'free': _int_env('PLATFORM_SPEND_DAILY_FREE_RUPEES', 20),
+    'pro': _int_env('PLATFORM_SPEND_DAILY_PRO_RUPEES', 200),
+    'enterprise': _optional_int_env('PLATFORM_SPEND_DAILY_ENTERPRISE_RUPEES', None),
+}
 #: Files per account, trash included. Folders have had their own cap since
 #: they existed; files had none.
 MAX_DOCUMENTS_PER_USER = _int_env('MAX_DOCUMENTS_PER_USER', 10_000)

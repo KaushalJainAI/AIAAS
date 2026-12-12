@@ -454,6 +454,9 @@ RECYCLE_SWEEP_SECONDS=3600         # Beat interval for the recycle-bin purge
 STORAGE_QUOTA_FREE_MB=1024         # Storage per free account (files + trash + versions + attachments); 0 = no quota. Read in `workflow_backend/thresholds.py`
 STORAGE_QUOTA_PRO_MB=10240         # Same, pro tier (STORAGE_QUOTA_ENTERPRISE_MB for enterprise; `thresholds.py`)
 MAX_DOCUMENTS_PER_USER=10000       # Files per account, trash included (`inference/quota.py`)
+PLATFORM_SPEND_DAILY_FREE_RUPEES=20    # Rupees per account per UTC day on the platform's key, free tier (`llm/platform_budget.py`, read in `thresholds.py`); past it chat is refused, safety checks refuse or taint, convenience calls are skipped
+PLATFORM_SPEND_DAILY_PRO_RUPEES=200    # Same, pro tier; 0 stops platform-key calls for that tier
+PLATFORM_SPEND_DAILY_ENTERPRISE_RUPEES=  # Same, enterprise; blank = no limit (spend still counted)
 INDEXING_CONCURRENCY=2             # Documents extracted + embedded at once (inference/indexing.py)
 NOTIFICATIONS_EMAIL_ENABLED=False  # Digest email only; nudges are always device-only
 VAPID_PUBLIC_KEY=                  # Web Push public key (GET /api/notifications/push/vapid-key/); blank = closed-browser push off

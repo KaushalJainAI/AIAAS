@@ -810,7 +810,8 @@ def _image_bytes(path: str) -> bytes:
 UNCHECKED_IMAGES = "more raw images than the injection check reads"
 
 
-async def check_raw_images(attachments: Sequence[Any], *, fail_closed: bool = False) -> str | None:
+async def check_raw_images(attachments: Sequence[Any], *, user_id: int,
+                           fail_closed: bool = False) -> str | None:
     """Why this turn's raw images taint it, or None.
 
     The answer is the quote from an image that addresses an AI, or
@@ -860,7 +861,8 @@ async def check_raw_images(attachments: Sequence[Any], *, fail_closed: bool = Fa
                 return moderation.IMAGE_CHECK_FAILED
             continue
         inputs.append((data, image_mime_for(getattr(att, "filename", "") or path)))
-    return await moderation.first_image_injection(inputs, fail_closed=fail_closed)
+    return await moderation.first_image_injection(inputs, user_id=user_id,
+                                                 fail_closed=fail_closed)
 
 
 def _seat_attachments(
@@ -2468,11 +2470,12 @@ def _tool_context(turn: TurnContext, state: AgentState) -> dict[str, Any]:
     return tool_context
 
 
-async def _model_taint(state: AgentState) -> str | None:
+async def _model_taint(state: AgentState, user_id: int) -> str | None:
     """The newest untrusted tool result a model reads as orders to an AI, or None.
 
     Only results inside an envelope are asked: that is third-party text. The
-    user's own message and our refusals are never sent. Fails open
+    user's own message and our refusals are never sent. Fails open on a
+    provider failure; a spent daily budget taints instead
     (`core/safety/moderation.py::first_injection`).
     """
     from core.safety import moderation
@@ -2484,7 +2487,7 @@ async def _model_taint(state: AgentState) -> str | None:
         parsed = provenance.parse_untrusted(message.content)
         if parsed is not None:
             results.append((message.name or "tool", parsed[2]))
-    return await moderation.first_injection(results)
+    return await moderation.first_injection(results, user_id=user_id)
 
 
 def _live_autonomy(turn: TurnContext) -> str:
@@ -2610,7 +2613,7 @@ async def tools_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
     # already stop before anything irreversible, so a verdict would buy nothing.
     # A hit taints the turn exactly as a pattern hit does.
     if tool_context["tainted_by"] is None and tool_context["autonomy"] in ("auto", "full"):
-        tool_context["tainted_by"] = await _model_taint(state)
+        tool_context["tainted_by"] = await _model_taint(state, turn.user_id)
     approved = set(meta.get("approved_tool_calls", []) or [])
     calls, edited = _calls_with_edits(last.tool_calls, meta, approved)
     batch = _Batch(
