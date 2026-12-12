@@ -106,16 +106,23 @@ DELEGATION_TOOLS = frozenset({'run_agent', 'invoke_subagent', 'start_tasks'})
 STANDING_TOOLS = frozenset({'start_mission'})
 
 
-def rule_allow(tool_name: str) -> str:
+def rule_allow(tool_name: str, args: dict | None = None) -> str:
     """Why `auto` runs this call with no judge, or '' to review it.
 
     One definition of `auto` for chat and agents alike: what can be undone
     runs, what cannot is reviewed. The agent ladder has gated on
     `effect="irreversible"` since it was built; chat gated on `sensitive` and
     asked a judge about every one, so the same word meant two things.
+
+    `args` matters for the few calls whose reversibility depends on what they
+    ask for: a dashboard saved public is in front of people with no account,
+    so it is reviewed even though the tool is reversible.
     """
+    from chat.tools.permissions import needs_person_for_args
     from chat.tools.registry import effect_of
 
+    if args is not None and needs_person_for_args(tool_name, args):
+        return ''
     if tool_name in STANDING_TOOLS or tool_name in SPENDY_TOOLS:
         return ''
     if tool_name in DELEGATION_TOOLS:
@@ -438,7 +445,7 @@ def auto_policy(
             # Decided by rule, with no model call, unless the turn has read
             # instruction-shaped text — then nothing gated is waved through.
             tainted_by = context.get('tainted_by') if isinstance(context, dict) else None
-            ruled = '' if tainted_by else rule_allow(name)
+            ruled = '' if tainted_by else rule_allow(name, args)
             if ruled:
                 audits[_key(name, args)] = {
                     'mode': 'auto', 'verdict': 'allow',

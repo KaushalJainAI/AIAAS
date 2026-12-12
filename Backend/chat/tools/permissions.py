@@ -223,13 +223,37 @@ async def is_remembered(
     return False
 
 
+def needs_person_for_args(tool_name: str, args: dict | None) -> bool:
+    """Whether this built-in call goes outward only with a person's say-so.
+
+    Decided by the arguments, because the tool itself is reversible: a dashboard
+    saved `link` or `platform` can be taken back without help, so the tool is
+    not `sensitive` (that would ask on every save). Making it `public` is what
+    puts it in front of people with no account, so that one setting asks.
+    Unattended runs never reach the approval: `save_dashboard` refuses public
+    for them outright (`chat/tools/dashboards.py`).
+    """
+    if tool_name == 'save_dashboard':
+        return str((args or {}).get('visibility') or '').strip().lower() == 'public'
+    return False
+
+
+async def _gated_by_arguments(name: str, args: dict, context: dict[str, Any]) -> bool:
+    if not needs_person_for_args(name, args):
+        return False
+    return not await is_remembered(name, context, args)
+
+
 async def default_policy(name: str, args: dict, context: dict[str, Any]) -> bool:
     """
     Chat's policy: gate credentialed MCP calls that are not plainly reads.
 
     Returns False for built-in tools — those are covered by `SENSITIVE_TOOLS`,
     which `tools_node` checks first and which carries reasoning this cannot see.
+    The exception is a call whose arguments put it outward (`needs_person_for_args`).
     """
+    if await _gated_by_arguments(name, args, context):
+        return True
     if not await carries_credentials(name):
         return False
     from .registry import connector_of, effect_of
@@ -253,6 +277,8 @@ async def unattended_policy(name: str, args: dict, context: dict[str, Any]) -> b
     read of the user's mailbox by a schedule at 3am is exactly the thing worth
     asking about.
     """
+    if await _gated_by_arguments(name, args, context):
+        return True
     if not await carries_credentials(name):
         return False
     return not await is_remembered(name, context, args)
