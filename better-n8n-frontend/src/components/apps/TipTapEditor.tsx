@@ -11,7 +11,7 @@
  * match, best-effort. Undo is TipTap's own, so there is no history stack
  * here: Ctrl+Z works because the page owns the keystroke.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
@@ -38,6 +38,7 @@ import { officeSpecOf } from '../../lib/officeSpec';
 import { readingTime, textStats } from '../../lib/textTools';
 import { toast } from '../../lib/toastStore';
 import { Divider, EditorError, EditorLoading, SaveStatus, StaleBanner, ToolButton, Toolbar } from './EditorChrome';
+import { saveAsCopy, useEditorSafety } from './useEditorSafety';
 import { useRegisterSave } from './useSave';
 import type { EditorProps } from './TextEditors';
 import './tiptap.css';
@@ -161,13 +162,13 @@ export default function TipTapEditor({ doc, onDirtyChange }: EditorProps) {
   );
 
   const draft = useCallback(
-    async (getJSON: () => unknown): Promise<boolean> => {
+    async (getJSON: () => unknown, keepalive = false): Promise<boolean> => {
       const payload = collect(getJSON);
       if (!payload || saving) return false;
       setSaving(true);
       const at = edits.current;
       try {
-        const saved = await documentsService.saveDraft(doc.id, { spec: payload }, etag.current);
+        const saved = await documentsService.saveDraft(doc.id, { spec: payload }, etag.current, { keepalive });
         etag.current = saved.updated_at;
         qc.invalidateQueries({ queryKey: ['documents'] });
         if (edits.current === at) setDirty(false);
@@ -181,6 +182,30 @@ export default function TipTapEditor({ doc, onDirtyChange }: EditorProps) {
       }
     },
     [collect, doc.id, qc, saving],
+  );
+
+  const reload = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    setIsStale(false);
+    setDirty(false);
+    setNonce((n) => n + 1);
+  }, []);
+
+  // "Keep mine as a copy": the page as the editor has it goes into a copy
+  // made from the current file, then the saved page loads.
+  const keepCopy = useCallback(
+    async (getJSON: () => unknown) => {
+      const payload = collect(getJSON);
+      if (!payload || !payload.blocks.length) return;
+      try {
+        await saveAsCopy(doc, (copyId) => documentsService.editOffice(copyId, { spec: payload }));
+        reload();
+      } catch (err) {
+        toast.error('Could not save a copy', apiErrorMessage(err, 'Please try again.'));
+      }
+    },
+    [collect, doc, reload],
   );
 
   if (loading || converting) return <EditorLoading label={converting ? 'Converting to an editable document…' : undefined} />;
@@ -215,15 +240,11 @@ export default function TipTapEditor({ doc, onDirtyChange }: EditorProps) {
       onTitle={setTitle}
       onSubtitle={setSubtitle}
       onDirty={markDirty}
+      etag={etag}
       onSave={save}
       onDraft={draft}
-      onReload={() => {
-        setLoading(true);
-        setError(null);
-        setIsStale(false);
-        setDirty(false);
-        setNonce((n) => n + 1);
-      }}
+      onKeepCopy={keepCopy}
+      onReload={reload}
       onUploadImage={async (file) => {
         const { path } = await documentsService.uploadImage(doc.id, file);
         const url = URL.createObjectURL(await documentsService.assetBlob(doc.id, path));
@@ -342,7 +363,7 @@ function useSpecImages(docId: number, spec: DocumentSpec | null) {
 
 function PageView({
   doc, spec, title, subtitle, blobs, dirty, saving, stale,
-  onTitle, onSubtitle, onDirty, onSave, onDraft, onReload, onUploadImage,
+  onTitle, onSubtitle, onDirty, onSave, onDraft, onKeepCopy, onReload, onUploadImage, etag,
 }: {
   doc: Document;
   spec: DocumentSpec;
@@ -356,9 +377,11 @@ function PageView({
   onSubtitle: (v: string) => void;
   onDirty: (d: boolean) => void;
   onSave: (getJSON: () => unknown, guard?: boolean) => Promise<boolean>;
-  onDraft: (getJSON: () => unknown) => Promise<boolean>;
+  onDraft: (getJSON: () => unknown, keepalive?: boolean) => Promise<boolean>;
+  onKeepCopy: (getJSON: () => unknown) => Promise<void>;
   onReload: () => void;
   onUploadImage: (file: File) => Promise<string>;
+  etag: MutableRefObject<string | undefined>;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -402,7 +425,7 @@ function PageView({
     return () => window.clearTimeout(t);
   }, [dirty, stale, editor, onDraft]);
 
-  // Flush the draft when the tab is hidden or closed.
+  // Leaving or returning (see useEditorSafety): the pending draft goes now, keepalive.
   const draftRef = useRef(onDraft);
   useEffect(() => {
     draftRef.current = onDraft;
@@ -415,21 +438,15 @@ function PageView({
   useEffect(() => {
     dirtyRef.current = dirty;
   }, [dirty]);
-  useEffect(() => {
-    const snapshot = () => editorRef.current?.getJSON();
-    const onHidden = () => {
-      if (document.visibilityState === 'hidden' && dirtyRef.current) void draftRef.current(snapshot);
-    };
-    const onHide = () => {
-      if (dirtyRef.current) void draftRef.current(snapshot);
-    };
-    document.addEventListener('visibilitychange', onHidden);
-    window.addEventListener('pagehide', onHide);
-    return () => {
-      document.removeEventListener('visibilitychange', onHidden);
-      window.removeEventListener('pagehide', onHide);
-    };
-  }, []);
+  useEditorSafety({
+    docId: doc.id,
+    pending: dirty || saving,
+    etag,
+    onNewer: onReload,
+    flush: () => {
+      if (dirtyRef.current) void draftRef.current(() => editorRef.current?.getJSON(), true);
+    },
+  });
 
   useEffect(() => () => {
     editor?.destroy();
@@ -453,7 +470,7 @@ function PageView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {stale && <StaleBanner onReload={onReload} onOverwrite={() => void onSave(() => editor.getJSON(), false)} />}
+      {stale && <StaleBanner onReload={onReload} onKeepCopy={() => void onKeepCopy(() => editor.getJSON())} />}
       <Toolbar>
         <ToolButton onClick={() => editor.chain().focus().undo().run()} disabled={!editor.can().undo()} title="Undo (Ctrl+Z)">
           <Undo2 className="h-4 w-4" />

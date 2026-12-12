@@ -169,12 +169,17 @@ def record_review(result, *, reviewer, verdict: str, comment: str = '',
 
 
 @transaction.atomic
-def recompute(run) -> None:
+def recompute(run, *, sweep_done: bool = False) -> None:
     """Recount, rescore and re-status a run from its results.
 
     Called both when a sweep finishes and after every review, from one place
     rather than two: a score computed twice by two functions is a score that
     eventually disagrees with itself.
+
+    `sweep_done` is True only from the sweep's own finish. A review that lands
+    while the sweep is still running (status `running`) has no pending result
+    yet for the cases not started, so completing the run here would score a
+    partial sweep (E5). Until the sweep finishes, only the counts move.
     """
     results = list(run.results.select_related('review').all())
 
@@ -217,7 +222,7 @@ def recompute(run) -> None:
     run.score = (weighted_score / weighted_total) if weighted_total else None
     run.grader_agreement = (agree_yes / agree_total) if agree_total else None
 
-    if run.status in ('failed', 'cancelled'):
+    if run.status in ('failed', 'cancelled') or (run.status == 'running' and not sweep_done):
         fields = ['passed_count', 'failed_count', 'error_count',
                   'pending_review_count', 'total_cases', 'score',
                   'grader_agreement', 'updated_at']

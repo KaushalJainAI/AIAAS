@@ -60,17 +60,22 @@ export function Divider() {
   return <span className="mx-1 h-5 w-px bg-border/70" aria-hidden />;
 }
 
-export function StaleBanner({ onReload, onOverwrite }: { onReload: () => void; onOverwrite: () => void }) {
+/**
+ * Shown when a save met the server's 412. Nothing is overwritten: "load
+ * newer" replaces the editor's copy with the saved file, and "keep mine"
+ * puts the editor's version in a new copy and then loads the saved file.
+ */
+export function StaleBanner({ onReload, onKeepCopy }: { onReload: () => void; onKeepCopy: () => void }) {
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-warning/40 bg-warning-subtle px-4 py-2 text-[12.5px] text-warning">
       <span className="min-w-0 flex-1">
-        This file changed since you opened it — an agent or another tab may have saved it. Your edit is still here.
+        This file changed since you opened it — an agent or another tab saved it. Your edits are still here.
       </span>
       <button type="button" onClick={onReload} className="inline-flex items-center gap-1 font-medium hover:underline">
         <RotateCcw className="h-3.5 w-3.5" /> Load newer version
       </button>
-      <button type="button" onClick={onOverwrite} className="font-medium hover:underline">
-        Keep mine and save
+      <button type="button" onClick={onKeepCopy} className="font-medium hover:underline">
+        Keep mine as a copy
       </button>
     </div>
   );

@@ -19,6 +19,7 @@ import { parseCsv } from '../../lib/csv';
 import { toCsv, type Grid } from '../../lib/sheetGrid';
 import { toast } from '../../lib/toastStore';
 import { EditorError, EditorLoading, SaveStatus, StaleBanner } from './EditorChrome';
+import { saveAsCopy, useEditorSafety } from './useEditorSafety';
 import { useRegisterSave } from './useSave';
 import type { EditorProps } from './TextEditors';
 import type { UniverSheetHandle } from './UniverSheet';
@@ -140,7 +141,7 @@ export default function SheetEditor({ doc, onDirtyChange }: EditorProps) {
 
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
-  const save = useCallback(async (guard = true): Promise<boolean> => {
+  const save = useCallback(async (guard = true, keepalive = false): Promise<boolean> => {
     const current = apiRef.current?.getSnapshot();
     // Nothing edited, or the grid is not up yet: nothing to save.
     if (!current || !dirty) return true;
@@ -149,12 +150,12 @@ export default function SheetEditor({ doc, onDirtyChange }: EditorProps) {
     try {
       if (isCsv) {
         const saved = await documentsService.updateContent(
-          doc.id, toCsv(snapshotGrid(current), delimiter), guard ? etag.current : undefined,
+          doc.id, toCsv(snapshotGrid(current), delimiter), guard ? etag.current : undefined, { keepalive },
         );
         etag.current = saved.updated_at;
       } else {
         const saved = await documentsService.saveDraft(
-          doc.id, { snapshot: current }, guard ? etag.current : undefined,
+          doc.id, { snapshot: current }, guard ? etag.current : undefined, { keepalive },
         );
         etag.current = saved.updated_at;
       }
@@ -182,29 +183,38 @@ export default function SheetEditor({ doc, onDirtyChange }: EditorProps) {
     return () => window.clearTimeout(t);
   }, [dirty, isStale, loading, save]);
 
-  // Flush when the tab is hidden or closed.
-  const saveRef = useRef(save);
-  useEffect(() => {
-    saveRef.current = save;
-  });
-  const dirtyRef = useRef(dirty);
-  useEffect(() => {
-    dirtyRef.current = dirty;
-  }, [dirty]);
-  useEffect(() => {
-    const onHidden = () => {
-      if (document.visibilityState === 'hidden' && dirtyRef.current) void saveRef.current();
-    };
-    const onHide = () => {
-      if (dirtyRef.current) void saveRef.current();
-    };
-    document.addEventListener('visibilitychange', onHidden);
-    window.addEventListener('pagehide', onHide);
-    return () => {
-      document.removeEventListener('visibilitychange', onHidden);
-      window.removeEventListener('pagehide', onHide);
-    };
+  const reload = useCallback(() => {
+    setLoading(true);
+    setIsStale(false);
+    setNonce((n) => n + 1);
   }, []);
+
+  // "Keep mine as a copy": the grid's edits go into a copy, then the saved
+  // workbook loads. The original is never overwritten.
+  const keepCopy = useCallback(async () => {
+    const current = apiRef.current?.getSnapshot();
+    if (!current) return;
+    try {
+      await saveAsCopy(doc, (copyId) =>
+        isCsv
+          ? documentsService.updateContent(copyId, toCsv(snapshotGrid(current), delimiter))
+          : documentsService.saveDraft(copyId, { snapshot: current }),
+      );
+      reload();
+    } catch (err) {
+      toast.error('Could not save a copy', apiErrorMessage(err, 'Please try again.'));
+    }
+  }, [doc, isCsv, delimiter, reload]);
+
+  // Leaving or returning: send the pending edit keepalive, warn while one is
+  // pending, and reload when another tab or an agent saved a newer version.
+  useEditorSafety({
+    docId: doc.id,
+    pending: dirty || saving,
+    etag,
+    onNewer: reload,
+    flush: () => void save(true, true),
+  });
 
   // The app bar and the unsaved-changes dialog save through this.
   useRegisterSave(
@@ -220,16 +230,7 @@ export default function SheetEditor({ doc, onDirtyChange }: EditorProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {isStale && (
-        <StaleBanner
-          onReload={() => {
-            setLoading(true);
-            setIsStale(false);
-            setNonce((n) => n + 1);
-          }}
-          onOverwrite={() => void save(false)}
-        />
-      )}
+      {isStale && <StaleBanner onReload={reload} onKeepCopy={() => void keepCopy()} />}
       <Suspense fallback={<EditorLoading label="Loading the grid…" />}>
         <UniverSheet
           key={`${doc.id}:${nonce}`}

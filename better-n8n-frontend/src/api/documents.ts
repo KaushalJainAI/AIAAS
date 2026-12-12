@@ -1,4 +1,9 @@
-import apiClient, { API_URL } from './client';
+import apiClient, { API_URL, keepaliveRequest } from './client';
+
+/** `keepalive` sends the save so it survives the page closing (see `keepaliveRequest`). */
+export interface SaveOptions {
+  keepalive?: boolean;
+}
 
 export type KnowledgeBaseBackend = 'vector' | 'fulltext' | 'raw' | 'hybrid';
 
@@ -355,12 +360,17 @@ export const documentsService = {
 
   /** In-browser save for text documents. Sends `If-Match` so a stale editor
    *  gets a 412 instead of clobbering a newer save. */
-  async updateContent(id: number, content: string, expectedUpdatedAt?: string): Promise<Document> {
-    const r = await apiClient.patch<Document>(
-      `/inference/documents/${id}/content/`,
-      { content, ...(expectedUpdatedAt ? { expected_updated_at: expectedUpdatedAt } : {}) },
-      expectedUpdatedAt ? { headers: { 'If-Match': expectedUpdatedAt } } : undefined,
-    );
+  async updateContent(
+    id: number,
+    content: string,
+    expectedUpdatedAt?: string,
+    opts?: SaveOptions,
+  ): Promise<Document> {
+    const url = `/inference/documents/${id}/content/`;
+    const data = { content, ...(expectedUpdatedAt ? { expected_updated_at: expectedUpdatedAt } : {}) };
+    const headers = expectedUpdatedAt ? { 'If-Match': expectedUpdatedAt } : undefined;
+    if (opts?.keepalive) return keepaliveRequest<Document>({ method: 'PATCH', url, data, headers });
+    const r = await apiClient.patch<Document>(url, data, headers ? { headers } : undefined);
     return r.data;
   },
 
@@ -450,11 +460,12 @@ export const documentsService = {
     id: number,
     body: { spec?: unknown; grid?: unknown; snapshot?: unknown },
     expectedUpdatedAt?: string,
+    opts?: SaveOptions,
   ): Promise<Document> {
-    const r = await apiClient.post<Document>(
-      `/inference/documents/${id}/draft/`,
-      { ...body, ...(expectedUpdatedAt ? { expected_updated_at: expectedUpdatedAt } : {}) },
-    );
+    const url = `/inference/documents/${id}/draft/`;
+    const data = { ...body, ...(expectedUpdatedAt ? { expected_updated_at: expectedUpdatedAt } : {}) };
+    if (opts?.keepalive) return keepaliveRequest<Document>({ method: 'POST', url, data });
+    const r = await apiClient.post<Document>(url, data);
     return r.data;
   },
 
@@ -492,11 +503,12 @@ export const documentsService = {
     id: number,
     body: { sheet?: string; set_cells?: { cell: string; value: string | number | boolean | null }[]; spec?: unknown },
     expectedUpdatedAt?: string,
+    opts?: SaveOptions,
   ): Promise<Document> {
-    const r = await apiClient.post<Document>(
-      `/inference/documents/${id}/office/`,
-      { ...body, ...(expectedUpdatedAt ? { expected_updated_at: expectedUpdatedAt } : {}) },
-    );
+    const url = `/inference/documents/${id}/office/`;
+    const data = { ...body, ...(expectedUpdatedAt ? { expected_updated_at: expectedUpdatedAt } : {}) };
+    if (opts?.keepalive) return keepaliveRequest<Document>({ method: 'POST', url, data });
+    const r = await apiClient.post<Document>(url, data);
     return r.data;
   },
 

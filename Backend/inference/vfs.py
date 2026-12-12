@@ -1000,6 +1000,17 @@ def read_binary(scope: FileScope, path: str) -> bytes:
     what `edit_workbook` needs to change a workbook without the model
     re-emitting it. Same walk, so the confinement is the same.
     """
+    return read_binary_versioned(scope, path)[0]
+
+
+def read_binary_versioned(scope: FileScope, path: str) -> tuple[bytes, str | None]:
+    """`read_binary`, plus the version the bytes came from.
+
+    The version is the `updated_at` read from the same row as the bytes, so a
+    caller that hands it back as `write_binary(expected_version=...)` is refused
+    when another writer has saved the file since (F7): two agents editing one
+    workbook cannot both succeed from the same read.
+    """
     parent_parts, name = _split_leaf(scope, path)
     folder = _folder_at(scope, parent_parts)
     doc = _document_in(scope, folder, name)
@@ -1021,7 +1032,7 @@ def read_binary(scope: FileScope, path: str) -> bytes:
         data = handle.read(AGENT_FILE_BINARY_BYTES + 1)
     if len(data) > AGENT_FILE_BINARY_BYTES:
         raise VfsError(f'{shown} is too large to open here.')
-    return data
+    return data, _version(doc)
 
 
 def read_image(scope: FileScope, path: str) -> tuple[bytes, str]:
@@ -1159,7 +1170,8 @@ def _write_text_locked(scope: FileScope, parent_parts, folder, name: str, text: 
 
 
 def write_binary(scope: FileScope, path: str, data: bytes, *, text: str = '',
-                 spec: dict | None = None, overwrite: bool = False) -> dict:
+                 spec: dict | None = None, overwrite: bool = False,
+                 expected_version: str | None = None) -> dict:
     """Save a rendered binary — a deck, a workbook, a Word file, an image.
 
     The bytes go to the document's `FileField` (the same storage an upload
@@ -1218,6 +1230,12 @@ def write_binary(scope: FileScope, path: str, data: bytes, *, text: str = '',
     # reason: two renders to one new path must not both create it.
     with _name_lock(scope.user, folder, requested):
         existing = _document_in(scope, folder, name)
+        if expected_version:
+            # The caller read the file at this version and is replacing it:
+            # refuse when someone wrote it since (F7). Checked under the name
+            # lock, so two writers cannot both pass the same read.
+            _require_fresh(scope, existing, expected_version,
+                           render(scope, list(parent_parts) + [name]))
         if existing is not None:
             if overwrite and existing.file_type == file_type:
                 return _replace_in_place(scope, parent_parts, existing, data, text, spec)
@@ -1288,6 +1306,14 @@ def _replace_in_place(scope: FileScope, parent_parts: Sequence[str], doc: Docume
     # A pending office draft renders first, so the version this overwrite
     # keeps holds the file as the app left it rather than a stale render.
     doc = drafts.ensure_rendered(doc)
+    if isinstance((doc.metadata or {}).get('draft'), dict):
+        # The render failed, so the person's unsaved edits exist only as the
+        # draft. replace_bytes would clear it: refuse, and say so (F9).
+        raise VfsError(
+            f'{render(scope, list(parent_parts) + [doc.name])} has edits from the app '
+            f'that are not saved to the file yet, and they could not be saved just now. '
+            f'Nothing was written. Try again in a minute, or open the file to save it.'
+        )
     before = changes.doc_state(doc)
     doc = replace_bytes(doc, data, text=text or '', spec=spec, version_source='agent',
                         author=scope.author)

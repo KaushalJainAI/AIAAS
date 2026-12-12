@@ -256,6 +256,12 @@ async def _stalled_documents():
     return {'requeued': await sync_to_async(sweep_stalled_documents)()}
 
 
+async def _pending_drafts():
+    # Office drafts whose render a restart lost (F8).
+    from inference.drafts import sweep_orphaned_drafts
+    return await sync_to_async(sweep_orphaned_drafts)()
+
+
 async def _esign_expiry():
     # Sent signature requests nobody answered expire (T2).
     from esign.provider import expire_stale
@@ -299,6 +305,7 @@ PERIODIC_JOBS: tuple[PeriodicJob, ...] = (
                 _video_polls),
     PeriodicJob('inference.sweep_stalled_documents',
                 'INDEXING_STALL_SWEEP_SECONDS', _stalled_documents),
+    PeriodicJob('inference.sweep_pending_drafts', 'DRAFT_SWEEP_SECONDS', _pending_drafts),
     PeriodicJob('chat.sweep_interrupted_turns', 'RUN_RECOVERY_SWEEP_SECONDS',
                 _interrupted_chats),
     PeriodicJob('esign.sweep_expired', 'ESIGN_SWEEP_SECONDS', _esign_expiry),

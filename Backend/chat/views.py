@@ -283,10 +283,18 @@ async def send_message_stream(request, session_id: str):
         return unauthenticated()
 
     # A send while this session is already answering would interleave two
-    # transcripts. Attach to the turn in flight instead of starting a rival.
+    # transcripts. It used to attach to the turn in flight, which showed the
+    # send as accepted and then dropped its text, because the message was never
+    # stored (C9, including the window right after Stop while the partial answer
+    # is still being saved). Refuse it with the reason, so the composer keeps the
+    # text and the person can send again once the reply has ended. Following a
+    # turn that is already running is the attach endpoint's job.
     live = runs.get(session_id)
-    if live is not None and live.status == "running" and live.user_id == user.id:
-        return stream_response(live)
+    if live is not None and live.status == "running":
+        return JsonResponse({
+            "error": "This chat is still answering. Wait for the reply, or stop it, then send again.",
+            "code": "turn_in_progress",
+        }, status=409)
 
     payload = json_body(request)
 

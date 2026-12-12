@@ -66,7 +66,7 @@ export function Frame({ file, children, extra, hint }: { file: TextFile; childre
   if (file.error) return <EditorError message={file.error} />;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {file.stale && <StaleBanner onReload={file.reload} onOverwrite={() => void file.overwrite()} />}
+      {file.stale && <StaleBanner onReload={file.reload} onKeepCopy={() => void file.keepCopy()} />}
       {children}
       <SaveStatus
         dirty={file.dirty}

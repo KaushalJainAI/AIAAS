@@ -135,6 +135,26 @@ class ChatSessionSerializer(serializers.ModelSerializer):
             )
         return level
 
+    def validate_memory_enabled(self, value):
+        """A turn waiting for an approval cannot have memory switched under it (C18).
+
+        Memory decides which checkpoint thread a resume reads: switching either
+        way while a pause is open made the answer land on the wrong thread, and
+        the approval was dropped. Blocked with the reason instead, so the
+        person answers the card first, then changes memory.
+        """
+        inst = self.instance
+        if inst is None or bool(value) == bool(inst.memory_enabled):
+            return value
+        from chat.models import ChatMessage
+
+        last = (ChatMessage.objects.filter(session=inst, role='assistant')
+                .order_by('-id').first())
+        if last is not None and (last.metadata or {}).get('paused_thread_id'):
+            raise serializers.ValidationError(
+                'A turn is waiting for your approval. Answer it first, then change memory.')
+        return value
+
     def validate_autonomy(self, value):
         """ask | auto | full | plan. `full` (Full auto) skips every approval;
         it is set per conversation and is refused as an account default

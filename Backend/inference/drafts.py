@@ -311,3 +311,29 @@ def _cell_text(value) -> str:
     if isinstance(value, bool):
         return str(value)
     return str(value)
+
+
+#: Drafts a sweep renders per run; the rest wait for the next one.
+SWEEP_BATCH = 50
+
+
+def sweep_orphaned_drafts(limit: int = SWEEP_BATCH) -> dict:
+    """Render office drafts that no reader or background task will ever render.
+
+    The draft's render task lives in the process that saved the draft. A deploy
+    or an OOM kill between the save and the quiet period drops it, and a
+    document nobody opens again keeps its pre-edit text in the search index
+    (F8). This sweep finds drafts still stored and renders each one that is
+    quiet, under the same rules as the background task (`maybe_render_draft`
+    with `seen`, so a newer draft is left for its own render). Returns counts.
+    """
+    pending = Document.objects.filter(metadata__has_key='draft').order_by('updated_at')[:limit]
+    rendered = checked = 0
+    for doc in pending:
+        draft = (doc.metadata or {}).get('draft')
+        if not isinstance(draft, dict):
+            continue
+        checked += 1
+        if maybe_render_draft(doc.id, draft.get('saved_at')):
+            rendered += 1
+    return {'checked': checked, 'rendered': rendered}

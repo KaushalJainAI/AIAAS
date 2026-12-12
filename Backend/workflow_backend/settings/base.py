@@ -737,6 +737,8 @@ VIDEO_POLL_SWEEP_SECONDS = int(os.environ.get('VIDEO_POLL_SWEEP_SECONDS', '30'))
 # Re-queue documents stuck pending/processing after a restart (F6).
 INDEXING_STALL_SWEEP_SECONDS = int(
     os.environ.get('INDEXING_STALL_SWEEP_SECONDS', '300'))
+# Office drafts whose render was lost to a restart are rendered by this sweep (F8).
+DRAFT_SWEEP_SECONDS = int(os.environ.get('DRAFT_SWEEP_SECONDS', '300'))
 # E-sign: public base URL the provider calls back to (T2), how long a sent
 # request may circulate before it expires, and how often that sweep runs.
 ESIGN_CALLBACK_BASE_URL = os.environ.get('ESIGN_CALLBACK_BASE_URL', '')
@@ -836,6 +838,11 @@ CELERY_BEAT_SCHEDULE = {
     'sweep-stalled-documents': {
         'task': 'inference.sweep_stalled_documents',
         'schedule': INDEXING_STALL_SWEEP_SECONDS,
+    },
+    # Office drafts a restart left unrendered (F8).
+    'sweep-pending-drafts': {
+        'task': 'inference.sweep_pending_drafts',
+        'schedule': DRAFT_SWEEP_SECONDS,
     },
     # Chat turns cut by a deploy: an unanswered user message past the
     # staleness window gets an interrupted marker (C4). Same cadence as
