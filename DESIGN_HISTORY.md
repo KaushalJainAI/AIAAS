@@ -4270,3 +4270,53 @@ Reproduced locally on Windows against this branch with a fresh e2e_serve --fresh
 The bug, in Backend/e2e/script.py::_agent_id: int(agent.get(agent_id, agent[id])) evaluates the default eagerly, so a summary with agent_id but no id raised KeyError, which the surrounding except swallowed; the regex fallback then required agent_id and name adjacency, which A1s updated_at field (inserted between id and name in _agent_summary) breaks. The unit test passed because its hand-written fixture had the two fields adjacent and never exercised the JSON path. Harness fix only, no product code touched: lazy agent_id/id lookup in the JSON path, and a fallback that takes the last id before the matched name instead of assuming adjacency. The test fixture now mirrors the real _agent_summary shape (verified failing-first before the fix).
 
 Validation: e2e.tests 26 tests pass; flows 03/06/07 at both viewports (8 tests) pass against a fresh e2e_serve --fresh with the CI jobs env (E2E_FLOWS=1, E2E_API_URL/E2E_API_TARGET=http://localhost:8765, e2e settings); tsc -b --force and npm run lint clean. Residual risk: _agent_id fallback is still a heuristic for non-JSON results; if _agent_summary shape changes again, the strengthened fixture (which now pins the real shape including field order) should fail in test_script.py, not silently in CI flows.
+
+## H-206 · Twelfth wave (2026-12-12): a row stays only if it wins on cost, speed or intelligence
+
+Area: model-catalogue  
+Files: populate_models.py, llm/catalog_refresh.py, imagine/services/catalog.py, better-n8n-frontend/src/lib/tts.ts, llm/tests/test_seed_catalogue.py, imagine/tests/test_catalog.py, imagine/tests/test_api.py, scripts/seed_improve.py
+
+**The rule (the user's, 2026-12-12):** a model is useless unless it wins on
+cost, speed or intelligence, and every major provider stays. Applied as a
+Pareto frontier over blended price (3 input : 1 output, from `/v1/models`),
+Artificial Analysis output tokens/s and AA Intelligence Index, with near-ties
+(10% on price and speed, 1 point of index) counted as ties so noise decides
+nothing. `:free` tiers were left out of the comparison: at $0 they "beat"
+everything, and the seed keeps no named free row (the free router is the free
+tier). Two standing exceptions kept their place: **every major lab keeps its
+latest flagship** (the 2026-11-11 frontier-lab rule; so Muse Wonder, Grok 4.7,
+Mistral Large 4, Kimi K3.1 Pro, DeepSeek V4.1 Flash, Seed 2.0 Mini and MiMo
+Pro UltraSpeed stay although dominated), and **plumbing rows stay**
+(`openai/gpt-6-luna` is `IMAGINE_AGENT_MODEL`; Spark 1.3 Contributor is the
+judge; Llama 4 Scout the reviewer, OCR and injection model).
+
+Results, OpenRouter: 31 rows retired (Opus 5.5 and Sonnet 5.5 among them --
+Gemini 4 Neon and Hydrogen beat each on all three axes), 13 added (GPT-6.3
+Astra, GPT-6.2 Sol and Sol Pro, Gemini 4 Neon and Hydrogen, Qwen4 Max and 35B
+A3B, MiniMax M4, GLM 5.4, Nemotron 3.5 Super VL -- the fastest row at 339
+tok/s -- and three new labs on the frontier: StepFun Step 5, Tencent Hy4 Flash,
+Thinking Machines Inkling 2 Mini, whose second generation serves structured
+output). Re-priced from live: DeepSeek V4.1 Flash 1017 ($0.006/$0.50 ->
+$0.15/$0.60), Kimi K3.1 Pro ($2/$10 -> $0.253/$8.10), GLM 5.3 Flash
+($0.0399/$0.0784 -> $0.074/$0.24). OpenAI direct: 6.1 Sol -> 6.2 Sol, 6 Astra
+-> 6.3 Astra, Terra added, GPT Image 2.5 -> 2.6. NIM and Ollama untouched (NIM
+needs an entitlement test with the production key; none was run).
+`SUGGESTED_SUCCESSORS` was also re-chained: 101 hints pointed at rows earlier
+waves had already retired, so each now follows its chain to a seeded row.
+
+Media used the AA arenas (image T2I v2.1, video T2V v2.1 with audio, speech)
+with the same price/quality frontier. Image: GPT Image 2.6 Sunburst, Nano
+Banana 3, FLUX 3.1 Image, MAI-Image-2.7 Flash, Muse Image, plus 2.6 Flare
+(speed tier) and Recraft V4.1 Flash V2 (only vector/design model). Video: Wan
+3.0, Gemini Omni 1.2 Flash, Hailuo 3 Max, HeyGen Video 1 (cheapest), Wan 3.0
+Prime (fast tier); Kling 3.0 Pro had left OpenRouter. Speech: Qwen-Audio-3.1
+Plus and Speechify Simba 3.5 join; Gemini Flash-Lite TTS, Grok Voice and
+MAI-Voice-2 Flash go. **Gemini 3.8 Flash TTS stays first (the audio default)
+although Qwen 3.1 ranks higher**, because it is the top row with a fixed voice
+list and OpenRouter refuses a speech call with no voice.
+
+How it was done, for next time: the AA figures were collected by an
+`opencode` agent on Muse Ember 1.1 free (zero cost) and spot-checked against
+the AA pages; figures it could not find were taken from the leaderboard page's
+embedded JSON (`"intelligenceIndex"`). The AA index scale moved since H-145
+(Gemma 4 now scores about 4), so compare within one day's pull only.
