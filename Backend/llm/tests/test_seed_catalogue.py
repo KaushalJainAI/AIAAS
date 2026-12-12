@@ -205,7 +205,7 @@ class SeedRowShapeTests(SimpleTestCase):
     #: and video endpoints rather than chat models.
     ROUTERS = ('openrouter/auto', 'openrouter/auto-beta', 'openrouter/free',
                'typesafe/jev-router')
-    PER_UNIT = ('gpt-image-2.5-sunburst', 'gpt-image-2.5-flare')
+    PER_UNIT = ('gpt-image-2.6-sunburst', 'gpt-image-2.6-flare')
 
     def test_every_paid_row_declares_a_price(self):
         # `llm/pricing.py` reads `is_free` to tell a genuinely free model from
