@@ -10,7 +10,8 @@
  * Proposing a config you cannot see or override would be the wrong trade —
  * the point of the board is that the agent's choices stay inspectable.
  */
-import { useMemo, useState, useEffect } from 'react';
+import { createContext, useContext, useMemo, useState, useEffect } from 'react';
+import { fieldMessages } from '../lib/fieldErrors';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -50,6 +51,7 @@ import orgsService from '../api/orgs';
 import toolsService from '../api/tools';
 import { mcpService } from '../api/mcp';
 import agentsService, { type Agent } from '../api/agents';
+import { grantsOffHere as grantsOffHereFrom } from '../lib/grantAvailability';
 import { useRestoreRevision } from '../hooks/useRestoreRevision';
 import { logsService } from '../api';
 import { cn } from '../lib/utils';
@@ -250,9 +252,13 @@ function RevisionHistory({ agentId, onRestored }: {
 
 /** One labeled control on the board. `path` is the field's own key — not
  *  read here, just carried onto the DOM so a field can be found by it. */
+/** The server's last word on each field (`path` -> message), set by a rejected save. */
+const FieldErrorsContext = createContext<Record<string, string>>({});
+
 function Knob({ path, label, hint, children }: {
   path: string; label: string; hint?: string; children: React.ReactNode;
 }) {
+  const error = useContext(FieldErrorsContext)[path];
   return (
     <div data-field={path} className="rounded-md -mx-2 px-2 py-1.5">
       <div className="flex items-center gap-2 mb-1">
@@ -260,6 +266,9 @@ function Knob({ path, label, hint, children }: {
         {hint && <span className="ml-auto text-[11px] text-muted-foreground">{hint}</span>}
       </div>
       {children}
+      {error && (
+        <p role="alert" className="mt-1 text-[12px] text-destructive">{error}</p>
+      )}
     </div>
   );
 }
@@ -491,6 +500,19 @@ export default function AgentBuilder() {
   const agentId = isNew ? null : Number(id);
 
   const [cfg, setCfg] = useState<AgentConfig>(DEFAULT_AGENT);
+  /** The server's field errors from the last rejected save, shown beside each field. */
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  // Grants whose engine is switched off on this server, with the server's reason.
+  // Read once and kept: the set only changes when the deployment does.
+  const capabilities = useQuery({
+    queryKey: ['agent-capabilities'],
+    queryFn: () => agentsService.capabilities(),
+    staleTime: 10 * 60 * 1000,
+  });
+  const grantsOffHere = useMemo(
+    () => grantsOffHereFrom(capabilities.data ?? []),
+    [capabilities.data],
+  );
   /** Which group of sections is on screen. Pure display filtering — every
    *  tab shares the same `cfg`. */
   const [tab, setTab] = useState<TabId>('basics');
@@ -679,6 +701,7 @@ export default function AgentBuilder() {
     onSuccess: (agent) => {
       queryClient.invalidateQueries({ queryKey: ['agents'] });
       queryClient.invalidateQueries({ queryKey: ['agent', id] });
+      setFieldErrors({});
       toast.success(isNew ? `${agent.name} created` : 'Saved');
       // Adopt what the server stored, not what was sent: it normalises (tag
       // order, connector shape), and a board that differs from the saved copy
@@ -695,6 +718,8 @@ export default function AgentBuilder() {
         return;
       }
       const data = err.response?.data;
+      // Each field the server named gets its message beside the field itself.
+      setFieldErrors(fieldMessages(data));
       const first = data && Object.entries(data)[0];
       const errorTab = first && FIELD_TAB[first[0]];
       if (errorTab) setTab(errorTab);
@@ -788,8 +813,17 @@ export default function AgentBuilder() {
     [activeProvider, effectiveModel]
   );
 
-  const set = <K extends keyof AgentConfig>(k: K, v: AgentConfig[K]) =>
+  // Editing a field clears the error the server gave it: the message was about
+  // the value that has just been replaced.
+  const set = <K extends keyof AgentConfig>(k: K, v: AgentConfig[K]) => {
     setCfg((c) => ({ ...c, [k]: v }));
+    setFieldErrors((errs) => {
+      if (!(k in errs)) return errs;
+      const next = { ...errs };
+      delete next[k];
+      return next;
+    });
+  };
   const setTool = (k: keyof AgentConfig['tools'], v: boolean) =>
     setCfg((c) => ({ ...c, tools: { ...c.tools, [k]: v } }));
   /* One tool's allow/ask/deny. Picking the active mode clears it back to
@@ -1050,24 +1084,32 @@ export default function AgentBuilder() {
 
   /** One tool's switch: a toggle, or (for a grant nothing serves yet) a row
    *  shown but off, so an agent that already has it on can turn it off. */
-  const toolSwitch = (k: ToolKey, label: string, hint: string) =>
-    UNSERVED_TOOLS.has(k) ? (
-      // Nothing serves this grant yet (`runtime.UNSERVED_GRANTS`),
-      // so a working switch would promise a tool no run is handed.
-      // Shown, not hidden, so an agent that already has it on can
-      // see it and turn it off.
-      <div className="flex items-start gap-2.5 py-1 opacity-60">
-        <Switch checked={cfg.tools[k]} onChange={(v) => { if (!v) setTool(k, false); }} label={label} />
-        <span>
-          <span className="block text-[13px]">{label}</span>
-          <span className="block text-[12px] text-muted-foreground">Not available yet — runs are never given this tool.</span>
-        </span>
-      </div>
-    ) : (
-      <Toggle on={cfg.tools[k]} onChange={(v) => setTool(k, v)} label={label} hint={hint} />
-    );
+  const toolSwitch = (k: ToolKey, label: string, hint: string) => {
+    // Why this grant cannot run on this server, if it cannot: the engine behind
+    // it is switched off (`GET /orchestrator/capabilities/`).
+    const offHere = grantsOffHere[k];
+    if (UNSERVED_TOOLS.has(k) || offHere) {
+      // Nothing serves this grant yet, or its engine is off here, so a working
+      // switch would promise a tool no run is handed. Shown, not hidden, so an
+      // agent that already has it on can see it and turn it off.
+      const reason = offHere
+        ? `Not available on this server. ${offHere}`
+        : 'Not available yet — runs are never given this tool.';
+      return (
+        <div className="flex items-start gap-2.5 py-1 opacity-60">
+          <Switch checked={cfg.tools[k]} onChange={(v) => { if (!v) setTool(k, false); }} label={label} />
+          <span>
+            <span className="block text-[13px]">{label}</span>
+            <span className="block text-[12px] text-muted-foreground">{reason}</span>
+          </span>
+        </div>
+      );
+    }
+    return <Toggle on={cfg.tools[k]} onChange={(v) => setTool(k, v)} label={label} hint={hint} />;
+  };
 
   return (
+    <FieldErrorsContext.Provider value={fieldErrors}>
     <div className="h-full flex flex-col">
       <header className="px-4 md:px-6 py-3 md:py-4 border-b border-border flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
@@ -1814,5 +1856,6 @@ export default function AgentBuilder() {
         />
       )}
     </div>
+    </FieldErrorsContext.Provider>
   );
 }

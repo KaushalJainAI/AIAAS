@@ -42,6 +42,17 @@ export interface AgentRunStarted {
 /** What the server accepts. Everything read-only is stripped by the caller. */
 export type AgentInput = Partial<AgentConfig> & Pick<AgentConfig, 'name'>;
 
+/** One grant as `GET /orchestrator/capabilities/` describes it (`agents/views/capabilities.py`). */
+export interface GrantCapability {
+  key: string;
+  tools: string[];
+  scope: string | null;
+  engine_live: boolean;
+  engine_reason?: string;
+  risk: string;
+  served: boolean;
+}
+
 const agentsService = {
   list: async (): Promise<Agent[]> => {
     const { data } = await apiClient.get<Agent[]>('/orchestrator/agents/');
@@ -66,6 +77,16 @@ const agentsService = {
   update: async (id: number | string, config: Partial<AgentConfig>): Promise<Agent> => {
     const { data } = await apiClient.patch<Agent>(`/orchestrator/agents/${id}/`, config);
     return data;
+  },
+
+  /**
+   * Every grant the runtime serves, and whether the engine behind it is
+   * running on this server. `engine_live: false` means the grant cannot run
+   * here whatever the agent says, so the builder must not present it as on.
+   */
+  capabilities: async (): Promise<GrantCapability[]> => {
+    const { data } = await apiClient.get<{ grants?: GrantCapability[] }>('/orchestrator/capabilities/');
+    return data.grants ?? [];
   },
 
   /**
