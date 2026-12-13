@@ -1692,7 +1692,9 @@ async def check_guardrails(agent, user, *, caller: str = '',
     from agents.spend import make_hit
 
     spent = await _spend_this_month(agent, user)
-    if spent < cap or is_attended(caller, attended):
+    # An unnamed caller counts as unwatched: refusing is the safe answer when
+    # nobody said a person is there to raise the cap.
+    if spent < cap or (bool(caller) and is_attended(caller, attended)):
         # Attended and at the cap: the run starts, and `agent_node` pauses it
         # before the first model call. Nothing has been spent by then.
         return

@@ -663,7 +663,7 @@ async def start_suite_run(suite, agent, user, *, notes: str = '') -> str:
             f'"{suite.name}" has no active cases. Add one before running it.{hint}'
         )
 
-    await check_guardrails(agent, user)
+    await check_guardrails(agent, user, caller='eval')
     provider, model = await resolve_agent_model(agent, user)
     await llm.preflight(
         provider=provider,
