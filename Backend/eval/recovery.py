@@ -29,11 +29,16 @@ ORPHAN_MESSAGE = 'interrupted — the process running this sweep stopped'
 
 @sync_to_async
 def _orphans(limit: int = 20) -> list:
+    from django.db.models import Q
+
     from .models import EvalRun
 
     cutoff = timezone.now() - timedelta(seconds=EVAL_ORPHAN_SECONDS)
+    # A cancelled sweep whose process died never gets `completed_at`, which
+    # blocks deleting its suite (E6). It is closed here too, still cancelled.
     return list(
-        EvalRun.objects.filter(status='running', updated_at__lt=cutoff)
+        EvalRun.objects.filter(updated_at__lt=cutoff)
+        .filter(Q(status='running') | Q(status='cancelled', completed_at__isnull=True))
         .order_by('updated_at')[:limit]
     )
 
@@ -41,19 +46,24 @@ def _orphans(limit: int = 20) -> list:
 @sync_to_async
 def _close(run) -> bool:
     """Fail a stale run and error its open results. Returns True if closed."""
+    from django.db.models import Q
+
     from . import supervision
     from .models import EvalResult, EvalRun
 
-    fresh = EvalRun.objects.filter(pk=run.pk, status='running').first()
+    fresh = EvalRun.objects.filter(
+        Q(status='running') | Q(status='cancelled', completed_at__isnull=True),
+        pk=run.pk).first()
     if fresh is None:
         return False
+    was_cancelled = fresh.status == 'cancelled'
     EvalResult.objects.filter(
         run_id=fresh.pk, status__in=('running', 'pending')
     ).update(
         status='error', error_message=ORPHAN_MESSAGE,
         updated_at=timezone.now(),
     )
-    fresh.status = 'failed'
+    fresh.status = 'cancelled' if was_cancelled else 'failed'
     fresh.error_message = ORPHAN_MESSAGE
     fresh.completed_at = fresh.completed_at or timezone.now()
     if fresh.started_at and fresh.completed_at:

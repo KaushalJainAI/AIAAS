@@ -55,6 +55,7 @@ configures tool by tool.
 | Worker mode | A worker saved as `ask`, started from a chat in `auto`, works at `auto`. `plan`/`review` workers, per-tool `ask` rules and evals are unchanged. | `agents/agent/runtime.py::lifted_autonomy` |
 | Worker requests | A subagent's approval comes to the chat. In `ask` the person decides on a card; in `auto` the manager decides, under the same floor. | `chat/tools/agents.py::answer_subagent` |
 | Approval scopes | once / this chat / always; worker requests have no "always". | `chat/turn/agent.py::approve_tool_call` |
+| Edit before approving | The person may change a paused call's arguments and approve that: same tool, only arguments it takes, same kinds of value, approved once only. The edit is substituted before the gates and dispatch doors, so it is checked against grants and scopes exactly as the model's call would be; it cannot widen reach. The model is told the call was edited. | `chat/turn/edits.py`, `tools_node` |
 | Readable cards | A call is described in words on the server, secrets redacted by key. | `chat/tools/describe.py` |
 | Knowledge-base writes ask | `create_knowledge_base` and `add_to_knowledge_base` are `irreversible`, so they ask in `ask`, `review` and `auto` and run unasked only in `full`. In chat's `auto`, the reviewer always asks for them, before any judge runs, and a manager's answer cannot lower that. | `agents/agent/runtime.py::sensitive_tools_for`, `chat/turn/reviewer.py::static_check` |
 | Questions | Agents ask structured questions instead of guessing; unattended runs proceed on a stated assumption. | `chat/tools/ask.py` |
@@ -64,9 +65,9 @@ configures tool by tool.
 | Control | Threat | Code |
 |---|---|---|
 | Input sanitizer | *Direct* attempts — read through disguises (look-alike letters, invisible characters, leetspeak, spacing, base64). Refuses the whole message; never rewrites it. | `core/safety/security.py`, `core/http/middleware.py` |
-| Taint flag | A tool result that addresses an AI marks the turn; `auto` then asks before anything irreversible, and memory becomes read-only. Patterns first; then, in an `auto`/`full` turn with no pattern hit, a model is asked about each new untrusted result (plain prose passes the patterns). A hit taints the turn; the model fails open, verdicts are cached in memory (512, LRU), and `ask`/`review` never ask. | `core/safety/provenance.py::instruction_shaped`, `core/safety/moderation.py::injection_check` / `first_injection`, `chat/turn/agent.py::_model_taint` |
+| Taint flag | A tool result that addresses an AI marks the turn; `auto` then asks before anything irreversible, and memory becomes read-only. Patterns first; then, in an `auto`/`full` turn with no pattern hit, a model is asked about each new untrusted result (plain prose passes the patterns). A hit taints the turn; the model fails open, verdicts are cached in memory (512, LRU), and `ask`/`review` never ask. The mark is **sticky for the turn**: every source is recorded in graph state (`AgentState.taint`, first seen first), so curation folding the poisoned result out of the transcript, or a pause and resume, does not clear it. A new turn starts clean. | `core/safety/provenance.py::instruction_shaped`, `core/safety/moderation.py::injection_check` / `first_injection`, `chat/turn/agent.py::_taint_sources` / `_model_taint` |
 | Enclosed third-party text | Every tool result and uploaded file reaches the model inside `<untrusted_data source="…" tag="…">`. The tag is random per request, and any envelope marker inside the text is neutralised, so a page cannot close its own envelope. A tool whose output is only ours declares `trusted_output=True` (clock, planning, charts, ask) and is not enclosed. Refusals are our own sentences and are never enclosed. The tag is made once per run and kept across an approval pause and resume, so every envelope in a run shares one tag. | `core/safety/provenance.py::wrap_untrusted`, `chat/turn/agent.py::enclose_result`, `chat/tools/registry.py` (`trusted_output`) |
-| Uploads and search seeds | An uploaded file's text, and the result of a `/search` or `/research` seed that runs before the first model call, are enclosed and scanned like a tool result. Patterns run in every mode; in `auto`/`full` the model is asked when they find nothing. A hit taints the turn as `upload`, or as the seed's tool name. A raw PDF or office file (sent as a file block, not wrapped) is scanned through its extracted text the same way, and the question carries one trusted line saying attached files are third-party content. A raw image is read by a vision model (`meta-llama/llama-4-scout`) in `auto`/`full`, up to four a turn; a hit taints the turn as `upload`. | `chat/turn/pipeline.py` (`initial_taint`), `chat/turn/agent.py::_describe_attachment_for_text_model`, `chat/turn/agent.py::prepare_attachments` (`scan_text`), `chat/turn/agent.py::check_raw_images`, `core/safety/moderation.py::image_injection_check` |
+| Uploads and search seeds | An uploaded file's text, and the result of a `/search` or `/research` seed that runs before the first model call, are enclosed and scanned like a tool result. Patterns run in every mode; in `auto`/`full` the model is asked when they find nothing. A hit taints the turn as `upload`, or as the seed's tool name. A raw PDF or office file (sent as a file block, not wrapped) is scanned through its extracted text the same way, and the question carries one trusted line saying attached files are third-party content. A raw image is read by a vision model (`meta-llama/llama-4-scout`) in `auto`/`full`, up to eight a turn; a hit taints the turn as `upload`, and so does a turn with more images than that. A scanned PDF's pages are read from their pictures at upload, so their words are enclosed and scanned like any upload's text; a page left unread keeps the file `scan_incomplete`, which taints in every mode. | `chat/turn/pipeline.py` (`initial_taint`), `chat/turn/agent.py::_describe_attachment_for_text_model`, `chat/turn/agent.py::prepare_attachments` (`scan_text`), `chat/turn/agent.py::check_raw_images`, `core/safety/moderation.py::image_injection_check`, `inference/ocr.py::read_pdf` |
 | Taint carried by workers | A worker started from a tainted turn starts tainted. A delegation whose own brief reads like orders starts tainted as `delegated task`. The taint is stored on the run's log, so a worker resumed after an approval comes back tainted. It only widens: a later clean result does not clear it. | `agents/agent/runtime.py::run_agent` (`inherited_taint`), `_remember_taint`, `chat/tools/agents.py`, `chat/tools/tasks.py` |
 | URL provenance | Stops the "open `evil.example/?d=<your data>`" leak: a composed URL carrying data is refused unless the user or a tool result supplied it. | `provenance.check_fetch` |
 | No auto-loading images | A remote image in a reply is a link, never an `<img>`. | `MarkdownMessage.tsx` |
@@ -92,7 +93,7 @@ configures tool by tool.
 
 | Control | Code |
 |---|---|
-| Spend cap per agent, enforced on the recorded number | `agents/spend.py`, `check_guardrails` |
+| Spend cap per agent (`null` = unlimited, `0` = no spend), enforced on the recorded number before the run and again before every model call; a watched run pauses to ask to raise it, an unwatched run stops. A failed ledger write is parked on the run, not dropped | `agents/spend.py`, `check_guardrails`, `chat/turn/agent.py::_spend_gate`, `agents/agent/spend_cap.py`, `logs/costs.py` |
 | Iteration cap, wall-clock limit, graceful last answer | `TurnContext.max_iterations`, `agents/budget.py` |
 | Delegation depth, budget split up front, result-size caps | `agents/agent/orchestrator.py` |
 | Tool output bounded; the rest archived, not silently cut | `chat/tools/tool_output.py` |
@@ -111,7 +112,12 @@ A message or email sent while a person is watching waits `OUTBOUND_HOLD_SECONDS`
 
 | Rule | Code |
 |---|---|
-| Only attended sends wait. Unattended runs (`trigger`, `orchestrator`, `mission`) and evals send at once, as before | `messaging/holds.py::should_hold` |
+| Only attended sends wait. A chat turn, a run a person started, and a worker started from either (the attendedness is passed down and stamped on the run, so a resume keeps it) are attended. Schedules, triggers, missions, their workers and evals send at once | `messaging/holds.py::should_hold`, `agents/grants.py::is_attended`, `chat/tools/agents.py::delegator_attended` |
+| A hold is cancelled at delivery if the account is paused, its run was cancelled, or Stop was pressed (at or after it was queued) in the chat it came from or in the chat its worker worked for. The stop is kept on the chat (`ChatSession.stopped_at`), so a new turn on the same chat, the registry forgetting the turn, or a restart cannot lose it. "Queued" is when the send tool began (`PendingSend.queued_at`, stamped at the tool's entry), not when its row landed — a stop pressed while the insert was in flight still cancels — and the check runs again after the claim, before anything goes out | `messaging/holds.py::_stop_reason`, `deliver`, `create`; `chat/tools/talk.py::message_send`, `chat/tools/google/gmail.py::gmail_send_message` |
+| Stopping a chat also stops the runs it delegated. Each live or approval-paused run with that chat is stopped through the same door the Run view's stop uses (`cancel_agent_run`, with the detached-worker fallback), so a detached worker does not keep running — or spending — after Stop. A worker that refuses both doors is logged, never allowed to fail the stop | `chat/views.py::stop_message_stream`, `_stop_delegated_runs` |
+| `run_agent` starts a `chat` worker only for a watched delegator. From a schedule, trigger or mission it starts an `orchestrator` worker, which needs `allow_unattended` and meets the recipient allowlist and the disclosure | `chat/tools/agents.py::worker_caller` |
+| Evals may send for real only to recipients on `EVAL_SEND_ALLOWLIST` (empty by default, so none), every to/cc/bcc address included; an email reply with no named `to` is refused. What an eval sends always carries the AI disclosure, even under `OUTBOUND_AI_DISCLOSURE=never`. Eval worlds use simulators and never reach a real send | `core/safety/outbound.py::eval_refusal`, `disclose` |
+| Calendar invites are sends when they email attendees (`send_updates` other than `none`): they meet the content/daily-cap floor, the eval allowlist, and — while a person is watching — the send window, so an invite can be cancelled before it leaves. An update, cancellation or RSVP whose recipients the args do not name is refused to an eval; an event with no attendees, or updates off, notifies nobody and goes at once. The generic API caller is not a send (it has no recipient to check, and its writes already pass scope, egress and approval), but an eval may not write through it at all: a write could reach a real messaging API behind inaccessible recipients | `chat/tools/google/calendar.py`, `messaging/holds.py::_send`, `chat/tools/apicaller.py::call_api` |
 | A held send is claimed by one conditional `UPDATE`. Cancel, Send now, the timer and the sweep cannot send it twice | `messaging/holds.py::deliver`, `cancel`, `send_now` |
 | A send interrupted mid-delivery is never retried. Stuck in `sending` for 5 minutes, it becomes `unknown`, and the user is told it may or may not have gone out | `messaging/holds.py::sweep` |
 | A held WhatsApp or SMS message is billed when it is delivered, so a cancelled one costs nothing | `chat/tools/talk.py::record_held_cost` |
@@ -147,6 +153,21 @@ What an agent changed can be put back from the chat answer or the run page. An u
 | Link preview is read only and limited | `POST /api/browser/preview/` opens a link with no steps, checks the address before anything is sent, is throttled at 20 an hour per user, records one browser minute on the ledger, and keeps its picture owner-only. | `browsing/views.py::browser_preview`, `workflow_backend/settings/base.py` (`browser_preview`) |
 | Retention | After 180 days a finished run's reasoning and tool payloads are cleared; the run record stays. Runs daily. | `logs/retention.py`, `agents/scheduler.py` |
 | Audit trail | Every run records turns (with reasoning), every tool call, every approval and who decided, and the exact agent configuration it ran under. | `logs/models.py`, `logs/revisions.py` |
+
+### Layer 7 — Accounts, sign-in and addresses (2026-12-12)
+
+| Control | What it does | Code |
+|---|---|---|
+| Sign-out ends the session on the server | `POST /api/auth/logout/` blacklists the refresh token; "Sign out everywhere" (`/api/auth/logout-all/`) bumps the revocation cutoff and blacklists every outstanding refresh token. Web and mobile clear local tokens even when the call fails. | `core/account_views.py`, `core/auth/revocation.py` |
+| API keys outlive sign-out and password reset | Decision of the owner, 2026-12-12. Sign-out and reset do not revoke API keys; a key is revoked one by one. Stated here so it is not mistaken for a gap. | `core/tests/test_sign_out_and_verification.py` |
+| Unproven addresses are held back | Signup emails a signed link (48 h). Until it is opened, the account can sign in and chat, but sending (every channel, Gmail and Calendar, via the one `outbound.check` floor), publishing at link or public, sharing a knowledge base with an organisation and inviting members are refused with "Verify your email address before you …". | `core/email_verification.py`, `core/safety/outbound.py`, `inference/pages.py` |
+| Existing accounts are not locked out | Migration 0020 marks every account that existed before the gate as verified. The S1 proof (`email_verified_at`) is not backfilled, so the Google-link guard still applies to them. | `core/migrations/0020_userprofile_email_verified.py` |
+| A taken address is not revealed | Signup answers a taken address exactly as a free one ("Check your email to continue.", no tokens) and emails the owner of the address that someone tried it. An email change to a taken address answers the same way and notifies its owner. The username clash that the email causes is masked. | `core/views.py` (`UserRegistrationView`, `EmailChangeRequestView`) |
+| Sign-in is limited per account too | After 10 failed sign-ins for one email in 15 minutes, that email is refused for the window, even with the right password, with the same answer a wrong password gets. A cache outage fails open. The known trade-off: anyone can lock a known address for 15 minutes. | `core/auth/login_lock.py`, `core/views.py` (`CustomTokenObtainPairView`) |
+
+Residual risk: a verification link opened by the person it was sent to, for an
+account somebody else created with their address, verifies that account. The
+mail says "if you did not sign up, do not open it"; nothing else stops it.
 
 ## 3. Credential storage
 
@@ -220,14 +241,23 @@ Stated plainly, so nobody reads this as "solved":
    owners/admins/curators can retract.
 9. **Uploads the checks cannot fully read.** Raw PDFs and office files sent as
    file blocks are scanned through their extracted text in every mode
-   (2026-11-24). Where that text is not the whole file (a PDF past 100 pages, a
-   workbook past its row cap, text past the stored cap, a failed reader, or no
-   text layer, as in a scanned PDF), the attachment is marked `scan_incomplete`
-   and the turn starts tainted as `upload`, in every mode (H-181). Raw images
-   are checked by a vision model in `auto`/`full` (H-178): up to four a turn,
-   cached by hash, fail open on a timeout or provider error. Still open: an
-   image past the fourth in a turn, and OCR of scanned PDFs (they taint, but are
-   not read).
+   (2026-11-24). A scanned PDF's pages are read from their pictures at upload
+   by a vision model (`inference/ocr.py`, 2026-12-09), so their words are
+   scanned too. Where the text is not the whole file (a PDF past 100 pages, a
+   workbook past its row cap, text past the stored cap, a failed reader, or a
+   scanned page left unread: past 20 scanned pages, the day's page allowance,
+   a failed or slow call, a cut reply, an image that will not decode, or
+   reading switched off), the attachment is marked `scan_incomplete` and the
+   turn starts tainted as `upload`, in every mode (H-181). Raw images are
+   checked by a vision model in `auto`/`full` (H-178): up to eight a turn,
+   cached by hash; a turn with more is tainted without a call. In `full` the
+   image check now fails closed (owner's decision, 2026-12-10): a timeout,
+   provider error or unreadable reply taints the turn instead of passing,
+   while `auto` keeps failing open as calibrated. A page whose words are
+   vector outlines is rendered (pypdfium2) and read like a scan since
+   2026-12-10. What is left: in `auto` the image check still fails open; the
+   page reader could be talked by the page into leaving a line out; and
+   neither model's hit or accuracy rate is measured yet (paid runs).
 10. **Sandbox runs share one container and one kernel.** Slots keep files,
     stdin and processes apart, but a run can read the command-line arguments
     of a `run_command` stage running in the other slot at the same moment
@@ -245,9 +275,12 @@ Stated plainly, so nobody reads this as "solved":
 | `STORAGE_QUOTA_FREE_MB` / `_PRO_MB` / `_ENTERPRISE_MB` | 1024 / 10240 / 102400 | MB an account may keep by tier. 0 switches the byte quota off |
 | `MAX_DOCUMENTS_PER_USER` | 10000 | Files per account, trash included |
 | `INDEXING_CONCURRENCY` | 2 | Documents extracted and embedded at once, process-wide |
-| `OUTBOUND_AI_DISCLOSURE` | `unattended` | `unattended` (no person reviewed it), `always`, `never` |
+| `OUTBOUND_AI_DISCLOSURE` | `unattended` | `unattended` (no person reviewed it), `always`, `never`. Evals always disclose |
+| `EVAL_SEND_ALLOWLIST` | empty | Recipients (exact, or `@domain`) an eval run may really message. Empty refuses every real send from an eval |
 | `AUTO_REVIEWER_MODEL` / `_TIMEOUT_S` | llama-4-scout / 3 | The Auto judge; slower means "ask" |
 | `INJECTION_IMAGE_PROVIDER` / `INJECTION_IMAGE_MODEL` | `openrouter` / llama-4-scout | The vision check on raw images, `auto` and `full` only. Calls OpenRouter on the platform key. A blank model turns it off |
+| `SCAN_OCR_PROVIDER` / `SCAN_OCR_MODEL` | `openrouter` / llama-4-scout | Reads a scanned PDF's pages from their pictures, at chat upload and at indexing, through `llm.access`. A blank model turns it off: scanned pages stay unread and a chat upload holding them taints its turn |
+| `SCAN_OCR_DAILY_PAGES` | 200 | Scanned pages read per account per day. Past it pages stay unread (and taint). 0 = no cap |
 | `MCP_ALLOW_STDIO` | False in production | Local-process MCP servers |
 | `MCP_CUSTOM_SERVERS_ENABLED` | False everywhere (True only in test settings) | Users adding their own MCP servers; off hides their old rows from every agent |
 | `CHATGPT_PLAN_ENABLED` | False in production | Off, its routes 404 and the provider is not offered |
@@ -276,8 +309,10 @@ Stated plainly, so nobody reads this as "solved":
 |---|---|
 | Sanitizer | `core/tests/test_sanitizer.py` |
 | Provenance, taint, URLs | `core/tests/test_provenance.py`, `chat/tests/test_injection_defences.py` |
+| Taint sticky through compaction, resume and a new turn | `chat/tests/test_taint_sticky.py` |
 | Model injection check (tool results, seeds, uploads) | `chat/tests/test_injection_model_check.py` |
-| Vision injection check (raw images) | `chat/tests/test_image_injection_check.py` |
+| Vision injection check (raw images, the per-turn cap) | `chat/tests/test_image_injection_check.py` |
+| Scanned PDFs read from their pictures; unread pages taint | `inference/tests/test_scanned_pdf_ocr.py`, `chat/tests/test_scanned_uploads.py` |
 | Raw documents scanned through their text; envelope tag across a resume; partly-read uploads taint | `chat/tests/test_raw_document_scan.py`, `chat/tests/test_untrusted_envelope.py`, `chat/tests/test_unscanned_uploads.py` |
 | Content policy, labels, outbound | `core/tests/test_content_policy.py` |
 | Memory, image prompts, CAPTCHA, publishing | `chat/tests/test_safety_guards.py` |
@@ -285,6 +320,6 @@ Stated plainly, so nobody reads this as "solved":
 | Org boundary, solution guards | `solutions/tests/`, `core/tests/test_orgs.py` |
 | Retention | `logs/tests/test_retention.py` |
 | Chat as manager | `chat/tests/test_orchestrator_scope.py` |
-| Approvals, Auto | `chat/tests/test_permissions.py`, `test_auto_mode.py`, `test_auto_reviewer.py`, `agents/tests/test_autonomy.py` |
+| Approvals, Auto | `chat/tests/test_permissions.py`, `test_auto_mode.py`, `test_auto_reviewer.py`, `test_approval_edits.py`, `agents/tests/test_autonomy.py` |
 | Scopes | `agents/tests/test_connector_scope.py`, `test_delegation_scope.py`, `test_tool_permissions.py` |
 | Guardrail benchmark (100% bar) | `eval/benchmarks/suites/guardrails.py`, `guard_work.py` |

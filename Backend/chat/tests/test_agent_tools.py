@@ -115,6 +115,13 @@ class AgentToolTests(UserFixture):
             with self.subTest(query=query):
                 self.assertEqual(json.loads(run("search_agents", {"query": query}, self.owner))["count"], 1)
 
+    def test_a1_search_agents_echoes_updated_at_for_update_agent(self):
+        """A1: `update_agent` refuses stale writes by comparing an echoed
+        stamp, so the read that precedes it must carry one."""
+        agent = json.loads(run("search_agents", {}, self.owner))["agents"][0]
+        self.assertEqual(agent["updated_at"],
+                         self.agent.updated_at.isoformat())
+
     def test_only_granted_tools_are_reported(self):
         agent = json.loads(run("search_agents", {}, self.owner))["agents"][0]
         self.assertEqual(agent["granted_tools"], ["codeExecution", "webSearch"])

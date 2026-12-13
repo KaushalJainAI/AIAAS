@@ -158,7 +158,8 @@ export interface AgentConfig {
   // Guardrails
   autonomy: Autonomy;
   notifyOnHitl: boolean;
-  spendCapRupees: number;
+  /** Rupees a month; null is unlimited. 0 is a real cap (no spend). */
+  spendCapRupees: number | null;
   /** Wall-clock ceiling on a single run, in seconds. The builder shows minutes. */
   maxRunSeconds: number;
 

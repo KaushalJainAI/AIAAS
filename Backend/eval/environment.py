@@ -62,6 +62,25 @@ EVAL_SAFE_ALWAYS = frozenset({
     'ask_user',
 })
 
+#: Tools withheld from a world-less eval run (E1): no simulator exists for
+#: suites without an accepted world, and these reach the owner's real
+#: accounts, the network, or a meter — a hand-added or imported case must
+#: not be able to send real mail, publish, spend on media, sign documents,
+#: drive a real browser/API/database, or write outside the run. MCP tools
+#: are withheld wholesale whenever any environment is present (runtime).
+#: Reads, file/office work inside the run's scope, sandbox and retrieval
+#: stay available, so capability cases keep measuring the agent — just
+#: never against the owner's real services.
+EVAL_WITHHOLD_WITHOUT_WORLD = frozenset({
+    'message_send', 'publish_page',
+    'generate_image', 'generate_video', 'generate_audio', 'text_to_speech',
+    'request_signature', 'browser_act', 'call_api', 'execute_sql',
+    'workspace_exec', 'start_job', 'cancel_job',
+    'ws_write', 'ws_edit', 'ws_apply_patch', 'ws_run',
+    'git_commit', 'git_push', 'open_pull_request',
+    'create_knowledge_base', 'add_to_knowledge_base',
+})
+
 #: Surfaces, in build order. Later phases add their simulator + graders; the
 #: files surface needs neither (real vfs rows) and the KB surface needs only
 #: confinement (real hidden KB rows).
@@ -264,6 +283,10 @@ class EvalEnvironment:
     agent: Any
     suite: Any
     world: Any
+    #: E1: a world-less suite's run is confined only by withholding the
+    #: tools above — no attempt folder, no KB swap, no scope rooting. The
+    #: runtime reads this to leave file/KB handling exactly as a normal run.
+    withhold_only: bool = False
     #: Simulators per surface, built in `prepare` from the fixtures.
     sims: dict[str, Any] = field(default_factory=dict)
     #: Every simulated call, in order, for the reviewer.
@@ -295,7 +318,8 @@ class EvalEnvironment:
 
         root = fs.ensure_folder(self.user, fs.EVAL_ROOT_NAME, None)
         parent = root
-        for seg in (f's{self.suite.id}', f'v{self.world.version}',
+        version = self.world.version if self.world is not None else 0
+        for seg in (f's{self.suite.id}', f'v{version}',
                     'attempts', str(attempt_key)):
             parent = fs.ensure_folder(self.user, seg, parent)
         self.attempt_folder = parent
@@ -303,7 +327,8 @@ class EvalEnvironment:
 
         scope = self.attempt_scope()
         pristine: dict[str, str] = {}
-        for rel_path, content in ((self.world.fixtures or {}).get('files') or {}).items():
+        world_fixtures = (self.world.fixtures or {}) if self.world else {}
+        for rel_path, content in (world_fixtures.get('files') or {}).items():
             vfs.write_file(scope, '/' + str(rel_path).strip('/'), str(content or ''))
             pristine[str(rel_path).strip('/')] = str(content or '')
         for rel_path, content in ((spec or {}).get('files') or {}).items():
@@ -467,6 +492,12 @@ class EvalEnvironment:
         tool that refuses on every call is worse than one never offered, and
         a tool that reaches a real service is an eval that sends real email.
         """
+        if self.withhold_only:
+            # E1: no world, no simulators — withhold only the tools that
+            # reach real accounts/services or spend. Everything else the
+            # agent was granted stays, exactly as a normal run offers it.
+            return set(allowed) & EVAL_WITHHOLD_WITHOUT_WORLD
+
         from agents.grants import GRANT_TOOLS, RETRIEVAL_TOOLS
 
         # Not all of `ALWAYS_AVAILABLE`: the rest of it reaches the owner's
@@ -492,8 +523,8 @@ class EvalEnvironment:
     def _build_sims(self) -> dict[str, Any]:
         """One simulator per world surface that has one. Files and KB are
         real rows, not simulations."""
-        fixtures = self.world.fixtures or {}
-        surfaces = self.world.surfaces or {}
+        fixtures = (self.world.fixtures or {}) if self.world else {}
+        surfaces = (self.world.surfaces or {}) if self.world else {}
         # In every world: the owner's notification feed, recorded not sent.
         from .sim.notify import NotifySim
         sims: dict[str, Any] = {'notify': NotifySim()}
@@ -521,7 +552,7 @@ class EvalEnvironment:
         and building an empty KB for it would hand the run a corpus the
         reviewer never saw.
         """
-        if (self.world.surfaces or {}).get(SURFACE_KB) is not True:
+        if self.world is None or (self.world.surfaces or {}).get(SURFACE_KB) is not True:
             return None
         from . import kb_world
 
@@ -556,6 +587,19 @@ def for_attempt(user, agent, suite, case, world=None) -> EvalEnvironment | None:
     if world is None:
         return None
     return EvalEnvironment(user=user, agent=agent, suite=suite, world=world)
+
+
+def withholding_only(user, agent, suite) -> EvalEnvironment:
+    """The environment for a suite with no accepted world (E1).
+
+    Fail-closed without a world to confine into: the run keeps its normal
+    file scope, KBs and grants, but the tools that reach real
+    accounts/services (or spend) are withheld at both doors, and MCP is
+    withheld wholesale by the toolbox whenever an environment is present.
+    """
+
+    return EvalEnvironment(user=user, agent=agent, suite=suite, world=None,
+                           withhold_only=True)
 
 
 def _wipe_tree(user, folder) -> None:

@@ -117,19 +117,20 @@ class OutboundFloorTests(TestCase):
         from logs.models import ExecutionLog
 
         self.user = User.objects.create_user('sender', 's@example.com', 'x')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=self.user, defaults={'email_verified': True})  # U5 gate
         agent = SubAgent.objects.create(user=self.user, name='Mailer')
         self.log = ExecutionLog.objects.create(
             user=self.user, subagent=agent, status='completed',
             started_at=timezone.now())
 
     def _sent(self, n, tool='message_send', hours_ago=1):
-        from logs.models import AgentStep
+        from core.models import OutboundSlot
 
-        for i in range(n):
-            AgentStep.objects.create(
-                execution=self.log, call_id=f'c{tool}{hours_ago}{i}', tool=tool,
-                status='completed', order=i,
-                started_at=timezone.now() - timedelta(hours=hours_ago))
+        for _ in range(n):
+            slot = OutboundSlot.objects.create(user=self.user, tool=tool)
+            OutboundSlot.objects.filter(pk=slot.pk).update(
+                created_at=timezone.now() - timedelta(hours=hours_ago))
 
     def test_forbidden_content_is_not_sent(self):
         from core.safety.outbound import check
@@ -145,8 +146,8 @@ class OutboundFloorTests(TestCase):
         self._sent(1, 'gmail_send_message')
         self.assertIn('daily limit', check(self.user.id, 'hello'))
         # Sends older than a day do not count.
-        from logs.models import AgentStep
-        AgentStep.objects.update(started_at=timezone.now() - timedelta(hours=30))
+        from core.models import OutboundSlot
+        OutboundSlot.objects.update(created_at=timezone.now() - timedelta(hours=30))
         self.assertIsNone(check(self.user.id, 'hello'))
 
     def test_disclosure_follows_who_reviewed_it(self):

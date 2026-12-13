@@ -27,7 +27,10 @@ import {
 import { cn } from '../lib/utils';
 import InsightsDashboard from '../components/billing/InsightsDashboard';
 import SpendSummary from '../components/billing/SpendSummary';
+import UsageTable from '../components/billing/UsageTable';
 import ChangeEmail from '../components/settings/ChangeEmail';
+import AccountData from '../components/settings/AccountData';
+import SignOutEverywhere from '../components/settings/SignOutEverywhere';
 import { useTheme } from '../hooks/useTheme';
 import { useIsDesktop } from '../hooks/useIsDesktop';
 import { useAuth } from '../contexts/authState';
@@ -405,6 +408,14 @@ export default function Settings() {
     } catch (error) {
       console.error('Logout failed:', error);
     }
+  };
+
+  // U2: the account is erased server-side; clear this device's sign-in
+  // state (tokens, query cache, stored chats) exactly as sign-out does,
+  // then land on the sign-in page.
+  const handleAccountDeleted = async () => {
+    await logout();
+    navigate('/login');
   };
 
   const tabs = [
@@ -887,7 +898,12 @@ export default function Settings() {
                   <LogOut className="w-4 h-4" />
                   Sign Out
                 </button>
+                <div className="mt-6">
+                  <SignOutEverywhere onSignedOut={handleLogout} />
+                </div>
               </div>
+
+              <AccountData onDeleted={handleAccountDeleted} />
             </div>
           </div>
         );
@@ -1070,6 +1086,7 @@ export default function Settings() {
                 </p>
               </div>
               <SpendSummary />
+              <UsageTable />
             </div>
           </div>
         );

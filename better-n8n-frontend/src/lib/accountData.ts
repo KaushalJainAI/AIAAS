@@ -57,6 +57,22 @@ function sweep(s: Storage | null, prefixes: string[], keys: string[] = []): void
   }
 }
 
+/**
+ * Drop every cached query except the profile itself (W1). Sign-out did
+ * this; the 401 callback and every sign-in path did not — so after a
+ * session dies or a different account signs in on the same browser, the
+ * previous account's chats/runs/files stayed readable from the query
+ * cache (fresh for 5 minutes) under the new identity. Structural type so
+ * this lib stays free of react-query imports.
+ */
+export function clearAccountQueries(queryClient: {
+  removeQueries: (filters: { predicate: (q: { queryKey: readonly unknown[] }) => boolean }) => void;
+  setQueryData: (key: readonly unknown[], value: unknown) => void;
+}): void {
+  queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'authProfile' });
+  queryClient.setQueryData(['authProfile'], null);
+}
+
 /** Removes every conversation-shaped thing this browser holds for an account. */
 export function forgetAccountData(): void {
   sweep(storage('local'), LOCAL_PREFIXES, [...LOCAL_KEYS, OWNER_KEY]);

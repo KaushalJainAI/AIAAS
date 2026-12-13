@@ -286,6 +286,19 @@ async def call_api(args: Dict, context: Dict) -> str:
         return json.dumps({
             'error': f'"{row.name}" is read-only for this run; {method} needs '
                      'the connection in full mode.'})
+    if method not in READ_METHODS and context.get('caller') == 'eval':
+        # Sprint follow-up 1 (owner's decision, 2026-12-10): the generic
+        # caller is not a send tool — it has no recipient to check, and its
+        # writes already pass scope, egress and the approval gate. But an
+        # eval behind it could reach a real messaging API (a card POST that
+        # sends an SMS) with nobody watching, and the eval allowlist cannot
+        # judge a recipient it cannot see. So an eval may read through here
+        # and nothing more; a write's recipients are unknown by construction.
+        return json.dumps({
+            'error': 'Evaluation runs may not make write calls through the '
+                     'generic API caller: who such a call would message cannot '
+                     'be checked against EVAL_SEND_ALLOWLIST. The call was not '
+                     'sent; do not retry on another connection.'})
     ops = _operations(row.openapi_spec or {})
     if ops and not any(o['method'] == method and o['path'] == path for o in ops):
         nearest = _nearest(ops, method, path)

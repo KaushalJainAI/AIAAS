@@ -16,7 +16,8 @@ export interface AuthContextType {
   isLoading: boolean;
   error: string | null;
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, name?: string) => Promise<void>;
+  /** Resolves with the server's "check your email" message; does not sign in (U4). */
+  register: (email: string, password: string, name?: string) => Promise<string>;
   googleLogin: (code: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;

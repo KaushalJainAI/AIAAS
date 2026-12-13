@@ -12,6 +12,9 @@ without saying what it is). Done except the items in Open below.
   token usage; a partly reported turn voids the reported total and the whole
   turn is estimated (`llm/usage.py`); follow-up-question calls are counted;
   the chip shows `charged` / `est.` with a tooltip naming the payer.
+  **2026-12-09:** each reply also stores `metadata.cost_breakdown` (answer,
+  follow-ups, tools that charge, other models such as the vision witness);
+  the parts add up to `cost_usd`, and the receipt lists them on a tap.
 - **Agent status is enforced.** `paused` now refuses unattended callers
   (schedule, webhook, delegation) with `AgentPaused`, and the sweep **skips**
   the slot (outcome `paused`) instead of counting a failure that would have
@@ -53,7 +56,5 @@ without saying what it is). Done except the items in Open below.
 
 - **The `draft` switch needs a data migration** (promote drafts that have
   schedules), then flip it.
-- **Per-message cost breakdown** — `cost_usd` includes follow-ups and the
-  witness; the tooltip should break them out.
 - **Browser click-through of the builder changes** — verified by tests and
   lint only so far.

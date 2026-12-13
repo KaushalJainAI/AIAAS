@@ -109,6 +109,9 @@ SCHEDULER_ENABLED = False
 CONTENT_MODERATION_MODEL = ''
 # The vision injection check on raw images is off too; its tests switch it on.
 INJECTION_IMAGE_MODEL = ''
+# Reading scanned PDFs calls a vision model per page; off, so an upload never
+# reaches out. Its tests (`inference/tests/test_scanned_pdf_ocr.py`) switch it on.
+SCAN_OCR_MODEL = ''
 
 # Conversation notes write a file and call a model after every turn; the
 # pipeline tests assert on the turn, not on that job. Its own tests
@@ -118,3 +121,8 @@ SESSION_NOTES_ENABLED = False
 # No native push in tests either: `notifications/tests/test_expo_push.py` mocks
 # the Expo HTTP client, and nothing may reach exp.host from a test run.
 EXPO_PUSH_ENABLED = False
+
+# U5: verification and every other mail go to the in-memory outbox, never SMTP
+# or the console. Django's test runner also forces this; it is pinned here so a
+# runner that does not (pytest without pytest-django) still cannot send.
+EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'

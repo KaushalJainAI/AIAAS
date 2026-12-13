@@ -38,6 +38,9 @@ export interface HITLRequest {
   detail?: HITLDetail | null;
   /** An `ask_user` question: kind, options, bounds. Null on every other row. */
   question?: unknown;
+  /** The paused call's arguments, on an approval row only (B3): what the
+   *  editor starts from. Null elsewhere. */
+  args?: Record<string, unknown> | null;
 }
 
 /** What a button posts. `respond` carries an answer; the rest are decisions. */
@@ -50,6 +53,8 @@ export type HITLAnswer = string | number | string[];
 export interface HITLResponseBody {
   action: HITLAction;
   response?: HITLAnswer;
+  /** The person's edit of the paused call, beside an approve (B3). */
+  edited_arguments?: Record<string, unknown>;
 }
 
 /** A row from `GET /notifications/`. The `data` column is routing and is never shown. */

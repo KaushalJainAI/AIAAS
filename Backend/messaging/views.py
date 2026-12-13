@@ -165,12 +165,21 @@ async def message_hook(request, channel: str, secret: str):
 
     @sync_to_async
     def _store():
+        from django.db import IntegrityError, transaction
+
         from notifications.utils import create_notification
 
-        row = InboundMessage.objects.create(
-            user_id=account.user_id, account=account, channel=channel,
-            sender=parsed['sender'], thread_id=parsed.get('thread', ''),
-            body=parsed.get('body', '')[:4000], raw=parsed.get('raw') or {})
+        try:
+            with transaction.atomic():
+                row = InboundMessage.objects.create(
+                    user_id=account.user_id, account=account, channel=channel,
+                    sender=parsed['sender'], thread_id=parsed.get('thread', ''),
+                    body=parsed.get('body', '')[:4000], raw=parsed.get('raw') or {},
+                    provider_id=parsed.get('provider_id', '')[:255])
+        except IntegrityError:
+            # The provider sent this message again (Slack retries, a replay):
+            # it is already stored, so acknowledge it and say nothing new (T5).
+            return None
         who = parsed.get('sender_name') or parsed['sender'] or 'someone'
         create_notification(
             account.user, 'new_message',
@@ -184,6 +193,7 @@ async def message_hook(request, channel: str, secret: str):
     except Exception:  # noqa: BLE001
         logger.exception('[Messaging] Failed to store inbound message')
         return _refused()
+    # Slack stops retrying only on a 200, so a duplicate answers the same way.
     return JsonResponse({'ok': True})
 
 
@@ -196,9 +206,12 @@ def _parse(channel: str, body: dict) -> dict | None:
         text = str(event.get('text') or '')
         if not text:
             return None
+        # `event_id` is the same on every Slack retry of one event; the
+        # X-Slack-Retry-Num header only says it is a retry, so it is not the key.
         return {'sender': str(event.get('user') or ''),
                 'thread': str(event.get('thread_ts') or event.get('ts') or ''),
-                'body': text}
+                'body': text,
+                'provider_id': str(body.get('event_id') or event.get('client_msg_id') or '')}
     if channel == 'whatsapp':
         try:
             value = body['entry'][0]['changes'][0]['value']
@@ -211,13 +224,15 @@ def _parse(channel: str, body: dict) -> dict | None:
         text = ((first.get('text') or {}).get('body') or '').strip()
         if not text:
             return None
-        return {'sender': str(first.get('from') or ''), 'thread': '', 'body': text}
+        return {'sender': str(first.get('from') or ''), 'thread': '', 'body': text,
+                'provider_id': str(first.get('id') or '')}
     if channel == 'sms':
         sender = str(body.get('From') or body.get('from') or '')
         text = str(body.get('Body') or body.get('body') or '')
         if not sender or not text:
             return None
-        return {'sender': sender, 'thread': '', 'body': text}
+        return {'sender': sender, 'thread': '', 'body': text,
+                'provider_id': str(body.get('MessageSid') or body.get('SmsSid') or '')}
     if channel == 'teams':
         value = body.get('value') or body
         text = str(value.get('text') or value.get('body') or '')
@@ -243,7 +258,8 @@ def _parse(channel: str, body: dict) -> dict | None:
         return {'sender': str(chat.get('id') or ''),
                 'sender_name': str(name),
                 'thread': str(chat.get('id') or ''),
-                'body': text}
+                'body': text,
+                'provider_id': str(body.get('update_id') or '')}
     return None
 
 

@@ -67,6 +67,11 @@ class AgentApproveSerializer(serializers.Serializer):
         choices=['once', 'session', 'always'], required=False, default='',
         allow_blank=True,
     )
+    #: The person's edit of the paused call (B3): the full arguments object
+    #: to run instead of the model's. Declared here so the API docs and the
+    #: generated contract carry it, not only the chat and Inbox doors; checked
+    #: against the call in the checkpoint by `approve_tool_call` either way.
+    edited_arguments = serializers.DictField(required=False)
 
     def validate(self, attrs):
         """Resolve the two spellings into one answer.
@@ -214,6 +219,7 @@ async def agent_approve(request, agent_id: int):
 
     from agents.agent.hitl import resolve_request
     from agents.agent.runtime import resume_agent_run
+    from agents.agent.spend_cap import SpendCapRefused, is_spend_cap_call
 
     agent = await SubAgent.objects.filter(
         id=agent_id, user=request.user
@@ -228,22 +234,38 @@ async def agent_approve(request, agent_id: int):
         return Response({'error': 'No paused run for that thread'},
                         status=status.HTTP_404_NOT_FOUND)
 
+    call_id = serializer.validated_data['call_id']
     try:
-        await approve_tool_call(
-            thread_id, serializer.validated_data['call_id'],
-            remember=serializer.validated_data.get('remember', False),
-            scope=serializer.validated_data.get('scope', 'once'),
-            # An agent run's thread id *is* its session id, so a session-scoped
-            # allowance keys correctly on either. Passed explicitly anyway,
-            # because relying on them coinciding is what breaks the chat path.
-            session_key=thread_id,
-            user_id=request.user.id,
-            # "Applies to this vendor": only with scope 'session', and only a
-            # subset of the paused call's own arguments. Refused before the
-            # call is approved, so a bad narrowing leaves the run paused.
-            match=request.data.get('match') or None,
-        )
+        if is_spend_cap_call(call_id):
+            # A spend-cap pause: approving raises the cap to the one it offered.
+            # Choosing another number or unlimited is the Inbox's answer (it
+            # carries a value); this screen only says yes.
+            from agents.agent.spend_cap import SUGGESTED, decide
+
+            await decide(agent, request.user, thread_id=thread_id,
+                         call_id=call_id, approve=True, new_cap=SUGGESTED)
+        else:
+            await approve_tool_call(
+                thread_id, call_id,
+                remember=serializer.validated_data.get('remember', False),
+                scope=serializer.validated_data.get('scope', 'once'),
+                # An agent run's thread id *is* its session id, so a session-scoped
+                # allowance keys correctly on either. Passed explicitly anyway,
+                # because relying on them coinciding is what breaks the chat path.
+                session_key=thread_id,
+                user_id=request.user.id,
+                # "Applies to this vendor": only with scope 'session', and only a
+                # subset of the paused call's own arguments. Refused before the
+                # call is approved, so a bad narrowing leaves the run paused.
+                match=request.data.get('match') or None,
+                # The person's edit of the paused call (B3): approved once, and
+                # checked against the call in the checkpoint before anything is
+                # written. Whether it may run is the dispatch doors' decision.
+                arguments=serializer.validated_data.get('edited_arguments'),
+            )
     except ApprovalRefused as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    except SpendCapRefused as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     # Close the queue entry before resuming. The reminder ladder stops on any
     # status but `pending`, so a row left open would go on nudging the user

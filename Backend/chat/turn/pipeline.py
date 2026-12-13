@@ -658,6 +658,25 @@ def _thread_id(session: ChatSession) -> str:
     return f"{session.id}:nomem:{uuid4()}"
 
 
+async def paused_thread_id(session: ChatSession) -> str:
+    """The checkpoint thread this session's paused turn lives on (C1).
+
+    With memory off, `_thread_id` mints a throwaway id per request — so an
+    approval, refusal or answer arriving in the next request read an empty
+    thread, was silently ignored ("approval ignored" in the log), and the
+    turn carried on as a fresh billed prompt. The paused turn's own thread
+    id is now stamped on its saved message (`_persist_answer`); a resume
+    resolves to it while the session is awaiting an answer. Falls back to
+    `_thread_id` for pauses saved before the stamp existed.
+    """
+    if session.memory_enabled:
+        return str(session.id)
+    msg = await ChatMessage.objects.filter(
+        session=session, role="assistant").alast()
+    stamped = ((msg.metadata or {}).get("paused_thread_id") if msg else "") or ""
+    return str(stamped) if stamped else _thread_id(session)
+
+
 def context_summary(answer: str) -> str:
     """
     Condense a long answer for later context windows.
@@ -833,7 +852,40 @@ async def run_chat_turn(
     (unusable model for the requested media, no credential or credit for the
     chosen provider, empty request) — all checked before any status is
     streamed, so the client never shows work that cannot happen.
+
+    Every way out of a turn closes its change set (docs/UNDO_PLAN.md §6.7):
+    the answer saved, a stop (`persist_interrupted_answer`), and here any
+    exception at all once the person's message exists, whatever raised it and
+    wherever. A pause for approval *returns*, so it never reaches this close
+    and its set stays open for the resumed turn. Closing twice is a no-op.
     """
+    started: dict[str, int] = {}
+    try:
+        return await _run_chat_turn(
+            session=session, user=user, request=request, sink=sink, started=started)
+    except BaseException:
+        message_id = started.get("user_message_id")
+        if message_id is not None:
+            from logs import changes
+
+            try:
+                await sync_to_async(changes.close_chat)(user.id, message_id)
+            except Exception:  # noqa: BLE001 — the turn's own error is what propagates
+                logger.exception("[Turn] Could not close the change set after an error")
+        raise
+
+
+async def _run_chat_turn(
+    *,
+    session: ChatSession,
+    user,
+    request: TurnRequest,
+    sink: EventSink,
+    started: dict[str, int],
+) -> TurnOutcome:
+    """The turn itself. `started['user_message_id']` is set as soon as the
+    person's message exists, so `run_chat_turn` can close its change set on
+    any exception."""
     if getattr(request, 'regenerate_of', None):
         try:
             from logs.signals_api import arecord_signal
@@ -925,6 +977,11 @@ async def run_chat_turn(
     phases.mark("sync_choice")
 
     thread_id = _thread_id(session)
+    if (request.approve_tool_call or request.reject_tool_call
+            or request.answer_tool_call):
+        # C1: a resume must land on the paused turn's own thread, which
+        # with memory off is a throwaway id this request just re-minted.
+        thread_id = await paused_thread_id(session)
     if request.answer_tool_call:
         recorded, problem = await agent.answer_question(
             thread_id, request.answer_tool_call, request.answer)
@@ -982,6 +1039,7 @@ async def run_chat_turn(
         metadata={"command": _command_json} if _command_json else {},
     )
     phases.mark("user_message")
+    started["user_message_id"] = user_message.id
 
     await sink(Event.STATUS, {
         "phase": "thinking",
@@ -1100,6 +1158,12 @@ async def run_chat_turn(
             f"{context_update}\n\n{command_resolution.context_block}"
             if context_update else command_resolution.context_block
         )
+    # Connections whose tools wait for `load_tools` (Phase 7, off by default).
+    # Here and never in the system prompt: the list changes as they are loaded.
+    from chat.tools import connections as _connections
+
+    if (waiting := await _connections.context_block(user.id, str(session.id))):
+        context_update = f"{context_update}\n\n{waiting}" if context_update else waiting
     if context_update:
         wire_history.append({"role": "system", "content": context_update})
 
@@ -1256,19 +1320,24 @@ async def run_chat_turn(
     if turn.initial_taint is None and provenance.instruction_shaped(seed_text):
         turn = replace(turn, initial_taint=_INTENT_SEED_TOOL[intent][0])
     # The model check behind the patterns, for the third-party input that enters
-    # before `tools_node` ever runs: the seed, the upload's text and the raw
-    # images (a vision check, `agent.check_raw_images`). Only in auto/full, as in
-    # `tools_node`: ask/review already ask before anything sensitive.
+    # before `tools_node` ever runs: the seed, the upload's text (a scanned PDF's
+    # included: its pages were read from their pictures at upload) and the raw
+    # images (a vision check, `agent.check_raw_images`, which also taints a turn
+    # with more images than it reads). Only in auto/full, as in `tools_node`:
+    # ask/review already ask before anything sensitive.
     if turn.initial_taint is None and session_autonomy in ("auto", "full"):
         from core.safety import moderation
 
-        if seed_text and await moderation.injection_check(seed_text):
+        if seed_text and await moderation.injection_check(seed_text, user_id=turn.user_id):
             turn = replace(turn, initial_taint=_INTENT_SEED_TOOL[intent][0])
-        elif extracted_text and await moderation.injection_check(extracted_text):
+        elif extracted_text and await moderation.injection_check(
+                extracted_text, user_id=turn.user_id):
             turn = replace(turn, initial_taint="upload")
-        elif scan_text and await moderation.injection_check(scan_text):
+        elif scan_text and await moderation.injection_check(scan_text, user_id=turn.user_id):
             turn = replace(turn, initial_taint="upload")
-        elif await agent.check_raw_images(attachments):
+        elif await agent.check_raw_images(
+                attachments, user_id=turn.user_id,
+                fail_closed=(session_autonomy == "full")):
             turn = replace(turn, initial_taint="upload")
 
     turn_started = time.monotonic()
@@ -1294,23 +1363,10 @@ async def run_chat_turn(
         # treatment either way: report it as an error, never as the assistant's
         # reply.
         logger.warning("[Turn] Provider error for user %s: %s", user.id, exc)
-        # The turn ended here, so its change set closes (docs/UNDO_PLAN.md §6.7).
-        from logs import changes
-
-        await sync_to_async(changes.close_chat)(user.id, user_message.id)
+        # The turn ended here; `run_chat_turn` closes its change set on the
+        # way out, as it does for anything else that raises (a bug, a timeout,
+        # a cancelled turn). A pause for approval *returns*, it never raises.
         raise TurnError(str(exc)) from exc
-    except BaseException:
-        # Anything else leaving the graph (a bug, a timeout, a cancelled turn)
-        # also ends the turn: a pause for approval *returns*, it never raises.
-        # Closing here keeps the set from reading as "still running" for the
-        # idle window. Best effort, and the original error is what propagates.
-        from logs import changes
-
-        try:
-            await sync_to_async(changes.close_chat)(user.id, user_message.id)
-        except Exception:  # noqa: BLE001
-            logger.exception("[Turn] Could not close the change set after an error")
-        raise
     turn_elapsed_s = time.monotonic() - turn_started
     # One line per turn: the pace it started at, where it ended, and what that
     # cost. `quick>deep` is a promoted turn; a `quick` that took a long time or
@@ -1329,6 +1385,7 @@ async def run_chat_turn(
             command_resolution.command_json
             if command_resolution is not None else None
         ),
+        thread_id=thread_id,
     )
     await _notify(user, session, assistant_message)
     await _after_turn_capture(session, question)
@@ -1396,6 +1453,47 @@ def _combine_payers(so_far: str, this_turn: str) -> str:
     return "mixed"
 
 
+class _CostBreakdown:
+    """A turn's cost, part by part (`metadata.cost_breakdown`).
+
+    One row per kind, summed: `answer` (the model loop, context folds
+    included), `follow_ups` (the suggested next questions), `tools` (tools
+    that charged for themselves, e.g. a generated image) and `side_calls`
+    (model calls made inside tools, e.g. the vision witness). Each row keeps
+    its own `cost_source`, so a billed answer beside an estimated witness reads
+    as exactly that. A kind that cost nothing and used no tokens is left out.
+    """
+
+    def __init__(self) -> None:
+        self._rows: dict[str, dict[str, Any]] = {}
+
+    def add(self, kind: str, cost, source: str, tokens: int, model: str) -> None:
+        row = self._rows.setdefault(kind, {
+            "kind": kind, "cost": Decimal("0"), "sources": [], "tokens": 0, "models": [],
+        })
+        row["cost"] += Decimal(str(cost or 0))
+        row["sources"].append(source or "unpriced")
+        row["tokens"] += int(tokens or 0)
+        if model and model not in row["models"]:
+            row["models"].append(model)
+
+    def parts(self) -> list[dict[str, Any]]:
+        from llm.pricing import quantize_usd
+
+        out = []
+        for row in self._rows.values():
+            if row["cost"] == 0 and row["tokens"] == 0:
+                continue
+            out.append({
+                "kind": row["kind"],
+                "cost_usd": str(quantize_usd(row["cost"])),
+                "cost_source": combine_sources(row["sources"]),
+                "tokens": row["tokens"],
+                "models": row["models"][:3],
+            })
+        return out
+
+
 @sync_to_async
 def _price_turn(model_id: str, usage):
     """What this turn cost, and how much we trust the figure.
@@ -1431,6 +1529,52 @@ def _worker_name(metadata: Mapping[str, Any]) -> str:
     return ""
 
 
+async def _derive_pending_pause(thread_id: str, turn) -> dict | None:
+    """The paused call as the checkpoint holds it, or None (C3).
+
+    `interrupt()` aborts the tools node, so anything it noted in memory
+    about the pause never reaches the returned metadata. The checkpointed
+    snapshot is the durable copy: the last model message's tool calls,
+    minus the ones already approved. A question tool becomes a question
+    pause; anything else an approval, described the way the live card is.
+    Best-effort by design — a missing card must never fail the persist.
+    """
+    try:
+        from chat.tools.ask import QUESTION_TOOLS, question_spec
+        from chat.tools.describe import describe_call_async
+
+        config = {"configurable": {"thread_id": thread_id}}
+        snapshot = await agent.get_graph().aget_state(config)
+        values = snapshot.values or {}
+        approved = set((values.get("metadata") or {}).get(
+            "approved_tool_calls") or [])
+        for message in reversed(values.get("messages", [])):
+            calls = getattr(message, "tool_calls", None) or (
+                message.get("tool_calls")
+                if isinstance(message, dict) else None)
+            if not calls:
+                continue
+            for call in calls:
+                if call.get("id") in approved:
+                    continue
+                name, args = call.get("name") or "", call.get("args") or {}
+                if name in QUESTION_TOOLS:
+                    spec, _problem = question_spec(args)
+                    if spec is not None:
+                        return {"kind": "question", "call_id": call.get("id"),
+                                "tool": name, "spec": spec}
+                    continue
+                detail = await describe_call_async(
+                    name, args, user_id=getattr(turn, "user_id", None))
+                return {"kind": "approval", "call_id": call.get("id"),
+                        "tool": name, "args": args, "detail": detail}
+            return None
+    except Exception:  # noqa: BLE001 — the card is rebuilt best-effort
+        logger.warning("[Turn] Could not rebuild the paused call for %s",
+                       thread_id, exc_info=True)
+    return None
+
+
 async def _persist_answer(
     *,
     session: ChatSession,
@@ -1441,6 +1585,7 @@ async def _persist_answer(
     intent: str,
     elapsed_s: float = 0,
     command_json: dict[str, Any] | None = None,
+    thread_id: str = "",
 ) -> ChatMessage:
     """Store the assistant's reply and everything the UI needs alongside it."""
     answer = _INTERNAL_TAGS.sub("", result.answer or "").strip()
@@ -1467,6 +1612,18 @@ async def _persist_answer(
     )
     if result.awaiting_approval:
         metadata["awaiting_approval"] = True
+        # C1/C3: where the pause lives and what it is asking, so the next
+        # request resumes the right thread and a reload rebuilds the card.
+        if thread_id:
+            metadata["paused_thread_id"] = thread_id
+        pause = result.metadata.get("pending_pause")
+        if not pause and thread_id:
+            # The node's in-memory metadata dies with the interrupt, so a
+            # pause the graph checkpointed is rebuilt from its snapshot:
+            # the last model message's still-unapproved tool call (C3).
+            pause = await _derive_pending_pause(thread_id, turn)
+        if pause:
+            metadata["pending_pause"] = pause
     elif metadata.get("todos"):
         # The turn is over: a step still marked `doing` is not being done by
         # anyone, and a saved plan must not pulse as if it were (H-185).
@@ -1519,6 +1676,12 @@ async def _persist_answer(
     # written, so the message carries its own cost rather than having one
     # inferred later from a session-level rate that may since have changed.
     cost, cost_source = await _price_turn(session.llm_model, result.usage)
+    # The same figure, part by part, for the receipt's breakdown: which share
+    # was the answer, the follow-up suggestions, a tool that charged for
+    # itself, a second model reading an image. Built from exactly the sums
+    # below, so the parts always add up to `cost_usd`.
+    breakdown = _CostBreakdown()
+    breakdown.add("answer", cost, cost_source, result.tokens, session.llm_model or "")
     extra_tokens = 0
     for usage in extra_usage:
         if usage.is_empty:
@@ -1530,16 +1693,21 @@ async def _persist_answer(
         cost += extra_cost
         cost_source = combine_sources([cost_source, extra_source])
         extra_tokens += usage.total or usage.billable_total
+        breakdown.add("follow_ups", extra_cost, extra_source,
+                      usage.total or usage.billable_total, turn.model or "")
     from . import side_calls
 
     # Tools that spend money themselves (a generated image). Recorded by the
     # tool's side effect; priced by the provider, not by our token table.
     for entry in (result.metadata or {}).get("tool_costs") or []:
         try:
-            cost += Decimal(str(entry.get("cost_usd") or 0))
+            entry_cost = Decimal(str(entry.get("cost_usd") or 0))
         except (ArithmeticError, ValueError):
             continue
-        cost_source = combine_sources([cost_source, entry.get("cost_source") or "estimated"])
+        cost += entry_cost
+        entry_source = entry.get("cost_source") or "estimated"
+        cost_source = combine_sources([cost_source, entry_source])
+        breakdown.add("tools", entry_cost, entry_source, 0, str(entry.get("model") or ""))
 
     for call in side_calls.collected():
         # Each on its own model: the witness is a different, cheaper model
@@ -1549,6 +1717,10 @@ async def _persist_answer(
         cost += call_cost
         cost_source = combine_sources([cost_source, call_source])
         extra_tokens += call.usage.total or call.usage.billable_total
+        breakdown.add("side_calls", call_cost, call_source,
+                      call.usage.total or call.usage.billable_total, call.model)
+    if parts := breakdown.parts():
+        metadata["cost_breakdown"] = parts
 
     # Whose money `cost` is. Resolved the way `preflight` resolved the key this
     # turn actually used, so the label cannot disagree with the call.

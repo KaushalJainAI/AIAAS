@@ -121,7 +121,7 @@ class VideoPollTests(TestCase):
         service = Mock()
         service.poll_video_status.return_value = {"status": "error", "error": "boom"}
         with patch(
-            "imagine.tasks.OpenRouterService.for_user", return_value=service
+            "imagine.services.video_poll.OpenRouterService.for_user", return_value=service
         ), patch("imagine.tasks.poll_video_generation.retry", side_effect=Retry()):
             with self.assertRaises(Retry):
                 poll_video_generation.run(gen.id)
@@ -129,16 +129,17 @@ class VideoPollTests(TestCase):
         gen.refresh_from_db()
         self.assertEqual(gen.status, "pending")
 
-    def test_poll_marks_failed_when_the_retry_budget_is_exhausted(self):
-        """20 retries × 30 s is the polling budget; a job still running after
-        it must be marked failed, not left pending forever."""
+    def test_poll_hands_a_job_to_rendering_when_the_retry_budget_is_exhausted(self):
+        """20 retries × 30 s is the fast polling budget. A job still running
+        after it is still rendering at the provider and billed there, so it is
+        handed to the sweep as `rendering` (T8), never failed here."""
         from celery.exceptions import MaxRetriesExceededError
 
         gen = self._gen()
         service = Mock()
         service.poll_video_status.return_value = {"status": "in_progress"}
         with patch(
-            "imagine.tasks.OpenRouterService.for_user", return_value=service
+            "imagine.services.video_poll.OpenRouterService.for_user", return_value=service
         ), patch(
             "imagine.tasks.poll_video_generation.retry",
             side_effect=MaxRetriesExceededError(),
@@ -146,15 +147,15 @@ class VideoPollTests(TestCase):
             poll_video_generation.run(gen.id)
 
         gen.refresh_from_db()
-        self.assertEqual(gen.status, "failed")
-        self.assertIn("polling limit", gen.error_message)
+        self.assertEqual(gen.status, "rendering")
+        self.assertEqual(gen.error_message, None)
 
-    def test_poll_marks_failed_when_an_unexpected_error_is_never_resolved(self):
+    def test_poll_hands_over_when_an_unexpected_error_is_never_resolved(self):
         from celery.exceptions import MaxRetriesExceededError
 
         gen = self._gen()
         with patch(
-            "imagine.tasks.OpenRouterService.for_user",
+            "imagine.services.video_poll.OpenRouterService.for_user",
             side_effect=Exception("credential blowup"),
         ), patch(
             "imagine.tasks.poll_video_generation.retry",
@@ -163,7 +164,7 @@ class VideoPollTests(TestCase):
             poll_video_generation.run(gen.id)
 
         gen.refresh_from_db()
-        self.assertEqual(gen.status, "failed")
+        self.assertEqual(gen.status, "rendering")
 
 
 class CostThrottleTests(TestCase):

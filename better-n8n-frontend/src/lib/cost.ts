@@ -172,3 +172,34 @@ export function describeCost(
   const detail = segments.length ? ` · ${segments.join(' · ')}` : '';
   return `${provenance}: ${formatCostUsd(costUsd)}${detail}`;
 }
+
+/**
+ * What each part of a reply's cost is, in words (`metadata.cost_breakdown`).
+ * The kinds are `chat/turn/pipeline.py::_CostBreakdown`'s; an unknown kind
+ * shows its own name rather than nothing.
+ */
+const COST_PART_LABEL: Record<string, string> = {
+  answer: 'Answer',
+  follow_ups: 'Suggested follow-ups',
+  tools: 'Tools that charge',
+  side_calls: 'Other models',
+};
+
+export function costPartLabel(kind: string): string {
+  return COST_PART_LABEL[kind] ?? kind;
+}
+
+/** A part of a reply's cost as one line: "Answer · ₹0.012 est. · 1,200 tokens". */
+export function describeCostPart(part: {
+  kind: string;
+  cost_usd: string;
+  cost_source: MaybeCostSource;
+  tokens?: number;
+  models?: string[];
+}): string {
+  const figure = `${formatCost(part.cost_usd, part.cost_source)} ${costQualifier(part.cost_source)}`.trim();
+  const bits = [costPartLabel(part.kind), figure];
+  if (part.tokens) bits.push(`${part.tokens.toLocaleString()} tokens`);
+  if (part.kind !== 'answer' && part.models?.length) bits.push(part.models.join(', '));
+  return bits.join(' · ');
+}

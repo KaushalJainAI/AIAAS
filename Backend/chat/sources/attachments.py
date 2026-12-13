@@ -39,27 +39,21 @@ def classify_file(filename: str) -> str:
     return "other"
 
 
-def extract_pdf_report(data: bytes, max_pages: int = 100) -> tuple[str, bool]:
-    """(text, complete) for a PDF. Incomplete past `max_pages` pages, or when unreadable."""
-    import io
+def extract_pdf_report(
+    data: bytes, max_pages: int = 100, *, user_id: int | None = None,
+) -> tuple[str, bool]:
+    """(text, complete) for a PDF.
 
-    try:
-        # pypdf, not PyPDF2: the latter is its deprecated predecessor, and the
-        # knowledge base (`inference/utils.py`) already reads PDFs with pypdf.
-        from pypdf import PdfReader
-    except ImportError:
-        return "[PDF extraction needs pypdf: pip install pypdf]", False
+    The text layer where a page has one; where it has none (a scan), the page's
+    picture is read by a vision model for `user_id` (`inference/ocr.py`).
+    Incomplete past `max_pages` pages, when unreadable, or when any scanned
+    page was not read in full (no `user_id`, reading switched off, a cap, a
+    failed call).
+    """
+    from inference.ocr import read_pdf
 
-    try:
-        reader = PdfReader(io.BytesIO(data))
-        pages = reader.pages
-        text = "\n\n".join(
-            chunk for page in pages[:max_pages] if (chunk := page.extract_text())
-        )
-        return text, len(pages) <= max_pages
-    except Exception:
-        logger.exception("[Upload] PDF extraction failed")
-        return "", False
+    reading = read_pdf(data, user_id=user_id, max_pages=max_pages)
+    return reading.text, reading.complete
 
 
 def extract_pptx_report(data: bytes) -> tuple[str, bool]:
@@ -107,17 +101,20 @@ def extract_xlsx_report(data: bytes) -> tuple[str, bool]:
 RAW_SCANNED_TYPES = frozenset({"pdf", "pptx", "docx", "xlsx", "text"})
 
 
-def extract_text_checked(data: bytes, file_type: str) -> tuple[str, bool]:
+def extract_text_checked(
+    data: bytes, file_type: str, *, user_id: int | None = None,
+) -> tuple[str, bool]:
     """(text, complete): an upload's text, and whether it is all of what the file holds.
 
     `complete` is False when a reader gave up, stopped at a cap (pages, rows),
-    or returned nothing for a document that had bytes in it. A document with
-    no text layer lands here too, which is the point: the model reads that
-    file whole, and the scan cannot see it.
+    or returned nothing for a document that had bytes in it. A scanned PDF's
+    pages are read from their pictures for `user_id` (`inference/ocr.py`); a
+    page that was not read leaves it incomplete, which is the point: the model
+    reads that file whole, and the scan cannot see what was not read.
     """
     match file_type:
         case "pdf":
-            text, complete = extract_pdf_report(data)
+            text, complete = extract_pdf_report(data, user_id=user_id)
         case "pptx":
             text, complete = extract_pptx_report(data)
         case "docx":

@@ -136,6 +136,7 @@ function LiveRow({ item }: { item: LiveItem }) {
     ? `${LIVE_KIND_LABEL[item.kind] ?? item.kind}`
     : `${LIVE_KIND_LABEL[item.kind] ?? item.kind} · running ${formatElapsed(item.elapsed_s)}`;
   const spend = item.spend_rupees != null && item.spend_rupees > 0 ? ` · ₹${item.spend_rupees.toLocaleString('en-IN')}` : '';
+  const waiting = item.queued ? ' · waiting for a slot' : '';
   const delegated = item.is_delegated ? ' · by another agent' : '';
 
   return (
@@ -146,7 +147,7 @@ function LiveRow({ item }: { item: LiveItem }) {
             {item.title}
           </Text>
           <Text style={[typography.caption, { color: colors.mutedText }]} numberOfLines={2}>
-            {`${startedLine}${item.elapsed_s != null ? ` · ${formatElapsed(item.elapsed_s)} elapsed` : ''}${spend}${delegated}`}
+            {`${startedLine}${waiting}${item.elapsed_s != null ? ` · ${formatElapsed(item.elapsed_s)} elapsed` : ''}${spend}${delegated}`}
           </Text>
           {item.stuck ? (
             <Text style={[typography.caption, { color: colors.danger }]}>stuck past its run limit</Text>

@@ -32,7 +32,12 @@ export function RunRow({ run, selectMode, selected, onPress, onLongPress }: Prop
     run.status === 'failed' && run.failure_category
       ? (FAILURE_LABEL[run.failure_category as FailureCategory] ?? null)
       : null;
-  const meta = [CALLER_LABEL[run.caller] ?? run.trigger_type, formatRelative(run.created_at), failure]
+  const meta = [
+    run.queued && run.status === 'running' ? 'Waiting for a slot' : null,
+    CALLER_LABEL[run.caller] ?? run.trigger_type,
+    formatRelative(run.created_at),
+    failure,
+  ]
     .filter(Boolean)
     .join(' · ');
   const money = `${formatCostInr(run.cost_usd, run.cost_source)} · ${formatDuration(run.duration_ms)}`;

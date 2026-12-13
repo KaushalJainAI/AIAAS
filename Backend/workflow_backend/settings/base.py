@@ -491,6 +491,14 @@ CONTENT_MODERATION_TIMEOUT_S = float(os.environ.get('CONTENT_MODERATION_TIMEOUT_
 # Platform key pays; blank model = off. Only `openrouter` has a route here. Fails open.
 INJECTION_IMAGE_PROVIDER = os.environ.get('INJECTION_IMAGE_PROVIDER', 'openrouter')
 INJECTION_IMAGE_MODEL = os.environ.get('INJECTION_IMAGE_MODEL', 'meta-llama/llama-4-scout')
+# Reading scanned PDFs (`inference/ocr.py`): a page with no text layer is read
+# from its picture, through `llm.access` (the user's own key first, else the
+# platform key, charged as credits). Blank model = off: such pages stay unread
+# and a chat upload holding them stays `scan_incomplete`. openrouter, openai or
+# nvidia only. The daily cap is pages per account; 0 = no cap.
+SCAN_OCR_PROVIDER = os.environ.get('SCAN_OCR_PROVIDER', 'openrouter')
+SCAN_OCR_MODEL = os.environ.get('SCAN_OCR_MODEL', 'meta-llama/llama-4-scout')
+SCAN_OCR_DAILY_PAGES = int(os.environ.get('SCAN_OCR_DAILY_PAGES', '200'))
 # How often the mission sweep settles finished runs and starts due ones.
 MISSION_SWEEP_SECONDS = int(os.environ.get('MISSION_SWEEP_SECONDS', '120'))
 
@@ -539,6 +547,8 @@ REST_FRAMEWORK = {
         'browser_preview': '20/hour',
         'password_reset': '10/hour',
         'password_change': '10/hour',
+        # Resending the verification email (U5): each send is an email.
+        'email_verify_resend': '5/hour',
         'guest_chat_min': '3/minute',
         'guest_chat_hour': '15/hour',
         'guest_chat_day': '50/day',
@@ -722,6 +732,20 @@ OUTBOUND_HOLD_SWEEP_SECONDS = int(os.environ.get('OUTBOUND_HOLD_SWEEP_SECONDS', 
 # Daily: change sets past CHANGE_HISTORY_DAYS are purged (`logs/changes.py`).
 # Defined here because the beat entry below reads it.
 CHANGE_SET_SWEEP_SECONDS = int(os.environ.get('CHANGE_SET_SWEEP_SECONDS', '86400'))
+# Poll pending video generations in-process (O2: prod runs no Celery worker,
+# so the Celery poll task's retries never happen there). Defined here,
+# before the beat dict that reads it.
+VIDEO_POLL_SWEEP_SECONDS = int(os.environ.get('VIDEO_POLL_SWEEP_SECONDS', '30'))
+# Re-queue documents stuck pending/processing after a restart (F6).
+INDEXING_STALL_SWEEP_SECONDS = int(
+    os.environ.get('INDEXING_STALL_SWEEP_SECONDS', '300'))
+# Office drafts whose render was lost to a restart are rendered by this sweep (F8).
+DRAFT_SWEEP_SECONDS = int(os.environ.get('DRAFT_SWEEP_SECONDS', '300'))
+# E-sign: public base URL the provider calls back to (T2), how long a sent
+# request may circulate before it expires, and how often that sweep runs.
+ESIGN_CALLBACK_BASE_URL = os.environ.get('ESIGN_CALLBACK_BASE_URL', '')
+ESIGN_EXPIRY_DAYS = int(os.environ.get('ESIGN_EXPIRY_DAYS', '30'))
+ESIGN_SWEEP_SECONDS = int(os.environ.get('ESIGN_SWEEP_SECONDS', '86400'))
 CELERY_BEAT_SCHEDULE = {
     'sweep-hitl-reminders': {
         'task': 'notifications.sweep_hitl_reminders',
@@ -806,6 +830,35 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'logs.purge_change_sets',
         'schedule': CHANGE_SET_SWEEP_SECONDS,
     },
+    # Video generations whose provider job is still running (O2). Prod has
+    # no Celery worker, so this also runs in-process off the same setting.
+    'sweep-video-polls': {
+        'task': 'imagine.sweep_video_polls',
+        'schedule': VIDEO_POLL_SWEEP_SECONDS,
+    },
+    # Documents left pending/processing by a restart, re-queued (F6).
+    'sweep-stalled-documents': {
+        'task': 'inference.sweep_stalled_documents',
+        'schedule': INDEXING_STALL_SWEEP_SECONDS,
+    },
+    # Office drafts a restart left unrendered (F8).
+    'sweep-pending-drafts': {
+        'task': 'inference.sweep_pending_drafts',
+        'schedule': DRAFT_SWEEP_SECONDS,
+    },
+    # Chat turns cut by a deploy: an unanswered user message past the
+    # staleness window gets an interrupted marker (C4). Same cadence as
+    # run recovery, for the same reason.
+    'sweep-interrupted-chats': {
+        'task': 'chat.sweep_interrupted_turns',
+        'schedule': RUN_RECOVERY_SWEEP_SECONDS,
+    },
+    # Sent e-sign requests nobody answered expire instead of circulating
+    # for ever (T2).
+    'expire-stale-esign': {
+        'task': 'esign.sweep_expired',
+        'schedule': ESIGN_SWEEP_SECONDS,
+    },
 }
 
 # ── Safety and guardrails (Backend/docs/SAFETY_AND_GUARDRAILS.md) ──
@@ -817,6 +870,25 @@ OUTBOUND_DAILY_CAP = int(os.environ.get('OUTBOUND_DAILY_CAP', '100'))
 # When an outbound message says it was sent by an AI: `unattended` (no person
 # reviewed it), `always`, or `never`. See core/safety/outbound.py.
 OUTBOUND_AI_DISCLOSURE = os.environ.get('OUTBOUND_AI_DISCLOSURE', 'unattended')
+# Who an eval run may really message (comma-separated: exact recipients, or
+# `@domain` for an email domain). Empty, the default, refuses every real send
+# from an eval; eval worlds use simulators and never reach this. An eval's
+# message always carries the AI disclosure. See core/safety/outbound.py.
+EVAL_SEND_ALLOWLIST = [
+    entry.strip() for entry in os.environ.get('EVAL_SEND_ALLOWLIST', '').split(',')
+    if entry.strip()
+]
+# A webhook trigger's own bounds (R2). The anonymous throttle keys on the
+# caller's address, so a caller with many addresses was bounded by nothing:
+# these key on the trigger. Runs it may start per hour, and runs of its agent
+# started by webhook that may be in flight at once; past either, 429. A 0
+# turns that bound off.
+WEBHOOK_RUNS_PER_HOUR = int(os.environ.get('WEBHOOK_RUNS_PER_HOUR', '60'))
+WEBHOOK_MAX_LIVE_RUNS = int(os.environ.get('WEBHOOK_MAX_LIVE_RUNS', '3'))
+# Runs one conversation may have in flight at once (C12): detached workers it
+# started (`run_agent`, `start_tasks`), at any depth. Each spends against its
+# own agent's cap, so without this one chat turn could start any number.
+CHAT_MAX_LIVE_RUNS = int(os.environ.get('CHAT_MAX_LIVE_RUNS', '4'))
 
 # How long a trashed folder or document stays restorable before the sweep
 # purges it for good. Policy, not a shape cap, so it lives here and is
@@ -982,6 +1054,34 @@ IMAGINE_AGENT_MODEL = os.environ.get('IMAGINE_AGENT_MODEL', 'openrouter/openai/g
 IMAGINE_HITL_COST_THRESHOLD = float(os.environ.get('IMAGINE_HITL_COST_THRESHOLD', '0.10'))
 
 
+def _daily_cap(name, default):
+    """A per-account daily limit read from the environment.
+
+    Unset → `default`. Blank or negative → None, which means unlimited. Zero
+    is a real limit: nothing of that kind may be made (`imagine/spend.py`).
+    """
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    if raw.strip() == '':
+        return None
+    value = int(raw)
+    return None if value < 0 else value
+
+
+# Imagine and the chat image tool: most generations per account per day, by
+# kind, and the most rupees of Imagine spend per account per day. Checked
+# before the provider is called (`imagine/spend.py::check_caps`). Blank or -1
+# = unlimited; 0 = none allowed.
+IMAGINE_DAILY_IMAGES = _daily_cap('IMAGINE_DAILY_IMAGES', 50)
+IMAGINE_DAILY_VIDEOS = _daily_cap('IMAGINE_DAILY_VIDEOS', 5)
+IMAGINE_DAILY_AUDIO = _daily_cap('IMAGINE_DAILY_AUDIO', 30)
+IMAGINE_DAILY_RUPEES = _daily_cap('IMAGINE_DAILY_RUPEES', 500)
+# A video still rendering after the fast poll budget is collected until this
+# many minutes after it was submitted, then declared failed (`video_poll.py`).
+VIDEO_MAX_RENDER_MINUTES = int(os.environ.get('VIDEO_MAX_RENDER_MINUTES', '120'))
+
+
 # ==================== Evaluation ====================
 # Default provider/model for the `llm_judge` grader when a case does not name
 # one. Pinned to Meta Muse Spark 1.3 Contributor
@@ -992,6 +1092,10 @@ IMAGINE_HITL_COST_THRESHOLD = float(os.environ.get('IMAGINE_HITL_COST_THRESHOLD'
 # from an agent failure. It is a reasoning model: see `JUDGE_MAX_TOKENS`.
 EVAL_JUDGE_PROVIDER = os.environ.get('EVAL_JUDGE_PROVIDER', 'openrouter')
 EVAL_JUDGE_MODEL = os.environ.get('EVAL_JUDGE_MODEL', 'meta/muse-spark-1.3-contributor')
+# Cost ceiling, in rupees, a new eval suite starts with (agent + judge spend in
+# one sweep). A suite's own value can be set to null to mean unlimited, which
+# is an explicit choice, never the default (`eval/models.py`).
+EVAL_SWEEP_DEFAULT_MAX_RUPEES = int(os.environ.get('EVAL_SWEEP_DEFAULT_MAX_RUPEES', '200'))
 
 
 # ==================== Auto-mode reviewer ====================

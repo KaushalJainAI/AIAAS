@@ -98,6 +98,45 @@ export interface PendingToolCall {
   detail?: ToolCallDetail | null;
 }
 
+/**
+ * A pause as persisted on the paused message (`metadata.pending_pause`, C3):
+ * the live `ask_permission`/`ask_question` frame's contents, saved server-side
+ * so a reload rebuilds the card instead of showing only the placeholder text.
+ */
+export interface SavedPause {
+  kind?: string;
+  call_id?: string;
+  tool?: string;
+  args?: Record<string, unknown>;
+  detail?: ToolCallDetail | null;
+  spec?: Record<string, unknown>;
+}
+
+/** The approval/question rebuilt from a saved message's metadata, if any. */
+export function pendingFromMetadata(
+  metadata: Record<string, unknown> | undefined | null,
+): { pendingToolCall: PendingToolCall | null; pendingQuestion: QuestionSpec | null } {
+  const pause = metadata?.pending_pause as SavedPause | undefined;
+  if (!metadata?.awaiting_approval || !pause?.call_id) {
+    return { pendingToolCall: null, pendingQuestion: null };
+  }
+  if (pause.kind === 'question') {
+    return {
+      pendingToolCall: null,
+      pendingQuestion: toQuestionSpec({ call_id: pause.call_id, tool: pause.tool ?? '', ...(pause.spec ?? {}) }),
+    };
+  }
+  return {
+    pendingToolCall: {
+      tool: str(pause.tool),
+      args: obj(pause.args),
+      call_id: str(pause.call_id),
+      detail: pause.detail ?? null,
+    },
+    pendingQuestion: null,
+  };
+}
+
 /** A delegated agent run started by `/agent`, while it is going. */
 export interface LiveAgentRun {
   agent_id: number;
@@ -167,6 +206,18 @@ export interface ChatStreamState {
   agentRun: LiveAgentRun | null;
   /** The latest command card (mission, status, cost, findings, confirm). */
   commandCard: LiveCommandCard | null;
+  /**
+   * What the running turn has spent so far (`turn_usage`, B12): cumulative,
+   * replaced on every frame. Null until the first model call answers.
+   */
+  turnUsage: LiveTurnUsage | null;
+}
+
+/** The running turn's spend so far, as the last `turn_usage` frame said. */
+export interface LiveTurnUsage {
+  tokens: number;
+  costUsd: string;
+  costSource: string;
 }
 
 const EMPTY: ChatStreamState = {
@@ -191,6 +242,7 @@ const EMPTY: ChatStreamState = {
   pendingQuestion: null,
   agentRun: null,
   commandCard: null,
+  turnUsage: null,
 };
 
 type Action =
@@ -200,6 +252,7 @@ type Action =
   | { type: 'clearStatus' }
   | { type: 'clearPendingToolCall' }
   | { type: 'clearPendingQuestion' }
+  | { type: 'restorePending'; pause: { pendingToolCall: PendingToolCall | null; pendingQuestion: QuestionSpec | null } }
   | { type: 'dismissBlockedAttachments' };
 
 /** Consecutive `thought` traces collapse into one entry rather than stacking. */
@@ -335,6 +388,16 @@ function reduceEvent(state: ChatStreamState, event: StreamEvent): ChatStreamStat
         },
       };
     }
+    case 'turn_usage':
+      // Cumulative on the server, so the latest frame replaces the last.
+      return {
+        ...state,
+        turnUsage: {
+          tokens: num(event.tokens) ?? 0,
+          costUsd: str(event.cost_usd),
+          costSource: str(event.cost_source),
+        },
+      };
     case 'command_card':
       return {
         ...state,
@@ -378,6 +441,13 @@ function reducer(state: ChatStreamState, action: Action): ChatStreamState {
       return { ...state, pendingToolCall: null };
     case 'clearPendingQuestion':
       return { ...state, pendingQuestion: null };
+    case 'restorePending':
+      // C3: rebuild the card a reload dropped, from the saved message.
+      return {
+        ...state,
+        pendingToolCall: action.pause.pendingToolCall,
+        pendingQuestion: action.pause.pendingQuestion,
+      };
     case 'dismissBlockedAttachments':
       return { ...state, blockedAttachments: null };
   }
@@ -448,6 +518,11 @@ export function useChatStream() {
   const clearStatus = useCallback(() => dispatch({ type: 'clearStatus' }), []);
   const clearPendingToolCall = useCallback(() => dispatch({ type: 'clearPendingToolCall' }), []);
   const clearPendingQuestion = useCallback(() => dispatch({ type: 'clearPendingQuestion' }), []);
+  const restorePending = useCallback(
+    (pause: { pendingToolCall: PendingToolCall | null; pendingQuestion: QuestionSpec | null }) =>
+      dispatch({ type: 'restorePending', pause }),
+    [],
+  );
   const dismissBlockedAttachments = useCallback(
     () => dispatch({ type: 'dismissBlockedAttachments' }),
     [],
@@ -456,9 +531,9 @@ export function useChatStream() {
   return useMemo(
     () => ({
       live, applyEvent, reset, clearStatus, clearPendingToolCall, clearPendingQuestion,
-      dismissBlockedAttachments,
+      restorePending, dismissBlockedAttachments,
     }),
     [live, applyEvent, reset, clearStatus, clearPendingToolCall, clearPendingQuestion,
-      dismissBlockedAttachments],
+      restorePending, dismissBlockedAttachments],
   );
 }

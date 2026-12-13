@@ -617,9 +617,10 @@ class ShareCommitsBeforeTheWorkerStartsTests(APITestCase):
         self.client.force_authenticate(user=self.user)
         self.doc = Document.objects.create(
             user=self.user, name='s.txt', file_type='txt', file_size=1, content_text='x',
+            status='indexed',
         )
 
-    def test_the_row_is_committed_before_the_thread_is_spawned(self):
+    def test_the_row_is_marked_only_by_the_worker_after_its_copy(self):
         """Asserts the *ordering*, which is the whole defect.
 
         Reading the row from inside the recorder is not an option — the spawn
@@ -659,11 +660,10 @@ class ShareCommitsBeforeTheWorkerStartsTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIn('worker_started', events)
-        self.assertLess(
-            events.index('saved'), events.index('worker_started'),
-            'The share worker re-reads the row, so it must not start before '
-            'the sharing_mode write is committed.',
-        )
+        # T3: the view no longer marks the file shared. The worker marks it only
+        # after its copy is saved, so the view writes nothing before spawning it.
+        self.assertNotIn('saved', events)
+        self.assertEqual(response.json()['sharing_mode'], 'private')
 
     def test_resharing_is_still_refused(self):
         self.doc.sharing_mode = 'shared_read'

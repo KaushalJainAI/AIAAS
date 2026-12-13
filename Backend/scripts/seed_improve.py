@@ -63,7 +63,7 @@ AGENTS = [
         "context": "Reads invoices from Gmail, reconciles them against the vendor "
                    "master, and chases anything overdue by more than 30 days.",
         "llm_provider": "openrouter",
-        "llm_model": "anthropic/claude-sonnet-5.5",
+        "llm_model": "google/gemini-4-hydrogen",
         "tool_grants": {"codeExecution": True, "fileOps": True, "rag": True,
                         "shell": False, "webSearch": True, "scrape": False},
         "agent_context": {"connectors": connector_ids("Gmail", "Google Sheets"),
@@ -112,7 +112,7 @@ AGENTS = [
         "context": "Audits Drive for files nothing has opened in three years and "
                    "proposes what to archive.",
         "llm_provider": "openrouter",
-        "llm_model": "openai/gpt-6.1-sol",
+        "llm_model": "openai/gpt-6.2-sol",
         "tool_grants": {"codeExecution": False, "fileOps": True, "rag": False,
                         "shell": False, "webSearch": False, "scrape": False},
         "agent_context": {"connectors": connector_ids("Google Drive", "Google Sheets"), "knowledgeBases": [],

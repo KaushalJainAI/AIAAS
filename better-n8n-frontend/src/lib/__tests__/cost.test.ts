@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 
 import {
-  costQualifier, describeConversationCost, describeCost, formatCost, formatCostUsd,
-  UNPRICED_LABEL,
+  costPartLabel, costQualifier, describeConversationCost, describeCost, describeCostPart,
+  formatCost, formatCostUsd, UNPRICED_LABEL,
 } from '../cost';
 
 describe('formatCost', () => {
@@ -114,5 +114,23 @@ describe('describeConversationCost with a known payer', () => {
 
   it('a free model says no credits are used', () => {
     expect(describeConversationCost('0', 'billed', 10, 'free')).toContain('no credits');
+  });
+});
+
+describe('describeCostPart', () => {
+  it('names the part, its figure and its tokens', () => {
+    expect(describeCostPart({
+      kind: 'follow_ups', cost_usd: '0.0001', cost_source: 'estimated', tokens: 1200,
+      models: ['vendor/model'],
+    })).toBe('Suggested follow-ups · ₹0.009 est. · 1,200 tokens · vendor/model');
+  });
+
+  it('keeps an unpriced part unknown, not free', () => {
+    expect(describeCostPart({ kind: 'side_calls', cost_usd: '0', cost_source: 'unpriced' }))
+      .toBe(`Other models · ${UNPRICED_LABEL}`);
+  });
+
+  it('shows an unknown kind by its own name', () => {
+    expect(costPartLabel('mystery')).toBe('mystery');
   });
 });

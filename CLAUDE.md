@@ -384,6 +384,13 @@ rule names.
 - **Pinned twins change together**: the cron wording (`lib/cron.ts` ↔
   `agents/triggers.py`), the effort ladder, the shipped default model in three places,
   and the model-id table below ↔ its test.
+- **The API contract is generated, never hand-edited**: `contract/openapi.json`
+  (drf-spectacular) and the identical TS copies at
+  `better-n8n-frontend/src/api/generated.ts` and `mobile-native/src/api/generated.ts`
+  regenerate with `python contract/sync_contract.py` (`npm run contract:sync` in
+  either frontend) in the same change as any route/serializer change — a CI step
+  fails on drift. New API code types against `generated.ts`; existing hand-written
+  types migrate when touched. See `contract/README.md`.
 - **Layers**: `Backend/.importlinter` contracts must pass; `office/` imports nothing but
   `workflow_backend.thresholds`.
 - **Frontend**: only `src/api/` calls the backend; `useSocket` is the only WebSocket
@@ -398,6 +405,47 @@ rule names.
   never by sleeping. Outbound HTTP goes through `workflow_backend.httpclient.shared_client`,
   the seam both kits use. CI is `.github/workflows/` at the repo root (H-174).
 - **Paid runs** (benchmarks, calibration, eval proof runs) need the user's go-ahead.
+- **No schema change without the user's explicit approval of that exact change**
+  (tables, columns, indexes, keys, checks, types, defaults, nullability — a
+  migration that alters model state). Explain the exact fields and their effect on
+  existing rows, then wait; a plan approval does not cover it. Data-only migrations
+  are not schema changes but are still named in the plan. See
+  `ENGINEERING_STANDARDS.md`.
+
+---
+
+## Engineering standards and codebase graph
+
+`ENGINEERING_STANDARDS.md` (repo root) states the principles behind the Core
+rules above — clarity and naming first, deliberate architecture, production-grade
+handling, dependency and testing discipline — plus the project rules that follow
+from them (scoped access as two checks, the schema-approval hard rule, one
+feature at a time with its plan doc, atomic commits). Read it before writing or
+reviewing code; the Core rules here remain the binding specifics.
+
+### graphify
+
+Each sub-project carries a graphify knowledge graph in its own `graphify-out/`
+(`Backend/`, `better-n8n-frontend/`, `mobile-native/`). This section applies only
+where `graphify-out/graph.json` exists on this machine; if it does not, ignore it
+and search the code directly.
+
+- For codebase questions, run `graphify query "<question>"` first, from the
+  sub-project folder. Use `graphify path "<A>" "<B>"` for relationships and
+  `graphify explain "<concept>"` for a single concept.
+- If `graphify-out/wiki/index.md` exists, use it for broad navigation. Read
+  `graphify-out/GRAPH_REPORT.md` only for architecture-level review.
+- After modifying code, run `graphify update .` from the sub-project folder
+  (AST-only, no API cost) and commit the refreshed shared outputs
+  (`graph.json`, `GRAPH_REPORT.md`, `graph.html`, `.graphify_labels.json`) with
+  the change. The machine-local files (`cache/`, `manifest.json`,
+  `.graphify_root`, `.graphify_python`, cost/temp files) are gitignored — never
+  force-add them.
+- The first graphs are AST-built from code (doc coverage is shallow — headings
+  and explicit references, not semantic extraction), so for docs and design
+  history keep using `CLAUDE.md`, `Backend/docs/` and a targeted search of
+  `DESIGN_HISTORY.md` as above. Run the `/graphify` skill for a semantic rebuild
+  over a sub-project's docs when that is worth its cost.
 
 ---
 
@@ -447,6 +495,9 @@ RECYCLE_SWEEP_SECONDS=3600         # Beat interval for the recycle-bin purge
 STORAGE_QUOTA_FREE_MB=1024         # Storage per free account (files + trash + versions + attachments); 0 = no quota. Read in `workflow_backend/thresholds.py`
 STORAGE_QUOTA_PRO_MB=10240         # Same, pro tier (STORAGE_QUOTA_ENTERPRISE_MB for enterprise; `thresholds.py`)
 MAX_DOCUMENTS_PER_USER=10000       # Files per account, trash included (`inference/quota.py`)
+PLATFORM_SPEND_DAILY_FREE_RUPEES=20    # Rupees per account per UTC day on the platform's key, free tier (`llm/platform_budget.py`, read in `thresholds.py`); past it chat is refused, safety checks refuse or taint, convenience calls are skipped
+PLATFORM_SPEND_DAILY_PRO_RUPEES=200    # Same, pro tier; 0 stops platform-key calls for that tier
+PLATFORM_SPEND_DAILY_ENTERPRISE_RUPEES=  # Same, enterprise; blank = no limit (spend still counted)
 INDEXING_CONCURRENCY=2             # Documents extracted + embedded at once (inference/indexing.py)
 NOTIFICATIONS_EMAIL_ENABLED=False  # Digest email only; nudges are always device-only
 VAPID_PUBLIC_KEY=                  # Web Push public key (GET /api/notifications/push/vapid-key/); blank = closed-browser push off
@@ -454,12 +505,15 @@ VAPID_PRIVATE_KEY=                 # Web Push private key — never leaves the s
 VAPID_SUBJECT=mailto:no-reply@aiaas.local  # VAPID contact claim
 EXPO_PUSH_ENABLED=True             # Native phone push (React Native app) via the Expo Push Service; settings/test.py forces False
 EXPO_ACCESS_TOKEN=                 # Optional Expo access token, sent as Bearer when set
+SPECULATIVE_TOOL_DISPATCH=1        # Start a safe read tool as soon as its arguments finish streaming (`chat/turn/speculation.py`); 0 = off. Read in `thresholds.py`
+CHAT_DEFERRED_CONNECTOR_TOOLS=0    # Chat loads connector tools on demand via `load_tools` (`chat/tools/connections.py`); off by default. Read in `thresholds.py`
 LLM_INPUT_TOKEN_CEILING=0          # Optional cap on one request's input tokens; 0 = the model's own window (curation starts at 70% of it). Read in `llm/access.py`
 OPENROUTER_API_KEY=                 # Platform key for the DEFAULT provider — required
 CONTEXT_SUMMARY_PROVIDER=nvidia     # Provider for the context fold (platform key)
 CONTEXT_SUMMARY_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b  # Agent's summaryModel overrides
 EVAL_JUDGE_PROVIDER=openrouter      # Default provider for the llm_judge grader
 EVAL_JUDGE_MODEL=meta/muse-spark-1.3-contributor  # Judge for llm_judge; see "Model IDs" below
+EVAL_SWEEP_DEFAULT_MAX_RUPEES=200  # Cost ceiling a new eval suite starts with (agent + judge); a suite set to null is unlimited (eval/models.py)
 AUTO_REVIEWER_PROVIDER=openrouter   # Chat `auto` judge; must be fast + non-reasoning
 AUTO_REVIEWER_MODEL=meta-llama/llama-4-scout  # Blank = the chat's own model
 AUTO_REVIEWER_TIMEOUT_S=3           # Over this, the call asks
@@ -487,13 +541,30 @@ BROWSER_FRAME_TTL_SECONDS=3600     # How long the last browser picture stays vie
 OUTBOUND_DAILY_CAP=100             # Messages an account's agents may send per 24 h, all channels
 OUTBOUND_HOLD_SECONDS=20           # Seconds an attended send waits so the person can cancel it; 0 = send at once
 OUTBOUND_HOLD_SWEEP_SECONDS=15     # Beat interval for the sweep that delivers held sends whose timer was lost
+WEBHOOK_RUNS_PER_HOUR=60           # Per-trigger webhook starts per hour; over it returns 429 (agents/views/triggers.py)
+WEBHOOK_MAX_LIVE_RUNS=3            # Live runs one webhook trigger may have at once
+CHAT_MAX_LIVE_RUNS=4               # Live delegated runs one conversation may start at once (agents/agent/runtime.py)
+VIDEO_POLL_SWEEP_SECONDS=30        # In-process imagine video-poll sweep interval (prod runs no Celery)
+INDEXING_STALL_SWEEP_SECONDS=300   # Stuck-document re-queue sweep interval (inference)
+ESIGN_CALLBACK_BASE_URL=           # Base URL for e-sign callback links; blank = feature off (chat/tools/esign.py)
+ESIGN_EXPIRY_DAYS=30               # Days an e-sign envelope stays valid before the expiry sweep closes it
+ESIGN_SWEEP_SECONDS=86400        # Beat interval for the e-sign expiry sweep
 CHANGE_HISTORY_DAYS=               # Days a change set is kept for undo; blank = RECYCLE_BIN_RETENTION_DAYS
 CHANGE_SET_SWEEP_SECONDS=86400     # Beat interval for the purge of old change sets (logs/changes.py)
-OUTBOUND_AI_DISCLOSURE=unattended  # AI line on sent messages: unattended | always | never
+IMAGINE_DAILY_IMAGES=50            # Images per account per day (Imagine and the chat image tool); blank or -1 = unlimited, 0 = none. Checked before the call (imagine/spend.py)
+IMAGINE_DAILY_VIDEOS=5             # Videos per account per day; same rules as IMAGINE_DAILY_IMAGES
+IMAGINE_DAILY_AUDIO=30             # Audio clips per account per day; same rules
+IMAGINE_DAILY_RUPEES=500           # Rupees of Imagine + chat-image spend per account per day, the next call's estimate included; same rules
+VIDEO_MAX_RENDER_MINUTES=120       # A video still rendering this long after submission is given up; before that the sweep keeps collecting it (imagine/services/video_poll.py)
+OUTBOUND_AI_DISCLOSURE=unattended  # AI line on sent messages: unattended | always | never (evals always)
+EVAL_SEND_ALLOWLIST=               # Recipients (or @domain) an eval may really message; empty = none (core/safety/outbound.py)
 CONTENT_MODERATION_MODEL=openai/gpt-oss-safeguard-20b  # Model check on image prompts + pages; blank = off
 CONTENT_MODERATION_TIMEOUT_S=4     # Over this, the check passes (patterns already ran)
 INJECTION_IMAGE_PROVIDER=openrouter  # Vision check on raw images (auto/full); only openrouter has a route
 INJECTION_IMAGE_MODEL=meta-llama/llama-4-scout  # Blank = off; see "Model IDs" below
+SCAN_OCR_PROVIDER=openrouter       # Reads scanned PDF pages (no text layer) with a vision model (`inference/ocr.py`); openrouter/openai/nvidia only
+SCAN_OCR_MODEL=meta-llama/llama-4-scout  # Blank = off: unread scans stay `scan_incomplete` and taint the turn
+SCAN_OCR_DAILY_PAGES=200          # Scanned pages read per account per day; past it the scan stays unread
 MISSION_SWEEP_SECONDS=120          # Mission sweep interval (in-process scheduler)
 STT_ENGINE=openrouter              # Chat mic + transcribe_audio; `none` = off (voice/stt.py)
 STT_MODEL=openai/whisper-large-v3-turbo  # OpenRouter STT model, ~$0.012/hour of audio
@@ -535,6 +606,7 @@ so never give it a small token cap (`eval/graders.py::JUDGE_MAX_TOKENS`).
 | Benchmark agents under test | `openrouter` | `deepseek/deepseek-v4.1-flash` | `eval/benchmarks/agents.py::BENCHMARK_MODEL` |
 | Chat `auto` reviewer | `openrouter` | `meta-llama/llama-4-scout` | `AUTO_REVIEWER_MODEL`, `settings/base.py` |
 | Vision injection check (raw images, `auto`/`full`) | `openrouter` | `meta-llama/llama-4-scout` | `INJECTION_IMAGE_MODEL`, `settings/base.py` |
+| Scanned-PDF reading (OCR) | `openrouter` | `meta-llama/llama-4-scout` | `SCAN_OCR_MODEL`, `settings/base.py` |
 
 The two are **deliberately different models** (the user's decision,
 2026-09-17): a judge grading its own model's answers cannot tell a bad rubric
@@ -587,6 +659,8 @@ Detailed technical docs live in `Backend/docs/`:
 - `UNDO_PLAN.md` — Built 2026-11-23..25 (H-171..H-173), undeployed, not yet checked by hand in a browser or on a phone. Undo: a change log per chat message and per agent run (`logs.ChangeSet`/`Change`), and a revert that puts files, folders, memory and agent settings back and **skips anything changed since**. Also the 20 s hold on sends a person is watching (`messaging.PendingSend`)
 - `INJECTION_GAPS_PLAN.md` — Closes gaps 9 and 10 in `SAFETY_AND_GUARDRAILS.md` §5 (H-176, H-178, H-181): the envelope tag kept across a resume, raw PDFs and office files scanned, raw images vision-checked (`INJECTION_IMAGE_*`), and a partly read upload taints the turn. Scanned PDFs with no text layer stay open (the page-1 render is not built)
 - `CONNECTOR_CATALOGUE_PLAN.md` — Retires user-made MCP servers (`MCP_CUSTOM_SERVERS_ENABLED`, H-175) and grows the curated catalogue with vendor-hosted MCP servers and API cards. Built: Phases 0, 9a, 9b and 10 (2026-11-24..25, undeployed); the API cards stay "Coming soon" until `connector_check` passes. Phases 1–8 and 11–13 are not started. Vendor research is §6. The connector list and setup steps are in `CONNECTOR_CATALOGUE.md`
+- `IMPROVEMENT_SPRINT_2026_12.md` — The parallel sprint of 2026-12-09 (H-192..H-195, undeployed, not checked by hand): safety review fixes, scanned-PDF reading, edit-before-approve + live cost + queued runs, prompt-cache and speculative reads. Why, how it was split and merged, what each branch changed and what is still open
+- **Next round (proposed 2026-12-09, nothing built):** `FLOW_TESTS_PLAN.md` (filmed Playwright flow tests in CI), `DEPLOY_PIPELINE_PLAN.md` (off-server backups, migrate-then-start, health gate), `DEV_SETUP_PLAN.md` (one-command local world, `check_env`), `PROOF_RUNS_PLAN.md` (feature status table + the paid runs, each needing the owner's go-ahead), `SPRINT_FOLLOWUPS_PLAN.md`, `GAP_REGISTER_TRIAGE_PLAN.md` (the ~140 open app-flow gaps, 26 High; the register is partly stale). `NEXT_WORK_PROMPT.md` is the prompt that starts them
 - `CHATGPT_PLAN_PROVIDER_PLAN.md` — The plan (built 2026-10-11; **not yet run against a real ChatGPT account** — `scripts/chatgpt_plan_spike.py` is Phase 0 and §10 is still empty) that removed OpenCode Zen and added a `chatgpt` provider through OpenAI's official Sign in with ChatGPT flow (Responses API, loopback redirect, rotating refresh tokens). Self-hosted installs only until OpenAI approves the hosted site
 
 ## Frontend-Specific Docs

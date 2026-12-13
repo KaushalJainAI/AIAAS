@@ -90,6 +90,10 @@ clean_backupdata.json
 pg_dump.sql
 # Connector API card specs (read-only OpenAPI documents, loaded by migrations 0026/0027).
 !datasources/catalogue/*.json
+# graphify shared outputs (the machine-local files in graphify-out/ are ignored
+# by the root .gitignore); without these exceptions the *.json above wins.
+!graphify-out/graph.json
+!graphify-out/.graphify_labels.json
 
 # SSH keys & certificates
 *.pem

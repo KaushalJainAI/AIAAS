@@ -122,9 +122,11 @@ class ReviewTests(TestCase):
             supervision='all', pass_threshold=0.5,
         )
         self.case = EvalCase.objects.create(suite=self.suite, goal='hi')
+        # The sweep is over: its finish left the run awaiting review. A review
+        # during a still-running sweep is covered in eval/tests/test_no_lost_work.py.
         self.run = EvalRun.objects.create(
             suite=self.suite, subagent=self.agent, user=self.user,
-            status='running', supervision='all',
+            status='awaiting_review', supervision='all',
         )
 
     def result(self, **kwargs):

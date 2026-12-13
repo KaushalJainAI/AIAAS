@@ -22,6 +22,7 @@ import {
   findModel,
   hasModels,
   imagineApi,
+  isInFlight,
   type Capabilities,
   type Generation,
   type GenerationRequest,
@@ -238,7 +239,7 @@ export function useImagineStudio({ enabled = true }: { enabled?: boolean } = {})
 
   const pendingIds = useMemo(
     () =>
-      results.filter(r => r.status === 'pending' || r.status === 'processing').map(r => r.id),
+      results.filter(r => isInFlight(r.status)).map(r => r.id),
     [results],
   );
 

@@ -24,11 +24,6 @@ from .registry import tool
 
 logger = logging.getLogger(__name__)
 
-#: Callers where no human is present at the moment the run starts. Mirrors
-#: `agents/agent/runtime.py::UNATTENDED_CALLERS` without importing it — this
-#: module is imported by the tool registry at URLconf time, and the agent
-#: runtime is deliberately lazily imported.
-UNATTENDED_CALLERS = frozenset({'trigger', 'orchestrator'})
 
 
 @tool({
@@ -48,8 +43,9 @@ UNATTENDED_CALLERS = frozenset({'trigger', 'orchestrator'})
             "platform (listed to signed-in users), or public (readable with no "
             "account at /p/<slug>). Default platform; pick the narrowest that "
             "does the job — sharing with one colleague is not publishing to "
-            "the open internet. The snapshot never changes after publishing; "
-            "publish again for a new version."
+            "the open internet. A snapshot is frozen while it is shared; "
+            "publishing the same report title again, or the same file again, replaces that page's "
+            "content and keeps its link, so the link shows the newest version."
         ),
         "parameters": {
             "type": "object",
@@ -83,6 +79,7 @@ async def publish_page(args: Dict, context: Dict) -> str:
     from asgiref.sync import sync_to_async
     from django.contrib.auth import get_user_model
 
+    from agents.grants import UNATTENDED_CALLERS
     from inference.pages import PublishError, publish
 
     visibility = (args.get("visibility") or "platform").strip()

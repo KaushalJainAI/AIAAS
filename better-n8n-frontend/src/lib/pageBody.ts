@@ -42,7 +42,11 @@ export const PAGE_HTML_CSP =
 export function htmlDocument(html: string): string {
   const csp = `<meta http-equiv="Content-Security-Policy" content="${PAGE_HTML_CSP}" />`;
   // Injected into an existing <head> when there is one, so the policy is the
-  // first thing the document parses; otherwise the body is wrapped.
-  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => `${m}${csp}`);
+  // first thing the document parses; otherwise the body is wrapped. The
+  // lookahead matters (O1): without it `<header>` matches `<head[^>]*>` and
+  // the CSP lands inside the body element — parsed too late to apply.
+  if (/<head(?=[\s>])[^>]*>/i.test(html)) {
+    return html.replace(/<head(?=[\s>])[^>]*>/i, (m) => `${m}${csp}`);
+  }
   return `<!DOCTYPE html><html><head><meta charset="utf-8" />${csp}</head><body>${html}</body></html>`;
 }

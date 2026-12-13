@@ -169,7 +169,9 @@ class AttachmentPrefixTests(TestCase):
                                 "a later pass prompts with the continuation nudge")
             conversation = _conversation(call)
             self.assertEqual(conversation[:2], list(prior), "earlier turns are untouched")
-            question = conversation[2]
+            # The first pass's notes stay frozen between the earlier turns and
+            # the question (`agent.OPENING_NOTES_KEY`); the question follows.
+            question = next(m for m in conversation[2:] if m["role"] != "system")
             self.assertEqual(question["role"], "user")
             self.assertEqual(question["content"], QUESTION_WITH_FILE)
 

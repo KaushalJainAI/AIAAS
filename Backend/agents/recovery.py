@@ -86,6 +86,31 @@ def _orphans(limit: int) -> list:
 
 
 @sync_to_async
+def _chat_gone(log) -> bool:
+    """Whether the chat that started this run (or its delegating ancestor)
+    no longer exists. `chat_session` is SET_NULL on chat delete, so a chat
+    worker whose session is null was started by a chat that is gone — and
+    resuming it would spend its owner's credits for a conversation nobody
+    can read (C5). Walks the delegation chain: a worker's parent may itself
+    be an orchestrator worker of the same chat.
+    """
+    seen = 0
+    current = log
+    while current is not None and seen < 10:
+        seen += 1
+        if current.caller == 'chat':
+            return not current.chat_session_id
+        step = current.parent_step
+        if step is None:
+            return False
+        try:
+            current = step.turn.execution
+        except Exception:  # noqa: BLE001 — a broken link is not proof of a dead chat
+            return False
+    return False
+
+
+@sync_to_async
 def _fail(log, message: str) -> None:
     from logs.models import ExecutionLog
 
@@ -203,6 +228,15 @@ async def sweep_orphaned_runs(limit: int = MAX_RECOVERIES_PER_SWEEP) -> dict:
             tally['failed'] += 1
             continue
 
+        if await _chat_gone(log):
+            await _fail(
+                log,
+                'This run was started by a chat that no longer exists, so '
+                'it was not resumed.',
+            )
+            tally['failed'] += 1
+            continue
+
         if not checkpoints.is_durable() or not await _has_state(thread_id):
             await _fail(
                 log,
@@ -250,16 +284,49 @@ async def _resume(log, thread_id: str) -> bool:
     if user is None:
         return False
 
+    data = log.input_data or {}
+
+    def _scope(key):
+        # Present-but-null is a stamped unrestricted scope; absent (a row
+        # from before stamping) leaves run_agent to derive from the agent.
+        return data.get(key) if key in data else None
+
     async def _go() -> None:
         try:
-            await run_agent(agent, goal, user=user, thread_id=thread_id,
-                            trigger_type=log.trigger_type or 'manual', log=log,
-                            # Carried, not defaulted: a worker that resumes as
-                            # depth 0 could delegate again past the bound, and
-                            # a counter that does not survive an interruption
-                            # is not a bound.
-                            depth=log.depth or 0)
-        except Exception:
+            await run_agent(
+                agent, goal, user=user, thread_id=thread_id,
+                trigger_type=log.trigger_type or 'manual', log=log,
+                # Carried, not defaulted: a worker that resumes as depth 0
+                # could delegate again past the bound, and a counter that
+                # does not survive an interruption is not a bound (C5). The
+                # caller and parent link are carried for the same reason —
+                # resuming a trigger/chat worker as a plain `api` run sent
+                # it through the wrong gates and severed its trace.
+                caller=log.caller or 'api',
+                depth=log.depth or 0,
+                parent_step_id=log.parent_step_id,
+                delegation_task=log.delegation_task or '',
+                delegation_index=log.delegation_index or 0,
+                mission_id=log.mission_id,
+                parent_session_key=(str(log.chat_session_id)
+                                    if log.chat_session_id else ''),
+                write_paths=tuple(_scope('write_paths') or ())
+                if _scope('write_paths') is not None else None,
+                command_scope=tuple(_scope('command_scope') or ())
+                if _scope('command_scope') is not None else None,
+                task_claims=tuple(data.get('task_claims') or ()),
+                workspace=tuple(data.get('workspace') or ()),
+            )
+        except Exception as exc:
+            # A guardrail refusal (the agent was paused, the cap is spent)
+            # must end the row: `run_agent` closes a supplied log itself,
+            # and `_fail` re-reads under the write, so this is a no-op when
+            # it already did — but a refusal raised any other way must not
+            # leave the row `running` to be retried by every sweep (C6).
+            from .agent.runtime import AgentRunRefused
+
+            if isinstance(exc, AgentRunRefused):
+                await _fail(log, f'This run could not be resumed: {exc}')
             logger.exception('[Recovery] Resumed run %s failed', log.execution_id)
 
     spawn(_go(), name=f'agent-recover:{log.execution_id}')

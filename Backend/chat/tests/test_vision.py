@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from chat.turn import agent as chat_agent
 from chat.turn import history
@@ -324,6 +324,115 @@ class AskVisionToolTests(TestCase):
                          {"user_id": self.user.id})
         self.assertIn("Error", out)
 
+    def test_a_page_number_is_passed_to_the_witness_and_echoed(self):
+        # Sprint follow-up 4: `page` is the 1-based PDF page to render.
+        with patch("chat.vision.ask", AsyncMock(return_value="Page two says hi.")) as asked:
+            out = self._call(
+                {"attachment_id": str(self.attachment.id), "question": "text?",
+                 "page": 2},
+                {"user_id": self.user.id, "session_id": str(self.session.id),
+                 "turn_id": "t1"},
+            )
+        payload = json.loads(out)
+        self.assertEqual(payload["page"], 2)
+        self.assertEqual(asked.await_args.kwargs["page"], 2)
+
+    def test_a_bad_page_is_reported_not_raised(self):
+        with patch("chat.vision.ask", AsyncMock(return_value="x")) as asked:
+            for bad in (0, -1, "second"):
+                out = self._call(
+                    {"attachment_id": str(self.attachment.id), "question": "q?",
+                     "page": bad},
+                    {"user_id": self.user.id, "session_id": "x", "turn_id": "t1"})
+                self.assertIn("`page`", out, bad)
+        asked.assert_not_awaited()
+
+
+class PdfPageVisionTests(TestCase):
+    """`ask_vision(page=…)` (sprint follow-up 4): a PDF page is rendered and
+    its picture reaches the witness; a page on a non-PDF or past the end is a
+    sentence, not an exception or a made-up answer."""
+
+    def setUp(self):
+        import io
+        import tempfile
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from reportlab.pdfgen import canvas
+
+        witness._turn_budget.clear()
+        self.media = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.media, ignore_errors=True))
+        self.override = override_settings(MEDIA_ROOT=self.media)
+        self.override.enable()
+        self.addCleanup(self.override.disable)
+
+        buffer = io.BytesIO()
+        pdf = canvas.Canvas(buffer)
+        pdf.setFillColorRGB(0, 0, 0)
+        pdf.rect(72, 700, 400, 18, stroke=0, fill=1)
+        pdf.showPage()
+        pdf.rect(72, 700, 300, 18, stroke=0, fill=1)
+        pdf.showPage()
+        pdf.save()
+
+        self.user = User.objects.create_user("pdfwatcher", "pdf@example.com", "pw")
+        self.session = ChatSession.objects.create(user=self.user, title="s")
+        self.attachment = ChatAttachment.objects.create(
+            session=self.session, filename="report.pdf", file_type="pdf",
+            file=SimpleUploadedFile("report.pdf", buffer.getvalue(),
+                                    content_type="application/pdf"),
+        )
+        self.found = resolve.Witness(provider="openrouter", models=("m1",))
+
+    def _ask(self, attachment, question="what is on it?", **kwargs):
+        return async_to_sync(witness.ask)(
+            attachment, question, session_id=str(self.session.id),
+            user_id=self.user.id, turn_id="t-page", **kwargs)
+
+    def test_a_pdf_page_is_rendered_and_sent_as_a_picture(self):
+        seen = {}
+
+        async def fake(*, provider, model, question, transcript, attachment,
+                       user_id, pictures=None):
+            seen.update(question=question, pictures=pictures,
+                        attachment=attachment)
+            return "A heavy bar.", None
+
+        with patch("chat.vision.agent.resolve_witness",
+                   AsyncMock(return_value=self.found)), \
+             patch("chat.vision.agent._call_witness", side_effect=fake):
+            answer = self._ask(self.attachment, page=2)
+
+        self.assertEqual(answer, "A heavy bar.")
+        self.assertTrue(seen["question"].startswith("Page 2:"))
+        self.assertEqual(len(seen["pictures"]), 1)
+        self.assertTrue(seen["pictures"][0].startswith(b"\xff\xd8"))  # JPEG
+
+    def test_a_page_on_a_non_pdf_is_refused_in_words(self):
+        png = ChatAttachment.objects.create(
+            session=self.session, filename="chart.png", file_type="image",
+            file="chat_attachments/2026/08/chart.png")
+
+        with patch("chat.vision.agent.resolve_witness",
+                   AsyncMock(return_value=self.found)), \
+             patch("chat.vision.agent._call_witness",
+                   AsyncMock(return_value=("x", None))) as called:
+            answer = self._ask(png, page=1)
+
+        self.assertIn("only apply to PDF", answer)
+        called.assert_not_awaited()
+
+    def test_a_page_past_the_end_is_a_sentence_not_a_call(self):
+        with patch("chat.vision.agent.resolve_witness",
+                   AsyncMock(return_value=self.found)), \
+             patch("chat.vision.agent._call_witness",
+                   AsyncMock(return_value=("x", None))) as called:
+            answer = self._ask(self.attachment, page=99)
+
+        self.assertIn("could not examine page 99", answer)
+        called.assert_not_awaited()
+
 
 class WitnessLoopTests(TestCase):
     def setUp(self):
@@ -362,7 +471,7 @@ class WitnessLoopTests(TestCase):
         found = resolve.Witness(provider="nvidia", models=("gone", "works"))
         calls = []
 
-        async def fake(*, provider, model, question, transcript, attachment, user_id):
+        async def fake(*, provider, model, question, transcript, attachment, user_id, pictures=None):
             calls.append(model)
             return (None, "unentitled") if model == "gone" else ("Seen.", None)
 
@@ -377,7 +486,7 @@ class WitnessLoopTests(TestCase):
         found = resolve.Witness(provider="nvidia", models=("a", "b"))
         calls = []
 
-        async def fake(*, provider, model, question, transcript, attachment, user_id):
+        async def fake(*, provider, model, question, transcript, attachment, user_id, pictures=None):
             calls.append(model)
             return None, "NVIDIA rejected the API key."
 
@@ -407,7 +516,7 @@ class WitnessLoopTests(TestCase):
         found = resolve.Witness(provider="nvidia", models=("m1",))
         seen = {}
 
-        async def fake(*, provider, model, question, transcript, attachment, user_id):
+        async def fake(*, provider, model, question, transcript, attachment, user_id, pictures=None):
             seen["transcript"] = transcript
             return "Four bars.", None
 
@@ -528,3 +637,4 @@ class WitnessCacheTests(TestCase):
 
         self.assertIsNotNone(found)
         self.assertEqual(found.provider, "nvidia")
+

@@ -386,6 +386,56 @@ RETIRED_MODEL_VALUES = [
     "qwen/qwen3.8-27b",
     # Prior local generation; Qwen 3.8 27B and Qwen 3.5 9B cover the local tiers.
     "qwen3.6:latest",
+    # Pruned 2026-12-12 (twelfth wave). The rule: a row stays only if it wins
+    # on cost, speed or intelligence (Pareto frontier of blended price, AA
+    # tokens/s and AA Intelligence Index, near-ties counted as ties), except
+    # each major lab's latest flagship and the plumbing rows. Figures are
+    # "index at tok/s, $in/$out", from AA and /v1/models on 2026-12-12.
+    # Anthropic: Fable 5.2 and Haiku 5.5 stay.
+    "anthropic/claude-opus-5.5",            # 59 at 117, $4/$20 -- Gemini 4 Neon is 62 at 114 for $3/$15
+    "anthropic/claude-sonnet-5.5",          # 55 at 147, $2/$10 -- Gemini 4 Hydrogen is 54 at 189 for $1.50/$7.50
+    # OpenAI: 6.3 Astra (flagship), 6.2 Sol (+Pro), 6.1 Terra and Luna stay.
+    "openai/gpt-6-astra",                   # 57 at 46, $10/$50 -- superseded by 6.3 Astra (64 at 60, $8/$40)
+    "openai/gpt-6-astra-pro",               # its Pro twin; 6.3 Astra has no Pro id
+    "openai/gpt-6.1-sol",                   # 55 at 42 -- superseded by 6.2 Sol (57 at 55, same price)
+    "openai/gpt-6.1-sol-pro",               # superseded by gpt-6.2-sol-pro, same price
+    "openai/gpt-6-luna-pro",                # Luna itself only stays as plumbing; Haiku 5.5 is 37 at 257 for the same price
+    "openai/gpt-chat-latest",               # $5/$30, not ranked; OpenAI's flagship slot is 6.3 Astra now
+    # Google: Gemini 4 Neon and Hydrogen stay.
+    "google/gemini-4-carbon",               # 60 at 80, $4/$20 -- Neon is better, faster and cheaper
+    "google/gemini-4-argon",                # 51 at 60, now $4/$20 after its intro price -- beaten by Hydrogen
+    "google/gemini-3.8-flash",              # 31 at 107, $0.825/$4.125 -- Haiku 5.5 is 37 at 257 for $0.10/$0.50
+    "google/gemma-4-31b-it",                # 4 at 36 -- Qwen4 35B A3B is 25 at 116 for less
+    "google/gemma-4-26b-a4b-it",            # 4 at 110 -- Qwen4 35B A3B and Inkling 2 Mini beat it
+    # Meta: Wonder (flagship), Ember, Spark 1.3 Contributor (judge) and Scout stay.
+    "meta/muse-spark-1.3",                  # 37 at 119, $1.25/$4.25 -- Muse Ember is 36 at 264 for $0.10/$0.50
+    # xAI: Grok 4.7 stays as the flagship.
+    "x-ai/grok-build-0.1",                  # gone from /v1/models 2026-12-12
+    # Qwen: Qwen4 Max (flagship) and Qwen4 35B A3B stay.
+    "qwen/qwen3.8-max-0902",                # 34 at 66, $2/$6 -- superseded by Qwen4 Max (43 at 92, $1.425/$4.275)
+    "qwen/qwen3.8-flash",                   # 28 at 88 -- Qwen4 35B A3B is 25 at 116 for a sixth of the price
+    "qwen/qwen3.7-flash",                   # not ranked; superseded by Qwen4 35B A3B at about the same price
+    # Mistral: Large 4 stays as the flagship.
+    "mistralai/mistral-small-2603",         # 4 at 123 -- beaten by Haiku 5.5 and Luna at the same price
+    "mistralai/mistral-large-2512",         # not ranked, 262K -- superseded by Large 4 (1M)
+    "mistralai/mistral-medium-3-5",         # 5 at 141 for $1.50/$7.50 -- the worst value on the board
+    # Moonshot: K3.1 Pro stays as the flagship.
+    "moonshotai/kimi-k3",                   # 17 at 46 for $0.19/$15.90 output
+    "moonshotai/kimi-k2.6",                 # not ranked, 262K -- K3.1 Pro covers the family
+    # MiniMax: M4 stays.
+    "minimax/minimax-m3.1-flash",           # 29 at 125, $0.15/$0.60 -- Muse Ember and Haiku 5.5 beat it
+    # Xiaomi: Pro UltraSpeed stays for speed.
+    "xiaomi/mimo-v2.6-pro",                 # 30 at 45, $0.435/$0.87 -- DeepSeek V4.1 Flash is 32 at 214 for less
+    "xiaomi/mimo-v2.6-flash",               # 27 at 36 -- GLM 5.3 Flash is 28 at 59 for less
+    # ByteDance: Seed 2.0 Mini stays.
+    "bytedance-seed/seed-2-1-turbo",        # not ranked, $0.50/$2.50 at 262K -- MiniMax M4 is 47 for $0.80/$3.10 at 1M
+    # inclusionAI: not a major lab, nothing on the frontier.
+    "inclusionai/ling-3.0-flash-vl",        # not ranked, 131K -- Qwen4 35B A3B is cheaper with a 1M window
+    # OpenAI direct (models.dev `openai`, 2026-12-12): newer tiers.
+    "gpt-6.1-sol",                          # superseded by gpt-6.2-sol, same price
+    "gpt-6-astra",                          # superseded by gpt-6.3-astra, $8/$40 against $10/$50
+    "gpt-image-2.5-sunburst",               # superseded by gpt-image-2.6-sunburst (AA image arena 1266 vs 1227)
+    "gpt-image-2.5-flare",                  # superseded by gpt-image-2.6-flare (1228 vs 1213, about 50% faster)
 ]
 
 
@@ -830,86 +880,93 @@ def populate():
                 # live input modalities; effort stays empty except where
                 # verified (a declared rung puts `reasoning_effort` on the
                 # wire, so an unverified claim is a 400, not a feature).
-                # --- anthropic (latest per tier; older generations retire below) ---
+                # --- Twelfth wave (2026-12-12) ---
+                # One rule, the user's: a row stays only if it wins on cost,
+                # speed or intelligence -- it sits on the Pareto frontier of
+                # blended price (3 in : 1 out), Artificial Analysis output
+                # tokens/s and AA Intelligence Index, with near-ties (10% on
+                # price and speed, 1 point of index) counted as ties so noise
+                # decides nothing. Two exceptions, both standing decisions:
+                # every major lab keeps its latest flagship (the 2026-11-11
+                # "frontier-lab rule"), and rows the platform calls by id stay
+                # as plumbing. Every id verified on /v1/models the same day;
+                # the index and speed are AA's leaderboard of 2026-12-12. The
+                # per-row reasons for what left are on RETIRED_MODEL_VALUES.
+                #
+                # --- anthropic: Fable 5.2 leads the whole board (65 at
+                # 108 tok/s); Haiku 5.5 is the cheap fast pick (37 at 257
+                # tok/s for $0.10/$0.50). Opus and Sonnet 5.5 retire below.
                 m("Anthropic Claude Haiku 5.5", "anthropic/claude-haiku-5.5", caps={**VISION_CAPS, "document_input": True}, input_price="0.1000", output_price="0.5000", cached_price="0.0100", cache_write_price="0.1250", context=1000000, effort=EFFORT_TOGGLEABLE, default_effort="medium", description="Cheapest fast Claude: $0.10/$0.50 up to 100K prompt, then $0.50/$2.50 - the seed carries the base tier."),
-                m("Anthropic Claude Opus 5.5", "anthropic/claude-opus-5.5", caps={**VISION_CAPS, "document_input": True}, input_price="4.0000", output_price="20.0000", cached_price="0.2000", cache_write_price="5.0000", context=1000000, effort=EFFORT_TOGGLEABLE, default_effort="medium"),
-                m("Anthropic Claude Sonnet 5.5", "anthropic/claude-sonnet-5.5", caps={**VISION_CAPS, "document_input": True}, input_price="2.0000", output_price="10.0000", cached_price="0.1000", cache_write_price="2.5000", context=1000000, effort=EFFORT_TOGGLEABLE),
-                m("Anthropic Claude Fable 5.2", "anthropic/claude-fable-5.2", caps={**VISION_CAPS, "document_input": True}, input_price="8.0000", output_price="40.0000", cached_price="0.2000", cache_write_price="10.0000", context=1000000, effort=EFFORT_TOGGLEABLE, description="Anthropic frontier flagship, released 2026-11-09."),
-                # --- bytedance-seed (2.x current; 1.6 retired below) ---
-                m("ByteDance Seed 2.1 Turbo", "bytedance-seed/seed-2-1-turbo", caps={**VISION_CAPS, "video_input": True}, input_price="0.5000", output_price="2.5000", context=262144),
+                m("Anthropic Claude Fable 5.2", "anthropic/claude-fable-5.2", caps={**VISION_CAPS, "document_input": True}, input_price="8.0000", output_price="40.0000", cached_price="0.2000", cache_write_price="10.0000", context=1000000, effort=EFFORT_TOGGLEABLE, description="Anthropic frontier flagship, released 2026-11-09. Highest AA index in the catalogue (65)."),
+                # --- bytedance-seed: Seed 2.0 Mini is ByteDance's row (major lab;
+                # not on the AA board). 2.1 Turbo retires below.
                 m("ByteDance Seed-2.0-Mini", "bytedance-seed/seed-2.0-mini", caps={**VISION_CAPS, "video_input": True}, input_price="0.1000", output_price="0.4000", context=262144),
-                # --- deepseek (V4.1 Flash 1017; the undated alias and vision-exp
-                # retire below) ---
-                # The alias `deepseek/deepseek-v4.1-flash` was re-priced to
-                # $0.30/$1.20 on 2026-10-17 while the dated snapshot of the same
-                # model came up at $0.006/$0.50. We bill what we pay, so the row
-                # points at the snapshot; the alias retires so both are not
-                # offered for the same weights.
-                m("DeepSeek V4.1 Flash", "deepseek/deepseek-v4.1-flash-1017", caps=VISION_CAPS, input_price="0.0060", output_price="0.5000", cached_price="0.0050", context=1048576, effort=EFFORT_TOGGLEABLE, description="October 17 snapshot of V4.1 Flash on DeepSeek's own serving at $0.006/$0.50; the undated alias bills $0.30/$1.20 for the same weights."),
-                # --- fireworks ---
-                # --- google (3.8 Flash + Nano Banana 2.1 current; older gens retire below) ---
-                m("Google Gemini 3.8 Flash", "google/gemini-3.8-flash", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="0.8250", output_price="4.1250", cached_price="0.0825", cache_write_price="0.0417", context=1048576, effort=EFFORT_STANDARD),
-                m("Google Gemini 4 Argon", "google/gemini-4-argon", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="2.0000", output_price="10.0000", cached_price="0.1000", cache_write_price="0.1875", context=1048576, effort=EFFORT_STANDARD, description="Intro price until 2026-11-30; $4.00/$20.00 from 2026-12-01. AA index 53 at ~82 tok/s."),
-                m("Google Gemini 4 Carbon", "google/gemini-4-carbon", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="2.0000", output_price="10.0000", cached_price="0.1000", cache_write_price="0.1875", context=1048576, effort=EFFORT_STANDARD, description="Gemini 4 Carbon, live on OpenRouter since 2026-11-10. Priced from /v1/models; not benchmarked here."),
-                # Gemma 4 current; Gemma 3 retired below.
-                m("Google Gemma 4 26B A4B", "google/gemma-4-26b-a4b-it", caps={**VISION_CAPS, "video_input": True}, input_price="0.0800", output_price="0.1000", cached_price="0.0460", context=262144),
-                m("Google Gemma 4 31B", "google/gemma-4-31b-it", caps={**VISION_CAPS, "video_input": True}, input_price="0.2000", output_price="0.4000", context=262144),
-                # --- inclusionai ---
-                m("inclusionAI Ling 3.0 Flash VL", "inclusionai/ling-3.0-flash-vl", caps={**VISION_CAPS, "video_input": True}, input_price="0.0600", output_price="0.1800", cached_price="0.0120", context=131072),
-                # --- meta ---
-                # --- meta (Spark 1.3 current, also the eval judge; older gens retire below) ---
-                m("Meta Muse Spark 1.3", "meta/muse-spark-1.3", caps={**VISION_CAPS, "video_input": True, "document_input": True}, input_price="1.2500", output_price="4.2500", cached_price="0.1500", context=1048576),
+                # --- deepseek: V4.1 Flash 1017 (32 at 214 tok/s). Re-priced:
+                # the snapshot that billed $0.006/$0.50 now bills $0.15/$0.60.
+                # Kept as DeepSeek's flagship; Haiku 5.5 and Muse Ember beat it.
+                m("DeepSeek V4.1 Flash", "deepseek/deepseek-v4.1-flash-1017", caps=VISION_CAPS, input_price="0.1500", output_price="0.6000", cached_price="0.0030", context=1048576, effort=EFFORT_TOGGLEABLE, description="October 17 snapshot of V4.1 Flash. AA index 32 at about 214 tok/s."),
+                # --- google: Gemini 4 Neon (62 at 114 tok/s, $3/$15) beats
+                # Opus 5.5 and Gemini 4 Carbon on all three; Gemini 4 Hydrogen
+                # (54 at 189 tok/s, $1.50/$7.50) beats Sonnet 5.5 and Argon.
+                m("Google Gemini 4 Neon", "google/gemini-4-neon", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="3.0000", output_price="15.0000", cached_price="0.1500", cache_write_price="0.0833", context=1048576, effort=EFFORT_STANDARD, description="Google flagship, live 2026-11-18. AA index 62 at about 114 tok/s."),
+                m("Google Gemini 4 Hydrogen", "google/gemini-4-hydrogen", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="1.5000", output_price="7.5000", cached_price="0.0750", cache_write_price="0.0833", context=1048576, effort=EFFORT_STANDARD, description="Live 2026-11-12. AA index 54 at about 189 tok/s."),
+                # --- meta: Muse Ember is on the frontier (36 at 264 tok/s for
+                # $0.10/$0.50); Muse Wonder stays as Meta's flagship;
+                # Spark 1.3 Contributor is the eval judge (EVAL_JUDGE_MODEL)
+                # and Llama 4 Scout the auto reviewer, OCR and image-injection
+                # model, so both stay as plumbing.
                 m("Meta Muse Spark 1.3 Contributor", "meta/muse-spark-1.3-contributor", caps={**VISION_CAPS, "video_input": True, "document_input": True}, input_price="0.1000", output_price="0.2000", cached_price="0.0020", context=1048576),
-                m("Meta Muse Wonder", "meta/muse-wonder", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="4.0000", output_price="20.0000", cached_price="0.2000", context=1048576, description="Meta Muse Wonder, released 2026-10-12. Not benchmarked in this catalogue yet."),
-                m("Meta Muse Ember", "meta/muse-ember", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="0.1000", output_price="0.5000", cached_price="0.0040", cache_write_price="0.1250", context=1048576, description="Meta Muse Ember, released 2026-11-09. Not benchmarked in this catalogue yet."),
-                # --- meta-llama (Scout stays: the chat `auto` reviewer; Maverick retired below) ---
+                m("Meta Muse Wonder", "meta/muse-wonder", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="4.0000", output_price="20.0000", cached_price="0.2000", context=1048576, description="Meta flagship, released 2026-10-12. AA index 44 at about 103 tok/s."),
+                m("Meta Muse Ember", "meta/muse-ember", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="0.1000", output_price="0.5000", cached_price="0.0040", cache_write_price="0.1250", context=1048576, description="Released 2026-11-09. AA index 36 at about 264 tok/s - the fastest cheap row."),
                 m("Meta Llama 4 Scout", "meta-llama/llama-4-scout", caps=VISION_CAPS, input_price="0.1000", output_price="0.3000", context=1310720),
-                # --- minimax (M3.1 Flash is M3 at half the price, same window) ---
-                m("MiniMax M3.1 Flash", "minimax/minimax-m3.1-flash", caps={**VISION_CAPS, "video_input": True}, input_price="0.1500", output_price="0.6000", cached_price="0.0150", context=1048576, description="Half M3 price. AA index 42 (tier median 13) at ~123 tok/s."),
-                # --- mistralai (Large 4, Small 4, Small 3.2 24B current; the
-                # 2025 Ministral/Medium/Large-2512 ladder retires below) ---
+                # --- minimax: M4 (47 at 77 tok/s, $0.80/$3.10) is on the
+                # frontier and beats Kimi K3.1 Pro; M3.1 Flash retires below.
+                m("MiniMax M4", "minimax/minimax-m4", caps={**VISION_CAPS, "video_input": True}, input_price="0.8000", output_price="3.1000", cached_price="0.0500", context=1000000, description="Live 2026-12-03. AA index 47 at about 77 tok/s."),
+                # --- mistralai: every Mistral row is dominated; Large 4 stays
+                # as Mistral's flagship (26 at 80 tok/s).
                 m("Mistral Large 4", "mistralai/mistral-large-4-0", caps=VISION_CAPS, input_price="0.7000", output_price="2.1000", cached_price="0.0700", context=1048576, effort=EFFORT_STANDARD, description="Mistral Large 4 public preview (2026-10-06): open-weight-bound MoE."),
-                m("Mistral Small 4", "mistralai/mistral-small-2603", caps=VISION_CAPS, input_price="0.1500", output_price="0.6000", cached_price="0.0150", context=262144),
-                m("Mistral Large 3 2512", "mistralai/mistral-large-2512", caps={**VISION_CAPS, "document_input": True}, input_price="0.5000", output_price="1.5000", cached_price="0.0500", context=262144),
-                m("Mistral Medium 3.5", "mistralai/mistral-medium-3-5", caps={**VISION_CAPS, "document_input": True}, input_price="1.5000", output_price="7.5000", context=262144),
-                # --- moonshotai (K3 is the 1M flagship; the three 262K K2 rows
-                # retired below) ---
-                m("MoonshotAI Kimi K3", "moonshotai/kimi-k3", caps={**VISION_CAPS, "video_input": True}, input_price="0.1920", output_price="16.0000", cached_price="0.1820", context=1048576),
-                m("MoonshotAI Kimi K2.6", "moonshotai/kimi-k2.6", caps=VISION_CAPS, input_price="0.6500", output_price="3.4100", cached_price="0.1500", context=262144),
-                m("MoonshotAI Kimi K3.1 Pro", "moonshotai/kimi-k3.1-pro", caps={**VISION_CAPS, "video_input": True}, input_price="2.0000", output_price="10.0000", cached_price="0.2000", context=1048576),
-                # --- nex-agi ---
-                # --- openai (GPT-6.1 Sol + Luna current, Astra flagship; 4.x/5.x
-                # and the o-series retire below, GPT-6 Sol superseded by 6.1) ---
+                # --- moonshotai: K3.1 Pro stays as Moonshot's flagship and the
+                # best open-weights model on AA (47, but 30 tok/s). Re-priced
+                # from $2/$10 to the live $0.253/$8.10.
+                m("MoonshotAI Kimi K3.1 Pro", "moonshotai/kimi-k3.1-pro", caps={**VISION_CAPS, "video_input": True}, input_price="0.2530", output_price="8.1000", cached_price="0.1800", context=1048576),
+                # --- nvidia: Nemotron 3.5 Super VL is the fastest row on the
+                # board (339 tok/s at $0.15/$0.47; index 14).
+                m("NVIDIA Nemotron 3.5 Super VL", "nvidia/nemotron-3.5-super-vl", caps={**VISION_CAPS, "video_input": True}, input_price="0.1500", output_price="0.4700", cached_price="0.0200", context=1048576, description="Fastest row in the catalogue: about 339 tok/s. AA index 14."),
+                # --- openai: GPT-6.3 Astra is OpenAI's flagship (64, a point
+                # under Fable at the same price but half the speed); GPT-6.2 Sol
+                # (57) and 6.1 Terra (51) are on the frontier. GPT-6 Luna stays
+                # as plumbing (IMAGINE_AGENT_MODEL names it). The Sol Pro twin
+                # is a real deeper-reasoning mode at the same price.
+                m("OpenAI GPT-6.3 Astra", "openai/gpt-6.3-astra", caps={**VISION_CAPS, "audio_input": True, "document_input": True}, input_price="8.0000", output_price="40.0000", cached_price="0.4000", cache_write_price="10.0000", context=1050000, description="OpenAI flagship, released 2026-12-11. AA index 64 at about 60 tok/s."),
+                m("OpenAI GPT-6.2 Sol", "openai/gpt-6.2-sol", caps={**VISION_CAPS, "document_input": True}, input_price="2.0000", output_price="10.0000", cached_price="0.1000", cache_write_price="2.5000", context=1050000, effort=EFFORT_STANDARD, description="Released 2026-11-17. AA index 57 at about 55 tok/s."),
+                m("OpenAI GPT-6.2 Sol Pro", "openai/gpt-6.2-sol-pro", caps={**VISION_CAPS, "document_input": True}, input_price="2.0000", output_price="10.0000", cached_price="0.1000", cache_write_price="2.5000", context=1050000, effort=EFFORT_STANDARD),
+                m("OpenAI GPT-6.1 Terra", "openai/gpt-6.1-terra", caps={**VISION_CAPS, "document_input": True}, input_price="1.0000", output_price="5.0000", cached_price="0.0500", cache_write_price="1.2500", context=1050000, effort=EFFORT_STANDARD, description="Half Sol price. AA index 51 at about 62 tok/s."),
                 m("OpenAI GPT-6 Luna", "openai/gpt-6-luna", caps={**VISION_CAPS, "document_input": True}, input_price="0.1000", output_price="0.5000", cached_price="0.0100", cache_write_price="0.1250", context=1050000, effort=EFFORT_STANDARD),
-                m("OpenAI GPT-6 Luna Pro", "openai/gpt-6-luna-pro", caps={**VISION_CAPS, "document_input": True}, input_price="0.1000", output_price="0.5000", cached_price="0.0100", cache_write_price="0.1250", context=1050000, effort=EFFORT_STANDARD),
-                m("OpenAI GPT-6 Astra", "openai/gpt-6-astra", caps={**VISION_CAPS, "document_input": True}, input_price="10.0000", output_price="50.0000", cached_price="1.0000", cache_write_price="12.5000", context=1050000),
-                m("OpenAI GPT-6 Astra Pro", "openai/gpt-6-astra-pro", caps={**VISION_CAPS, "document_input": True}, input_price="10.0000", output_price="50.0000", cached_price="1.0000", cache_write_price="12.5000", context=1050000),
-                m("OpenAI GPT Chat Latest", "openai/gpt-chat-latest", caps={**VISION_CAPS, "document_input": True}, input_price="5.0000", output_price="30.0000", cached_price="0.5000", context=400000),
-                m("OpenAI GPT-6.1 Sol", "openai/gpt-6.1-sol", caps={**VISION_CAPS, "document_input": True}, input_price="2.0000", output_price="10.0000", cached_price="0.1000", cache_write_price="2.5000", context=1050000, effort=EFFORT_STANDARD),
-                m("OpenAI GPT-6.1 Sol Pro", "openai/gpt-6.1-sol-pro", caps={**VISION_CAPS, "document_input": True}, input_price="2.0000", output_price="10.0000", cached_price="0.1000", cache_write_price="2.5000", context=1050000, effort=EFFORT_STANDARD),
-                m("OpenAI GPT-6.1 Terra", "openai/gpt-6.1-terra", caps={**VISION_CAPS, "document_input": True}, input_price="1.0000", output_price="5.0000", cached_price="0.0500", cache_write_price="1.2500", context=1050000, effort=EFFORT_STANDARD, description="Half Sol price; mid tier between Luna and Sol. AA index about 48 at ~91 tok/s."),
-                # --- prism-ml ---
-                # --- qwen (Qwen3.8 current; the small Qwen3-VL rows retire
-                # below, the 235B stays as the large open-weights vision pick) ---
-                # Qwen 3.5/3.6 lines retired below; 3.7 Flash stays as the
-                # ultra-cheap long-context pick, 3.7 Plus retires (covered by
-                # 3.8 Flash at a lower price).
-                m("Qwen3.7 Flash", "qwen/qwen3.7-flash", caps={**VISION_CAPS, "video_input": True}, input_price="0.0300", output_price="0.1300", cached_price="0.0060", cache_write_price="0.0380", context=1000000, effort=EFFORT_TOGGLEABLE),
-                m("Qwen3.8 Flash", "qwen/qwen3.8-flash", caps={**VISION_CAPS, "video_input": True}, input_price="0.1500", output_price="0.4700", cached_price="0.0160", context=1000000, effort=EFFORT_TOGGLEABLE),
-                m("Qwen3.8 Max (0902)", "qwen/qwen3.8-max-0902", caps={**VISION_CAPS, "video_input": True}, input_price="2.0000", output_price="6.0000", cached_price="0.2500", context=1000000),
-                # --- sakana (Namazu stays; Fugu Max retired below with the
-                # Ultra rows as the same orchestration product) ---
-                # --- stepfun ---
-                # --- unbiased ---
-                # --- x-ai (4.7 current; older numbered gens retire below) ---
+                # --- qwen: Qwen4 Max (43 at 92 tok/s) is the flagship and on the
+                # frontier; Qwen4 35B A3B is the cheapest paid row (25 at
+                # 116 tok/s for $0.024/$0.144). The Qwen3.7/3.8 rows retire.
+                m("Qwen4 Max", "qwen/qwen4-max", caps={**VISION_CAPS, "video_input": True}, input_price="1.4250", output_price="4.2750", cached_price="0.0713", cache_write_price="1.7812", context=1000000, description="Live 2026-11-16. AA index 43 at about 92 tok/s."),
+                m("Qwen4 35B A3B", "qwen/qwen4-35b-a3b", caps={**VISION_CAPS, "video_input": True}, input_price="0.0240", output_price="0.1440", cached_price="0.0012", context=1048576, description="Cheapest paid row: $0.024/$0.144. AA index 25 at about 116 tok/s."),
+                # --- stepfun / tencent / thinkingmachines: new labs on the
+                # frontier. Step 5 (40 at 128 tok/s, $1/$2.70), Hy4 Flash (24 at
+                # 141 tok/s, $0.07/$0.28), Inkling 2 Mini (20 at 145 tok/s,
+                # $0.06/$0.24). Inkling 2 serves structured output, which the
+                # retired first-generation Inkling did not.
+                m("StepFun Step 5", "stepfun/step-5", caps={**VISION_CAPS, "video_input": True}, input_price="1.0000", output_price="2.7000", cached_price="0.1000", context=1048576, description="Live 2026-11-30. AA index 40 at about 128 tok/s."),
+                m("Tencent Hy4 Flash", "tencent/hy4-flash", caps=VISION_CAPS, input_price="0.0700", output_price="0.2810", cached_price="0.0030", context=1048576, description="AA index 24 at about 141 tok/s."),
+                m("Thinking Machines Inkling 2 Mini", "thinkingmachines/inkling-2-mini", caps=VISION_CAPS, input_price="0.0600", output_price="0.2400", cached_price="0.0120", context=1048576, description="AA index 20 at about 145 tok/s."),
+                # --- x-ai: Grok 4.7 stays as xAI's flagship (35 at 100 tok/s;
+                # Haiku 5.5 beats it). Grok Build 0.1 left /v1/models.
                 m("SpaceXAI Grok 4.7", "x-ai/grok-4.7", caps={**VISION_CAPS, "document_input": True}, input_price="2.0000", output_price="6.0000", cached_price="0.5000", context=500000, effort=EFFORT_STANDARD),
-                m("SpaceXAI Grok Build 0.1", "x-ai/grok-build-0.1", caps={**VISION_CAPS, "document_input": True}, input_price="1.0000", output_price="2.0000", cached_price="0.2000", context=256000),
-                # --- xiaomi (V2.6 current; V2.5 retired below) ---
-                m("Xiaomi MiMo-V2.6-Flash", "xiaomi/mimo-v2.6-flash", caps={**VISION_CAPS, "video_input": True, "audio_input": True}, input_price="0.1400", output_price="0.2800", cached_price="0.0028", context=1050000),
-                m("Xiaomi MiMo-V2.6-Pro", "xiaomi/mimo-v2.6-pro", caps={**VISION_CAPS, "video_input": True, "audio_input": True}, input_price="0.4350", output_price="0.8700", cached_price="0.0036", context=1050000),
+                # --- xiaomi: MiMo V2.6 Pro UltraSpeed is Xiaomi's row, kept for
+                # speed (the Pro checkpoint at about 10x the speed, Xiaomi's own
+                # figure); Pro (30 at 45 tok/s) and Flash retire below.
                 m("Xiaomi MiMo-V2.6-Pro-UltraSpeed", "xiaomi/mimo-v2.6-pro-ultraspeed", caps={**VISION_CAPS, "video_input": True, "audio_input": True}, input_price="4.3500", output_price="8.7000", cached_price="0.0360", context=1048576, description="The MiMo V2.6 Pro checkpoint on a fast serving tier - about 10x the speed by Xiaomi own figure, at 10x the price."),
-                # --- z-ai (5.x current; 5V Turbo and 4.x vision retire below) ---
-                m("Z.ai GLM 5.3 Flash", "z-ai/glm-5.3-flash", caps={**VISION_CAPS, "video_input": True}, input_price="0.0399", output_price="0.0784", cached_price="0.0300", context=1048576, effort=EFFORT_TOGGLEABLE),
+                # --- z-ai: GLM 5.4 (42 at 94 tok/s) and GLM 5.3 Flash (28 at
+                # $0.074/$0.24, re-priced from $0.0399/$0.0784) are both on the
+                # frontier.
+                m("Z.ai GLM 5.4", "z-ai/glm-5.4", caps={**VISION_CAPS, "video_input": True}, input_price="1.4000", output_price="4.4000", cached_price="0.2600", context=1048576, description="Live 2026-12-02. AA index 42 at about 94 tok/s."),
+                m("Z.ai GLM 5.3 Flash", "z-ai/glm-5.3-flash", caps={**VISION_CAPS, "video_input": True}, input_price="0.0740", output_price="0.2400", cached_price="0.0200", context=1048576, effort=EFFORT_TOGGLEABLE),
                 # --- Platform plumbing: not offered in the picker ---
                 # `OpenRouterNode.default_model` and its 404-retry
                 # `FALLBACK_MODEL` name this id. It is text-only, so
@@ -974,22 +1031,25 @@ def populate():
             "models": [
                 # Direct-API twins of the OpenRouter rows, for a user holding
                 # only an OpenAI key. Ids, prices and modalities checked
-                # 2026-10-01 against models.dev's `openai` listing. The `-pro`
+                # 2026-12-12 against models.dev's `openai` listing (GPT-6.2 Sol,
+                # 6.1 Terra and 6.3 Astra; the image ids are not on models.dev
+                # and follow OpenRouter's `openai/gpt-image-2.6-*`). The `-pro`
                 # ids are gone from here: Pro is a request mode
                 # (`reasoning.mode`) on the direct API, not a model id, and no
                 # listing carries one, so those rows were offering ids that
                 # cannot be called. Astra stays on this provider as its
                 # strongest model, although on OpenRouter Opus 5.5 beats it at
                 # under half the price.
-                m("GPT-6.1 Sol", "gpt-6.1-sol", caps={**VISION_CAPS, "document_input": True}, input_price="2.0000", output_price="10.0000", cached_price="0.1000", cache_write_price="2.5000", context=1050000, effort=EFFORT_STANDARD),
+                m("GPT-6.2 Sol", "gpt-6.2-sol", caps={**VISION_CAPS, "document_input": True}, input_price="2.0000", output_price="10.0000", cached_price="0.1000", cache_write_price="2.5000", context=1050000, effort=EFFORT_STANDARD),
+                m("GPT-6.1 Terra", "gpt-6.1-terra", caps={**VISION_CAPS, "document_input": True}, input_price="1.0000", output_price="5.0000", cached_price="0.0500", cache_write_price="1.2500", context=1050000, effort=EFFORT_STANDARD),
                 m("GPT-6 Luna", "gpt-6-luna", caps={**VISION_CAPS, "document_input": True}, input_price="0.1000", output_price="0.5000", cached_price="0.0100", cache_write_price="0.1250", context=1050000, effort=EFFORT_STANDARD),
-                m("GPT-6 Astra", "gpt-6-astra", caps={**VISION_CAPS, "document_input": True}, input_price="10.0000", output_price="50.0000", cached_price="1.0000", cache_write_price="12.5000", context=1050000, effort=EFFORT_STANDARD),
+                m("GPT-6.3 Astra", "gpt-6.3-astra", caps={**VISION_CAPS, "audio_input": True, "document_input": True}, input_price="8.0000", output_price="40.0000", cached_price="0.4000", cache_write_price="10.0000", context=1050000),
                 # Specialised modalities (pricing is per image, not per token;
                 # 0 here). Sora 2 Pro is gone: OpenAI switched the Sora API off
                 # on 2026-09-24 with no replacement. GPT Realtime 1.5 is gone
                 # too — it is a websocket model this platform never called.
-                m("GPT Image 2.5 Sunburst", "gpt-image-2.5-sunburst", caps={"image_input": True, "image_generation": True}, input_price="0.0000", output_price="0.0000", context=0),
-                m("GPT Image 2.5 Flare", "gpt-image-2.5-flare", caps={"image_input": True, "image_generation": True}, input_price="0.0000", output_price="0.0000", context=0),
+                m("GPT Image 2.6 Sunburst", "gpt-image-2.6-sunburst", caps={"image_input": True, "image_generation": True}, input_price="0.0000", output_price="0.0000", context=0),
+                m("GPT Image 2.6 Flare", "gpt-image-2.6-flare", caps={"image_input": True, "image_generation": True}, input_price="0.0000", output_price="0.0000", context=0),
                 m("Text Embedding 3 Large", "text-embedding-3-large", caps={"embedding_generation": True}, input_price="0.1300", output_price="0.0000", context=8191),
             ],
         },

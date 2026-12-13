@@ -309,6 +309,8 @@ export interface LiveItem {
   mission_id?: number | null;
   agent?: string;
   project?: string;
+  /** Waiting for a free admission slot (`logs/queued.py`). */
+  queued?: boolean;
 }
 
 export interface LiveActivity {

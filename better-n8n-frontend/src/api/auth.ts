@@ -52,6 +52,8 @@ export interface User {
   chat_summarise_long_turns?: boolean;
   theme_preference?: 'light' | 'dark' | 'system';
   accent_color?: string;
+  /** U5: false until the address is proven; gates sends, public publishing, sharing and invites. */
+  email_verified?: boolean;
   createdAt: string;
 }
 
@@ -88,6 +90,7 @@ interface BackendProfileResponse {
   chat_summarise_long_turns?: boolean;
   theme_preference?: User['theme_preference'];
   accent_color?: string;
+  email_verified?: boolean;
   created_at: string;
 }
 
@@ -95,6 +98,11 @@ export interface AuthResponse {
   access: string;
   refresh: string;
   user: User;
+}
+
+/** U4: what signup answers, free address or taken: `Check your email to continue.` */
+export interface RegisterResponse {
+  message: string;
 }
 
 export interface ProfileUpdatePayload extends Partial<User> {
@@ -148,6 +156,7 @@ function mapProfileResponse(data: BackendProfileResponse): User {
     chat_summarise_long_turns: data.chat_summarise_long_turns,
     theme_preference: data.theme_preference,
     accent_color: data.accent_color,
+    email_verified: data.email_verified,
     createdAt: data.created_at,
   };
 }
@@ -226,11 +235,13 @@ export const authService = {
   },
 
   /**
-   * Register a new user
+   * Register a new user (U4). The answer is the same whether the address was
+   * free or already taken, so it carries no tokens: the person checks their
+   * email, and then signs in. Nothing is stored here.
    */
-  async register(data: RegisterData): Promise<AuthResponse> {
+  async register(data: RegisterData): Promise<RegisterResponse> {
     try {
-      const response = await apiClient.post<AuthResponse>('/auth/register/', {
+      const response = await apiClient.post<RegisterResponse>('/auth/register/', {
         username: data.email, // Use email as username
         email: data.email,
         password: data.password,
@@ -238,8 +249,6 @@ export const authService = {
         first_name: data.name?.split(' ')[0] || '',
         last_name: data.name?.split(' ').slice(1).join(' ') || '',
       });
-      const { access, refresh } = response.data;
-      tokenManager.setTokens(access, refresh);
       return response.data;
     } catch (error: unknown) {
       const { detail } = extractApiError(error);
@@ -268,10 +277,65 @@ export const authService = {
   },
 
   /**
-   * Logout - clear tokens
+   * Sign out on this device (U3). The server blacklists this session's refresh
+   * token; the local tokens are cleared whether or not that call succeeds, so a
+   * flaky network can never leave the browser signed in.
    */
   async logout(): Promise<void> {
+    const refresh = tokenManager.getRefreshToken();
+    try {
+      if (refresh) {
+        await apiClient.post('/auth/logout/', { refresh });
+      }
+    } catch {
+      // The token may already be gone server-side; the local sign-out still happens.
+    } finally {
+      tokenManager.clearTokens();
+    }
+  },
+
+  /**
+   * Sign out everywhere (U3): every session of this account ends, this one
+   * included. Unlike `logout`, a failure is thrown, so the caller can say the
+   * other sessions were not ended.
+   */
+  async signOutEverywhere(): Promise<void> {
+    await apiClient.post('/auth/logout-all/');
     tokenManager.clearTokens();
+  },
+
+  /** U5: check a verification link without changing anything. */
+  async checkVerificationLink(token: string): Promise<{ valid: boolean; already_verified: boolean }> {
+    const response = await apiClient.get('/auth/email/verify/', { params: { token } });
+    return response.data;
+  },
+
+  /** U5: verify the address from the link (the emailed token). */
+  async verifyEmail(token: string): Promise<{ verified: boolean; changed: boolean }> {
+    const response = await apiClient.post('/auth/email/verify/', { token });
+    return response.data;
+  },
+
+  /** U5: send the verification link again to the signed-in account. */
+  async resendVerification(): Promise<{ verified: boolean; sent: boolean }> {
+    const response = await apiClient.post('/auth/email/verify/resend/');
+    return response.data;
+  },
+
+  /** U2: the whole account as one JSON download (secrets never included). */
+  async exportAccount(): Promise<Blob> {
+    const response = await apiClient.get('/auth/account/export/', {
+      responseType: 'blob',
+    });
+    return response.data;
+  },
+
+  /**
+   * U2: erase the account. `password` where the account has one,
+   * `confirm: 'DELETE'` for social-only accounts (both may travel).
+   */
+  async deleteAccount(data: { password?: string; confirm?: string }): Promise<void> {
+    await apiClient.delete('/auth/account/', { data });
   },
 
   /**

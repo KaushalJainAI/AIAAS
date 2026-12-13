@@ -214,6 +214,17 @@ export interface PendingApproval {
   effect?: 'read' | 'reversible' | 'irreversible';
   leavesWorkspace: boolean;
   firstContact: boolean;
+  /** The paused call's arguments (`args` on the frame): the editor's starting
+   *  point for edit-before-approving. Absent on frames without them. */
+  args?: Record<string, unknown>;
+}
+
+/** A `turn_usage` frame: the running turn's spend so far, cumulative (B12). */
+export interface TurnUsage {
+  tokens: number;
+  /** A decimal string, as the web reads it. */
+  costUsd: string;
+  costSource: string;
 }
 
 export type QuestionKind = 'choice' | 'multi_choice' | 'number' | 'text';

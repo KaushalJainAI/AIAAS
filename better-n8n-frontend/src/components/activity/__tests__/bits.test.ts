@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe as group, expect, it, vi } from 'vitest';
-import { until, when } from '../bits';
+import { runStatus, until, when } from '../bits';
 
 const NOW = new Date('2026-10-13T09:00:00Z').getTime();
 const at = (offsetMs: number) => new Date(NOW + offsetMs).toISOString();
@@ -52,5 +52,18 @@ group('until', () => {
     expect(until(null)).toBe('—');
     expect(until(at(5 * MINUTE))).toBe('in 5m');
     expect(until(at(-5 * MINUTE))).toBe('5m ago');
+  });
+});
+
+group('runStatus (admission-wait telemetry)', () => {
+  it('shows a running run that is still queued as waiting', () => {
+    expect(runStatus({ status: 'running', queued: true })).toBe('queued');
+  });
+
+  it('leaves every other run as the server said', () => {
+    expect(runStatus({ status: 'running', queued: false })).toBe('running');
+    expect(runStatus({ status: 'running' })).toBe('running');
+    // Only `running` can be waiting; a stale flag on a finished run is ignored.
+    expect(runStatus({ status: 'completed', queued: true })).toBe('completed');
   });
 });

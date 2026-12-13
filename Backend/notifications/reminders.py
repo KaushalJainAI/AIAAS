@@ -452,9 +452,36 @@ def _sweep_abandoned(now: datetime) -> int:
     from agents.models import HITLRequest
 
     cutoff = now - ABANDON_AFTER
-    return HITLRequest.objects.filter(
+    doomed = HITLRequest.objects.filter(
         status='pending', created_at__lt=cutoff,
-    ).update(status='cancelled', responded_at=now)
+    )
+    execution_ids = set(
+        doomed.exclude(execution_id__isnull=True)
+        .values_list('execution_id', flat=True))
+    abandoned = doomed.update(status='cancelled', responded_at=now)
+
+    # R15: cancelling the request alone left its run `paused`, which
+    # `sweep._is_busy` counts for ever — one unanswered approval blocked
+    # every later firing of the schedule. A paused run whose last pending
+    # request was just abandoned will never resume (nothing can answer it
+    # now), so close it too. A run with another still-pending request
+    # stays paused.
+    if execution_ids:
+        from logs.models import ExecutionLog
+
+        still_pending = set(HITLRequest.objects.filter(
+            execution_id__in=execution_ids, status='pending',
+        ).values_list('execution_id', flat=True))
+        ExecutionLog.objects.filter(
+            id__in=execution_ids - still_pending, status='paused',
+        ).update(
+            status='cancelled',
+            completed_at=now,
+            error_message=(
+                'Cancelled: its approval request was abandoned after '
+                'going unanswered.'),
+        )
+    return abandoned
 
 
 # ---------------------------------------------------------------------------

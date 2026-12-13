@@ -7,9 +7,9 @@
 import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { authService } from '../api/auth';
-import { tokenManager, setUnauthorizedCallback } from '../api/client';
+import { tokenManager, setUnauthorizedCallback, isAuthFailure } from '../api/client';
 import { abortAllChatRuns } from '../lib/chatRuns';
-import { claimAccountData, forgetAccountData } from '../lib/accountData';
+import { claimAccountData, clearAccountQueries, forgetAccountData } from '../lib/accountData';
 
 import { AuthContext } from './authState';
 
@@ -31,11 +31,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return userData;
       } catch (err) {
         console.error('Operation failed', err);
-        tokenManager.clearTokens();
-        return null;
+        // Only a refused session is signed out. The API client has already
+        // tried a refresh by the time a 401 gets here. A network blip or a
+        // 5xx keeps the tokens and is thrown, so react-query retries it below.
+        if (isAuthFailure(err)) {
+          tokenManager.clearTokens();
+          return null;
+        }
+        throw err;
       }
     },
     staleTime: 5 * 60 * 1000,
+    retry: (failureCount, err) => !isAuthFailure(err) && failureCount < 4,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
   });
 
   const isAuthenticated = !!user;
@@ -47,7 +55,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // so signing out has to stop it here or it keeps writing into the next
       // user's session.
       abortAllChatRuns();
-      queryClient.setQueryData(['authProfile'], null);
+      forgetAccountData();
+      clearAccountQueries(queryClient);
       tokenManager.clearTokens();
     });
   }, [queryClient]);
@@ -57,7 +66,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const response = await authService.login({ email, password });
       claimAccountData(response.user.id);
+      clearAccountQueries(queryClient);
       queryClient.setQueryData(['authProfile'], response.user);
+      // The sign-in answer has no `email_verified` (U5 banner); the profile does.
+      void queryClient.invalidateQueries({ queryKey: ['authProfile'] });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Login failed';
       setError(message);
@@ -68,22 +80,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = useCallback(async (email: string, password: string, name?: string) => {
     setError(null);
     try {
+      // U4: signup does not sign anyone in; the answer is "check your email".
       const response = await authService.register({ email, password, name });
-      claimAccountData(response.user.id);
-      queryClient.setQueryData(['authProfile'], response.user);
+      return response.message;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Registration failed';
       setError(message);
       throw err;
     }
-  }, [queryClient]);
+  }, []);
 
   const googleLogin = useCallback(async (code: string) => {
     setError(null);
     try {
       const response = await authService.googleLogin(code);
       claimAccountData(response.user.id);
+      clearAccountQueries(queryClient);
       queryClient.setQueryData(['authProfile'], response.user);
+      // The sign-in answer has no `email_verified` (U5 banner); the profile does.
+      void queryClient.invalidateQueries({ queryKey: ['authProfile'] });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Google login failed';
       setError(message);
@@ -99,8 +114,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // The next person on this browser must not see this one's conversations:
       // neither the copies kept for a fast reload nor the in-memory query cache.
       forgetAccountData();
-      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'authProfile' });
-      queryClient.setQueryData(['authProfile'], null);
+      clearAccountQueries(queryClient);
     }
   }, [queryClient]);
 

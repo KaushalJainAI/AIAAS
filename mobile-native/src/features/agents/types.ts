@@ -121,6 +121,9 @@ export interface ExecutionLog extends CostFields {
   started_at: string | null;
   created_at: string;
   completed_at: string | null;
+  /** True while the run waits for a free slot (`logs/queued.py`); only a
+   *  `running` row can read it. Absent on older payloads. */
+  queued?: boolean;
 }
 
 /** One tool call, belonging to the turn that issued it. */

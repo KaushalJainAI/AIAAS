@@ -44,6 +44,8 @@ export interface HITLRequest {
   detail?: HITLDetail | null;
   /** An `ask_user` question's shape (kind, options, bounds); see `lib/question`. */
   question?: unknown;
+  /** An approval's call arguments, for "Edit before approving" (B3). Null on other rows. */
+  args?: Record<string, unknown> | null;
 }
 
 /**
@@ -75,6 +77,26 @@ export interface HITLResponse {
   /** An option label, a number, a list of options or a sentence. */
   response?: string | number | string[];
   data?: Record<string, unknown>;
+  /**
+   * With `approve` only: the person's edit of the paused call (B3). Approved
+   * once; the server refuses an edit that adds arguments the tool does not
+   * take or changes a value's kind, and the agent's scopes still apply.
+   */
+  edited_arguments?: Record<string, unknown>;
+}
+
+/**
+ * What the respond call actually did (R9): the answer landing is not the
+ * run resuming, and the Inbox must not say "Response sent" over a run that
+ * stayed parked. `resume_error` is present when a resume was attempted
+ * and failed.
+ */
+export interface HITLRespondOutcome {
+  request_id: string;
+  status: string;
+  resumed: boolean;
+  execution_id: string | null;
+  resume_error?: string;
 }
 
 export const orchestratorService = {
@@ -91,8 +113,10 @@ export const orchestratorService = {
   /**
    * Respond to HITL request
    */
-  async respondToHITL(requestId: string, response: HITLResponse): Promise<void> {
-    await apiClient.post(`/orchestrator/hitl/${requestId}/respond/`, response);
+  async respondToHITL(requestId: string, response: HITLResponse): Promise<HITLRespondOutcome> {
+    const response_ = await apiClient.post<HITLRespondOutcome>(
+      `/orchestrator/hitl/${requestId}/respond/`, response);
+    return response_.data;
   },
 };
 

@@ -62,6 +62,7 @@ from . import (  # noqa: F401  — imported for their registration side effect
     clock,
     code,
     compute,
+    connections,
     conversation,
     dashboards,
     data,
@@ -260,6 +261,8 @@ PARALLEL_TOOLS: frozenset = parallel_names()
 #: Where the MCP descriptor list is parked inside a turn's memo. Namespaced so
 #: the memo can hold other per-turn work later without two writers colliding.
 _MCP_MEMO_KEY = "mcp_descriptors"
+#: The MCP read started early while nothing MCP is loaded (Phase 7 warming).
+_MCP_WARM_KEY = "mcp_descriptors:warming"
 _NATIVE_MEMO_KEY = "native_connectors"
 
 
@@ -358,6 +361,9 @@ async def _requirement_met(
         from sandbox.engine import sidecar_available
 
         return sidecar_available()
+    if requirement == "deferred":
+        # `load_tools` exists only where connector tools wait to be loaded.
+        return connections.deferring(session_key)
     if requirement == "vision":
         if user_id is None:
             return False  # no user, no credential, no witness
@@ -426,6 +432,11 @@ async def get_available_tools(
     """
     disabled = await disabled_tools_for(user_id)
     live = await live_connectors(user_id, mcp_memo)
+    # Phase 7: with deferral on, a connection's tools wait for `load_tools`
+    # (`connections.py`). Read per call, not memoised, so a load takes effect
+    # on the very next pass.
+    deferring = connections.deferring(session_key)
+    loaded = await connections.loaded(session_key) if deferring else frozenset()
 
     tools: List[Dict[str, Any]] = []
     for entry in all_tools():
@@ -442,6 +453,8 @@ async def get_available_tools(
             # needs. Not offered — an advertised tool that can only answer
             # "not connected" is worse than one never offered.
             continue
+        if deferring and entry.connector is not None and entry.connector not in loaded:
+            continue
         if entry.requires and not await _requirement_met(
             entry.requires, user_id, memory_enabled, session_key, file_scope
         ):
@@ -451,14 +464,32 @@ async def get_available_tools(
     if user_id is None:
         return tools
 
+    def _loaded_only(descriptors: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        if not deferring:
+            return descriptors
+        return [d for d in descriptors
+                if connections.connection_of(d.get('function', {}).get('name', '')) in loaded]
+
     if mcp_memo is not None and _MCP_MEMO_KEY in mcp_memo:
-        tools.extend(mcp_memo[_MCP_MEMO_KEY])
+        tools.extend(_loaded_only(mcp_memo[_MCP_MEMO_KEY]))
         return tools
 
-    try:
-        from mcp_integration.tool_provider import MCPToolProvider
+    if (deferring and mcp_memo is not None
+            and not any(n.startswith(connections.MCP_PREFIX) for n in loaded)):
+        # Warming (Phase 7): nothing from an MCP server is loaded, so this pass
+        # needs no MCP descriptors. Start the read beside the model call rather
+        # than in front of it; a later pass that needs it takes the result. A
+        # storage read with nothing to write, so detaching it is harmless.
+        if _MCP_WARM_KEY not in mcp_memo:
+            from workflow_backend.background import spawn
 
-        mcp_tools = await MCPToolProvider.get_openai_tool_descriptors(user_id)
+            mcp_memo[_MCP_WARM_KEY] = spawn(
+                _read_mcp_descriptors(user_id), name=f"mcp-warm-{user_id}")
+        return tools
+
+    warm = mcp_memo.pop(_MCP_WARM_KEY, None) if mcp_memo is not None else None
+    try:
+        mcp_tools = await (warm if warm is not None else _read_mcp_descriptors(user_id))
     except Exception as e:  # noqa: BLE001
         logger.warning(f"Could not load MCP tools for user {user_id}: {e}")
         # Deliberately not memoised. A failure here is usually transient — a
@@ -466,19 +497,25 @@ async def get_available_tools(
         # would cost the run every connector it has for the rest of the turn.
         return tools
 
+    if mcp_memo is not None:
+        mcp_memo[_MCP_MEMO_KEY] = mcp_tools
+    tools.extend(_loaded_only(mcp_tools))
+    return tools
+
+
+async def _read_mcp_descriptors(user_id: int) -> List[Dict[str, Any]]:
+    """The user's MCP tools the orchestrator may hold: read-named ones only."""
+    from mcp_integration.tool_provider import MCPToolProvider
+
+    mcp_tools = await MCPToolProvider.get_openai_tool_descriptors(user_id)
     # Orchestrator holds read-only MCP tools; writes live in subagents. The
     # name is a third party's claim, so this only ever narrows — a write
     # misnamed as a read still meets the approval gate at dispatch.
-    mcp_tools = [
+    return [
         d for d in mcp_tools
         if isinstance(d, dict)
         and _mcp_name_reads(d.get('function', {}).get('name', ''))
     ]
-
-    if mcp_memo is not None:
-        mcp_memo[_MCP_MEMO_KEY] = mcp_tools
-    tools.extend(mcp_tools)
-    return tools
 
 
 def _mcp_name_reads(func_name: str) -> bool:
@@ -521,6 +558,10 @@ async def execute_chat_tool(
             return f"Error: {ORCHESTRATOR_REFUSAL}"
     elif get(func_name) is not None and not chat_orchestrator_allowed(func_name):
         return f"Error: {ORCHESTRATOR_REFUSAL}"
+    # Phase 7: a connection's tools are accepted only once it is loaded, the
+    # same rule `get_available_tools` offers them by.
+    if (refusal := await connections.refusal_for(func_name, context)) is not None:
+        return refusal
     return await execute_tool(func_name, args, context)
 
 

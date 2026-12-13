@@ -31,6 +31,10 @@ logger = logging.getLogger(__name__)
                     "question": {
                         "type": "string",
                         "description": "One specific question about the file, e.g. 'what are the four bar values and their axis units?'"
+                    },
+                    "page": {
+                        "type": "integer",
+                        "description": "For a PDF attachment only: the 1-based page to examine, rendered as a picture (a chart or vector-drawn page the text layer cannot describe). Omit to ask about the file itself."
                     }
                 },
                 "required": [
@@ -79,17 +83,28 @@ async def ask_vision(args: Dict, context: Dict) -> str:
     if user_id and att.session.user_id != user_id:
         return "Error: Access denied — attachment does not belong to your session."
 
+    page = args.get("page")
+    if page is not None:
+        try:
+            page = int(page)
+        except (TypeError, ValueError):
+            return "Error: `page` must be a whole number."
+        if isinstance(args.get("page"), bool) or page < 1:
+            return "Error: `page` must be a positive whole number."
+
     answer = await vision.ask(
         att,
         question,
         session_id=str(att.session_id),
         user_id=user_id,
         turn_id=context.get("turn_id") or "",
+        page=page,
     )
     return json.dumps({
         "type": "vision_answer",
         "attachment_id": att_id,
         "filename": att.filename,
         "question": question,
+        **({"page": page} if page is not None else {}),
         "answer": answer,
     })

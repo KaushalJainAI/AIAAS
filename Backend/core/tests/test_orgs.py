@@ -17,10 +17,11 @@ from chat.models import ChatSession
 from core import orgs
 from core.models import Membership, OrgInvite, UserProfile
 from notifications.models import Notification
+from core.tests.verified_users import verified_user
 
 
 def user(name):
-    return get_user_model().objects.create_user(username=name, email=f'{name}@example.test',
+    return verified_user(username=name, email=f'{name}@example.test',
                                                 password='x')
 
 

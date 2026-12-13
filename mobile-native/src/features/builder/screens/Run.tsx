@@ -93,10 +93,17 @@ export function GuardrailsForm({ b, cfg }: { b: Builder; cfg: AgentConfig }) {
           <TextBox
             accessibilityLabel="Spend cap in rupees per month"
             keyboardType="number-pad"
-            value={String(cfg.spendCapRupees)}
+            editable={cfg.spendCapRupees !== null}
+            value={cfg.spendCapRupees === null ? '' : String(cfg.spendCapRupees)}
             onChangeText={(t) => b.set('spendCapRupees', Number(t.replace(/[^0-9]/g, '')) || 0)}
           />
         </Field>
+        <SwitchRow
+          label="No spend cap"
+          hint="The agent may spend without a monthly limit. Turn this off to set one."
+          value={cfg.spendCapRupees === null}
+          onChange={(v) => b.set('spendCapRupees', v ? null : 500)}
+        />
       </Panel>
       <Panel>
         <SwitchRow

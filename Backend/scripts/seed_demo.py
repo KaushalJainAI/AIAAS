@@ -31,6 +31,10 @@ user.first_name, user.last_name = "Demo", "User"
 user.is_active = True
 user.set_password(PASSWORD)
 user.save()
+# The demo account's address counts as proven, so its publishing and sends work (U5).
+from core.models import UserProfile  # noqa: E402
+
+UserProfile.objects.update_or_create(user=user, defaults={"email_verified": True})
 if hasattr(user, "profile") and user.profile:
     try:
         user.profile.tier = "pro"

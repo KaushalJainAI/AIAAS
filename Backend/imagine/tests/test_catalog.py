@@ -35,8 +35,8 @@ IMAGE_PAYLOAD = [
         },
     },
     {
-        "id": "google/gemini-3.1-flash-image",
-        "name": "Google: Nano Banana 2 (Gemini 3.1 Flash Image)",
+        "id": "google/gemini-nano-banana-3",
+        "name": "Google: Nano Banana 3",
         "description": "",
         "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["image"]},
         "supported_parameters": {
@@ -228,10 +228,10 @@ class CatalogNormalizationTests(TestCase):
 
     def test_recommended_models_sort_first(self):
         caps = self._fetch()
-        self.assertEqual(caps["image"][0]["id"], "google/gemini-3.1-flash-image")
+        self.assertEqual(caps["image"][0]["id"], "google/gemini-nano-banana-3")
         self.assertEqual(
             catalog.default_model_id("image", caps["image"]),
-            "google/gemini-3.1-flash-image",
+            "google/gemini-nano-banana-3",
         )
 
     def test_default_falls_through_to_an_available_model(self):

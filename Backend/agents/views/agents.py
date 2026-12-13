@@ -169,8 +169,41 @@ def agent_detail(request, agent_id: int):
         return Response(_with_stats([AgentSerializer.to_config(agent)], [agent], request.user)[0])
 
     if request.method == 'DELETE':
+        # A2: deleting an agent used to silently cascade-delete its
+        # missions. Refuse while missions exist unless the caller says
+        # so explicitly (`?force=true`). Published shares are untouched
+        # by design: `SharedAgent.subagent` is SET_NULL precisely so a
+        # listing others install from survives its author's copy.
+        from missions.models import Mission
+
+        mission_count = Mission.objects.filter(agent_id=agent.id).count()
+        if mission_count and str(request.query_params.get('force') or '') not in (
+                'true', '1'):
+            return Response(
+                {'error': f'This agent has {mission_count} mission(s). '
+                          'Delete those first, or add ?force=true to delete '
+                          'the agent and its missions.'},
+                status=status.HTTP_409_CONFLICT)
         agent.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    # A1: optimistic concurrency, opt-in by echoing `updated_at` (the
+    # builder already round-trips the whole config, so it opts in for
+    # free; older/mobile/chat callers that omit it keep the old last-
+    # write-wins behaviour). A mismatched echo means someone else saved
+    # first — refuse instead of silently reverting their changes.
+    echoed = request.data.get('updated_at') if hasattr(request.data, 'get') else None
+    if echoed:
+        from django.utils.dateparse import parse_datetime
+
+        parsed = parse_datetime(str(echoed)) if isinstance(echoed, str) else None
+        if parsed is not None and parsed != agent.updated_at:
+            return Response(
+                {'error': 'This agent was changed elsewhere since you opened '
+                          'it. Reload before saving, or your save would '
+                          'overwrite those changes.',
+                 'updated_at': agent.updated_at.isoformat()},
+                status=status.HTTP_409_CONFLICT)
 
     # PATCH merges onto the current config so a partial save cannot silently
     # reset an unsent knob to its default — which, for a grant, would mean
@@ -182,6 +215,10 @@ def agent_detail(request, agent_id: int):
                   if k not in ('id', 'status', 'created_at', 'updated_at')}
         merged.update(incoming)
         incoming = merged
+    # A10: references to rows deleted since this config named them fall
+    # out of the save instead of failing it for ever.
+    incoming = AgentSerializer.prune_missing_refs(
+        dict(incoming), request.user)
 
     serializer = AgentSerializer(data=incoming, context={'request': request})
     serializer.is_valid(raise_exception=True)

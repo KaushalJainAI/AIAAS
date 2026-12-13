@@ -53,6 +53,7 @@ from agents.grants import (  # noqa: F401 — re-exported for existing callers
     SIDECAR_ONLY_TOOLS,
     UNATTENDED_CALLERS,
     UNSERVED_GRANTS,
+    is_attended,
 )
 
 logger = logging.getLogger(__name__)
@@ -912,6 +913,20 @@ def lifted_autonomy(own: str, parent: str, caller: str = '') -> str:
         return 'full'
     if own == 'ask' and parent == 'auto':
         return 'auto'
+    # A15: the clamp in the other direction, for an `ask` delegator. A
+    # read-only `ask` delegator used to field a `full` worker that sent
+    # mail and wrote files with no pause at all — wider than the agent
+    # that started it, through the same one door every other scope obeys
+    # (write paths, commands and per-tool rules all intersect
+    # parent-first). `auto`/`review`/`plan` parents are deliberately not
+    # clamps: `auto`'s reviewer floor still gates a worker's irreversible
+    # calls (above), and `test_only_ask_is_lifted_and_only_by_an_auto_chat`
+    # pins all three standing.
+    from agents.grants import AUTONOMY_LADDER
+
+    if parent == 'ask' and own in AUTONOMY_LADDER:
+        if AUTONOMY_LADDER.index(own) > AUTONOMY_LADDER.index(parent):
+            return parent
     return own
 
 
@@ -929,6 +944,22 @@ def _remember_parent_autonomy(log, parent: str) -> str:
         log.input_data = data
         log.save(update_fields=['input_data', 'updated_at'])
     return str(data.get('parent_autonomy') or '')
+
+
+@sync_to_async
+def _remember_attended(log, attended: bool) -> bool:
+    """Stamp (or read back) that the run's starter had a person watching.
+
+    Same reason as `_remember_parent_autonomy`: a resume knows only the log,
+    and a watched worker must not start sending at once after its first
+    approval. Only True is written; it is never taken back.
+    """
+    data = dict(log.input_data or {})
+    if attended and not data.get('attended'):
+        data['attended'] = True
+        log.input_data = data
+        log.save(update_fields=['input_data', 'updated_at'])
+    return bool(data.get('attended'))
 
 
 @sync_to_async
@@ -1602,23 +1633,41 @@ def _spend_this_month(agent, user) -> int:
     in `agents.spend` because `views/agents.py` has to show the user the same
     number this refuses them on.
     """
-    from logs.models import ExecutionLog
+    from agents.spend import agent_rupees_this_month
 
-    from agents.spend import aggregate_rupees
-
-    start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    return aggregate_rupees(
-        ExecutionLog.objects
-        .filter(user=user, subagent=agent, created_at__gte=start)
-        .exclude(caller='eval')
-    )
+    return agent_rupees_this_month(agent, user)
 
 
-async def check_guardrails(agent, user) -> None:
+def spend_cap_of(agent) -> int | None:
+    """The agent's monthly cap in rupees, or None when it has none.
+
+    `None` (stored as JSON null) is unlimited. `0` is a cap of nothing: no
+    spend at all. Read from the row as it stands; a caller that has put a share
+    of the cap in memory (a worker) gets that share.
+    """
+    value = (agent.guardrails or {}).get('spendCapRupees')
+    return None if value is None else int(value)
+
+
+class SpendCapStopped(AgentRunRefused):
+    """A run stopped part-way because it reached its spend cap, and nobody
+    raised it. Raised by `run_agent` after the run's log is closed as `failed`,
+    so every caller that handles a refusal (the eval sweep stops, a delegating
+    chat reports) handles this one the same way."""
+
+
+async def check_guardrails(agent, user, *, caller: str = '',
+                           attended: bool | None = None) -> None:
     """Refuse the run if a guardrail already rules it out.
 
     The spend cap is checked before the run, not after: a cap enforced only on
     completion has already let the money go.
+
+    An agent at its cap is refused when nobody is watching (`grants.is_attended`
+    of `caller` and `attended`). When someone is, the run starts and pauses
+    before its first model call instead, asking to raise the cap (`agent_node`):
+    that is the only place a pause can be opened, because it needs a run to
+    pause on.
     """
     from django.utils import timezone as _tz
 
@@ -1637,14 +1686,43 @@ async def check_guardrails(agent, user) -> None:
         raise
     except Exception:  # noqa: BLE001 — a profile read must not stop a run
         logger.exception('[Agent] Could not read pause state')
-    cap = (agent.guardrails or {}).get('spendCapRupees')
-    if cap:
-        spent = await _spend_this_month(agent, user)
-        if spent >= cap:
-            raise AgentRunRefused(
-                f'This agent has reached its monthly spend cap ({spent}/{cap}). '
-                f'Raise the cap in its settings to keep running it.'
-            )
+    cap = spend_cap_of(agent)
+    if cap is None:
+        return
+    from agents.spend import make_hit
+
+    spent = await _spend_this_month(agent, user)
+    # An unnamed caller counts as unwatched: refusing is the safe answer when
+    # nobody said a person is there to raise the cap.
+    if spent < cap or (bool(caller) and is_attended(caller, attended)):
+        # Attended and at the cap: the run starts, and `agent_node` pauses it
+        # before the first model call. Nothing has been spent by then.
+        return
+    hit = make_hit(spent, cap)
+    await _tell_owner_spend_capped(agent, user, hit.stop)
+    raise AgentRunRefused(hit.stop)
+
+
+@sync_to_async
+def _tell_owner_spend_capped(agent, user, message: str) -> None:
+    """Put the cap request where an unattended run's owner will see it. Sync.
+
+    Nobody was watching, so the run is refused and the owner is told in the
+    notification list, with the agent's page to raise the cap from. A
+    notification write must never be the thing that fails the refusal.
+    """
+    try:
+        from notifications.utils import create_notification
+
+        create_notification(
+            user, 'workflow_failed', f'"{agent.name}" hit its spend cap',
+            message,
+            data={'agent_id': agent.id, 'action_url': f'/agents/{agent.id}'},
+            send_email=False,
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning('Could not tell the owner of agent %s it is at its cap',
+                       agent.id, exc_info=True)
 
 
 # ── Run ──────────────────────────────────────────────────────────────────────
@@ -1702,13 +1780,57 @@ def _conversation_of(user, key: str):
         return None
 
 
+#: Run states that hold a conversation's slot: going, waiting for a slot, or
+#: waiting for an approval (it resumes and spends the moment one comes).
+LIVE_RUN_STATUSES = ('running', 'pending', 'paused')
+
+
+def conversation_live_runs(user, key: str) -> tuple[int, int]:
+    """`(live, cap)` for the chat behind `key`; `(0, 0)` when none applies. Sync.
+
+    C12: each detached worker spends against its own agent's cap, so one chat
+    turn calling `run_agent` in a loop could start any number of them. The cap
+    is per conversation, at any depth (`_conversation_of` follows a run's
+    thread to its chat), and `CHAT_MAX_LIVE_RUNS` 0 turns it off. A schedule,
+    the Run button or a mission has no conversation and is not counted here.
+    """
+    from django.conf import settings
+
+    cap = int(getattr(settings, 'CHAT_MAX_LIVE_RUNS', 4) or 0)
+    if cap <= 0:
+        return 0, 0
+    chat_id = _conversation_of(user, key)
+    if chat_id is None:
+        return 0, 0
+    from logs.models import ExecutionLog
+
+    live = ExecutionLog.objects.filter(
+        user=user, chat_session_id=chat_id, status__in=LIVE_RUN_STATUSES,
+    ).count()
+    return live, cap
+
+
+def conversation_full_message(live: int, cap: int) -> str:
+    return (f'This conversation already has {live} agent runs going (the limit '
+            f'is {cap}). Wait for one to finish with get_agent_run or wait_tasks, '
+            f'then start this one.')
+
+
+async def check_conversation_runs(user, key: str) -> None:
+    """Refuse a new detached run when its conversation is at `CHAT_MAX_LIVE_RUNS`."""
+    live, cap = await sync_to_async(conversation_live_runs)(user, key)
+    if cap and live >= cap:
+        raise AgentRunRefused(conversation_full_message(live, cap))
+
+
 @sync_to_async
 def _open_log(agent, user, goal: str, trigger_type: str, thread_id: str = '',
               *, caller: str = 'api', depth: int = 0,
               parent_step_id: int | None = None, delegation_task: str = '',
               delegation_index: int = 0, model_used: str = '',
               fallback_from: str = '', mission_id: int | None = None,
-              taint: str = '', chat_session_key: str = ''):
+              taint: str = '', chat_session_key: str = '',
+              scopes: dict | None = None):
     from logs.models import ExecutionLog
     from logs import revisions
 
@@ -1750,8 +1872,14 @@ def _open_log(agent, user, goal: str, trigger_type: str, thread_id: str = '',
         thread_id=(thread_id or '')[:200],
         # `taint` is stored only when set: a clean run has no key, and a
         # resumed run reads it back (`_remember_taint`).
+        # `scopes` stamps the bounds this run actually executes under
+        # (write paths, command scope, task claims, shared workspace), so a
+        # recovery resume re-enters under the same limits instead of the
+        # agent's *current* config or none at all (C5). A stored null write
+        # scope means unrestricted, exactly as `write_paths_for` reads.
         input_data={'goal': goal, 'thread_id': thread_id,
-                    **({'taint': taint} if taint else {})},
+                    **({'taint': taint} if taint else {}),
+                    **(scopes or {})},
         started_at=timezone.now(),
         # What actually served the run, when that differs from the config.
         # Set by the caller, which resolved the fallback before opening.
@@ -2171,8 +2299,20 @@ async def run_agent(agent, goal: str, *, user, sink=None,
                      org_id: int | None = None,
                      share_solutions: bool = False,
                      inherited_taint: str | None = None,
-                     change_parent_id: int | None = None) -> AgentRun:
+                     change_parent_id: int | None = None,
+                     attended: bool = False,
+                     spend_guard: Any = None) -> AgentRun:
     """Run `agent` against `goal` and record the run.
+
+    `attended` says the run or chat turn that started this one had a person
+    watching (`grants.is_attended` of the delegator). It matters only for an
+    `orchestrator` worker, whose sends then wait in the send window like the
+    chat's own. It is stamped on the log, so a resume keeps it.
+
+    `spend_guard` replaces the agent's own spend cap as the thing checked before
+    each model call. Left None: the agent's cap (`spend_cap_of`) applies to every
+    run except an eval, which is measured by its sweep's ceiling instead
+    (`eval/runner.py`), and passes its own guard here.
 
     `change_parent_id` is the change set of the run that delegated this one
     (docs/UNDO_PLAN.md D7). It is stored on this run's set, so reverting the
@@ -2210,7 +2350,8 @@ async def run_agent(agent, goal: str, *, user, sink=None,
     configured limit applies — which is what a top-level run wants.
     """
     from llm import access as llm
-    from chat.turn.agent import TurnContext, run_turn
+    from chat.turn.agent import SPEND_STOP_KEY, TurnContext, run_turn
+    from agents.spend import AgentSpendGuard
     from chat.turn.curation import CurationPolicy
     from chat.turn.events import null_sink
     from core.safety.provenance import instruction_shaped
@@ -2232,9 +2373,20 @@ async def run_agent(agent, goal: str, *, user, sink=None,
     # and a safety check with an off switch is not a safety check. The same
     # reasoning covers the unattended gate: schedules and triggers reach this
     # function without passing through any view.
-    _check_unattended(agent, caller)
-    _check_status(agent, caller)
-    await check_guardrails(agent, user)
+    try:
+        _check_unattended(agent, caller)
+        _check_status(agent, caller)
+        await check_guardrails(agent, user, caller=caller, attended=attended)
+    except AgentRunRefused as exc:
+        # A resumed run arrives with its log already `running` (recovery
+        # reopened it, or approval did) and these checks run before the try
+        # that closes logs — so a refusal here left the row `running` for
+        # ever, retried by every recovery sweep (C6). Whoever handed us a
+        # log owns its ending; a fresh run has no log yet and nothing to close.
+        if log is not None:
+            await _close_log(log, status='failed', result={}, tokens=0,
+                             error=str(exc))
+        raise
 
     started = time.monotonic()
     # A run inherits its parent's clock or starts its own; it never gets both,
@@ -2243,13 +2395,30 @@ async def run_agent(agent, goal: str, *, user, sink=None,
     # would make the parent's bound advisory.
     deadline = deadline if deadline is not None else budget.Deadline.for_agent(agent)
     thread_id = thread_id or f'agent-{agent.id}-{uuid.uuid4()}'
+    # The effective scopes, resolved once: the TurnContext below runs under
+    # them, and a fresh log stamps them so recovery can resume under the same
+    # bounds (C5). Explicit caller limits win; otherwise the agent's own.
+    eff_write_paths = (tuple(write_paths) if write_paths is not None
+                       else write_paths_for(agent))
+    eff_command_scope = (tuple(command_scope) if command_scope is not None
+                         else command_scope_for(agent))
     if log is None:
+        def _as_list(values):
+            try:
+                return list(values) if values is not None else None
+            except TypeError:
+                return None
+
         log = await _open_log(
             agent, user, goal, trigger_type, thread_id,
             caller=caller, depth=depth, parent_step_id=parent_step_id,
             delegation_task=delegation_task, delegation_index=delegation_index,
             mission_id=mission_id, taint=initial_taint or '',
             chat_session_key=parent_session_key,
+            scopes={'write_paths': _as_list(eff_write_paths),
+                    'command_scope': _as_list(eff_command_scope),
+                    'task_claims': _as_list(task_claims or ()),
+                    'workspace': _as_list(workspace or ())},
         )
     else:
         # A resumed run (recovery, approval) arrives with its log and no
@@ -2302,6 +2471,11 @@ async def run_agent(agent, goal: str, *, user, sink=None,
         except Exception:  # noqa: BLE001 — losing the lift only means more asking
             logger.exception('[AgentRuntime] Could not record the parent mode')
         autonomy = lifted_autonomy(autonomy, parent_autonomy, caller)
+        try:
+            attended = await _remember_attended(log, attended)
+        except Exception:  # noqa: BLE001 — losing it only means a send is not held
+            logger.exception('[AgentRuntime] Could not record whether the run is watched')
+        attended = is_attended(caller, attended)
         # Eval worlds stay personal: the solution tools are withheld there,
         # and an eval must never read or write a real org's library.
         if environment is None:
@@ -2320,12 +2494,16 @@ async def run_agent(agent, goal: str, *, user, sink=None,
                 org_id, share_solutions = None, False
         else:
             org_id, share_solutions = None, False
-        if environment is not None:
+        if environment is not None and not getattr(
+                environment, 'withhold_only', False):
             # Prepared by the caller (`eval/runner.py`): the attempt folder
             # and the simulators already exist. Rooted here, the walk itself
             # is the confinement — the agent's own `fileAccess` is not
             # consulted, because "read everything" must not survive into a
             # run whose whole point is that the owner is not in the room.
+            # A withhold-only environment (E1, a world-less eval suite)
+            # confines by withholding tools instead, and takes the normal
+            # file scope below.
             file_scope = environment.attempt_scope()
         else:
             from inference.vfs import agent_author
@@ -2344,7 +2522,8 @@ async def run_agent(agent, goal: str, *, user, sink=None,
             environment=environment,
         )
         gathered = await _gather_context(agent, user)
-        if environment is not None:
+        if environment is not None and not getattr(
+                environment, 'withhold_only', False):
             # The prompt names the world's hidden KB, never the owner's
             # rows — naming them would send the run to ask for ids it is
             # then refused.
@@ -2359,6 +2538,15 @@ async def run_agent(agent, goal: str, *, user, sink=None,
         # Once per run, with the rest of the prompt's inputs: the index is part
         # of the session-stable system message, so it must not change mid-run.
         gathered['files'] = await build_file_catalogue(file_scope)
+
+        if spend_guard is None and caller != 'eval':
+            # Checked before every model call (`agent_node`), so a run that
+            # crosses its cap mid-way pauses to ask, or stops, rather than
+            # carrying on past it. `attended` here is the effective value.
+            spend_guard = AgentSpendGuard(
+                agent=agent, user=user, cap=spend_cap_of(agent),
+                execution_pk=log.pk, pausable=attended,
+            )
 
         turn = TurnContext(
             provider=provider,
@@ -2437,6 +2625,11 @@ async def run_agent(agent, goal: str, *, user, sink=None,
               # unwatched read it (`publish_page` above `link` refuses an
               # unattended caller).
               caller=caller,
+              # Whether a person is watching: the send window holds a watched
+              # run's sends, a worker of a watched chat included.
+              attended=attended,
+              # The spend cap, asked before each model call (`agent_node`).
+              spend_guard=spend_guard,
             # The soft stop. `agent_node` withholds tools once this is
             # `wrapping_up`, which turns "out of time" into the same last pass
             # that running out of iterations already produced: an answer built
@@ -2482,10 +2675,8 @@ async def run_agent(agent, goal: str, *, user, sink=None,
             # the caller (parent → worker most-restrictive-wins, then the
             # task's claims at dispatch). Explicit overrides win; otherwise the
             # row's own selection stands.
-            write_paths=(tuple(write_paths) if write_paths is not None
-                         else write_paths_for(agent)),
-            command_scope=(tuple(command_scope) if command_scope is not None
-                           else command_scope_for(agent)),
+            write_paths=eff_write_paths,
+            command_scope=eff_command_scope,
             task_claims=tuple(task_claims or ()),
             task_id=task_id or '',
             worker_label=worker_label or '',
@@ -2514,6 +2705,11 @@ async def run_agent(agent, goal: str, *, user, sink=None,
                 turn, prompt=goal, thread_id=thread_id,
                 metadata=_starting_pace(turn.max_iterations),
             )
+        stopped_at_cap = result.metadata.get(SPEND_STOP_KEY)
+        if stopped_at_cap:
+            # Checked before `result.error`, which carries the same sentence:
+            # a cap stop is a decision the run was told about, not a crash.
+            raise SpendCapStopped(str(stopped_at_cap))
         if result.error:
             # `run_turn` turns a crash into an apology for chat's sake. A run
             # is a record, so it goes down the failure path below instead of
@@ -2544,6 +2740,18 @@ async def run_agent(agent, goal: str, *, user, sink=None,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
         raise AgentRunRefused(message) from None
+    except SpendCapStopped as exc:
+        # Not a crash, so no traceback: the run reached its cap and nobody
+        # raised it. Closed as failed with the sentence the owner needs, and
+        # the caller gets the refusal it already knows how to handle.
+        from chat.turn.agent import forget_thread
+        await forget_thread(thread_id)
+        await _close_log(log, status='failed', result={}, tokens=0, error=str(exc))
+        await stream.run_finished(
+            status='failed', answer=str(exc),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        raise
     except asyncio.CancelledError:
         # Not reachable from `except Exception`: since 3.8 `CancelledError` is a
         # `BaseException`. Without this branch a cancelled run left its
@@ -2785,7 +2993,9 @@ async def start_agent_run(agent, goal: str, *, user,
 
     _check_unattended(agent, caller)
     _check_status(agent, caller)
-    await check_guardrails(agent, user)
+    await check_guardrails(agent, user, caller=caller)
+    if parent_session_key:
+        await check_conversation_runs(user, parent_session_key)
     # A missing credential is the same class of problem as a spent budget: the
     # caller can fix it, but only if they are told. Raised here, before the log
     # exists, it reaches the view as an error naming the provider — instead of
@@ -2925,6 +3135,12 @@ async def resume_agent_run(agent, *, user, thread_id: str) -> str | None:
 
     async def _run() -> None:
         try:
+            # Read again, not the caller's copy: a spend-cap answer raised the
+            # cap in the database a moment ago, and the resumed run must see
+            # the raised cap or it would pause on the same cap again.
+            from agents.models import SubAgent as _SubAgent
+
+            agent_now = await _SubAgent.objects.filter(pk=agent.pk).afirst() or agent
             # `depth` is carried over from the log, not left to default to 0.
             # A worker that paused for approval would otherwise resume as
             # though the user had started it, and could delegate again past
@@ -2933,7 +3149,7 @@ async def resume_agent_run(agent, *, user, thread_id: str) -> str | None:
             # this, so the run is attended however it began, and re-deriving
             # `caller='trigger'` here would send it back through the unattended
             # gate that the pause has already made moot.
-            await run_agent(agent, goal, user=user, thread_id=thread_id,
+            await run_agent(agent_now, goal, user=user, thread_id=thread_id,
                             trigger_type=log.trigger_type or 'manual', log=log,
                             depth=log.depth or 0)
         except Exception:

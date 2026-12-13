@@ -182,7 +182,7 @@ export function validateAgentDraft(cfg: AgentConfig): AgentProblem[] {
   if (!Number.isFinite(cfg.maxRunSeconds) || cfg.maxRunSeconds < MIN_RUN_SECONDS || cfg.maxRunSeconds > MAX_RUN_SECONDS) {
     add('maxRunSeconds', 'The run limit must be between 1 and 120 minutes.');
   }
-  if (!Number.isFinite(cfg.spendCapRupees) || cfg.spendCapRupees < 0) {
+  if (cfg.spendCapRupees !== null && (!Number.isFinite(cfg.spendCapRupees) || cfg.spendCapRupees < 0)) {
     add('spendCapRupees', 'The spend cap cannot be negative.');
   }
   if ((cfg.summaryModel !== '') !== (cfg.summaryProvider !== '')) {

@@ -40,60 +40,58 @@ EMPTY_CAPABILITIES: Capabilities = {"image": [], "video": [], "audio": []}
 #: Anything absent from the live catalog is skipped by `default_model_id`,
 #: never offered.
 #:
-#: Re-curated 2026-10-01. Every id is live on /images/models or /videos/models
-#: that day, and the order is the Artificial Analysis blind-vote arena (Elo)
-#: with price beside it, newest generation first where two are close.
+#: Re-curated 2026-12-12. Every id is live on /images/models or /videos/models
+#: that day. The rule (the user's): a model stays only if it wins on cost,
+#: speed or quality, i.e. it sits on the price/Elo frontier of the Artificial
+#: Analysis arenas (AA-Image-T2I v2.1, AA-Video-T2V v2.1 with audio) or is the
+#: fast tier of a frontier model. Prices are AA's, per 1k images / per minute.
 #:
-#: Image: GPT Image 2.5 Sunburst (1197) and Flare (1190) lead; Grok Imagine
-#: Image 2.0 (1155) and MAI-Image-2.6 (1150, about $0.04 an image) follow, then
-#: Nano Banana 2 (1125), Muse Image (1114 at about $0.01 — the value pick),
-#: MAI-Image-2.6 Flash, Nano Banana 2 Lite, Qwen Image 3 Pro and Seedream 5
-#: Pro. Recraft V4.1 Flash is the newest listing (2026-09-23) and is unranked,
-#: so it sits last with the design-layout model. Gone: FLUX.2 Max and Pro
-#: (1021 and older, at $0.07), Nano Banana Pro (1101 at twice Nano Banana 2's
-#: price) and Seedream 5 Lite (unranked, no reason to surface it).
+#: Image frontier: GPT Image 2.6 Sunburst (1266, $211, the quality leader),
+#: Nano Banana 3 (1212, $34), FLUX 3.1 Image (1186 on its Fast mode, $15),
+#: MAI-Image-2.7 Flash (1161, $10) and Muse Image (1126, $10, the cheapest).
+#: GPT Image 2.6 Flare stays as Sunburst's speed tier (about 50% faster than
+#: 2.5) and Recraft V4.1 Flash V2 as the only vector/design model. Gone, each
+#: beaten on price and Elo by a row above: GPT Image 2.5 Sunburst/Flare (by
+#: 2.6), Grok Imagine Image 2.0 (1167 at $60), MAI-Image-2.6 and 2.6 Flash
+#: (by 2.7 Flash), Nano Banana 2 and 2 Lite (by Nano Banana 3 at the same or
+#: lower price), Qwen Image 3 Pro (1091 at $40), Seedream 5 Pro (1102 at $90),
+#: and Ming Image 0.1 Design (delisted). MAI-Image-2.7 (1206 at $35) is beaten
+#: by Nano Banana 3 (1212 at $34).
 #:
-#: Video: Wan 3.0 leads (1159) and starts at $0.05/s with sound, so it is the
-#: default; Hailuo 3 Max (1141 at $0.05-0.08/s) is the value pick, then
-#: Seedance 2.5 (1146, the expensive one), FLUX.3 Video (1130), Wan 3.0 Prime
-#: (the fast tier), Seedance 2.0, Grok Imagine Video 1.5, HappyHorse 1.1 and
-#: Kling 3.0 Pro. Veo 3.1 Fast and Lite stay at the end as the cheap Google
-#: tier: they were the default, and rank 19th and 21st now. Gone: Sora 2 Pro —
-#: OpenAI switched the Sora API off on 2026-09-24 — and Kling 3.0 Std.
+#: Video frontier: Wan 3.0 (1170, $12, the quality leader on OpenRouter and the
+#: default), Gemini Omni 1.2 Flash (1149, $6.26), Hailuo 3 Max (MiniMax H3,
+#: 1162 at 768p, $4.80) and HeyGen Video 1 (1147, $2.40, the cheapest). Wan 3.0
+#: Prime stays as the fast tier. Gone: Seedance 2.5 (1150 at $34) and 2.0,
+#: FLUX 3 Video (1136 at $14.40), Grok Imagine Video 1.5 (1050 at $15),
+#: HappyHorse 1.1 (1046 at $10.80) and Veo 3.1 Fast/Lite (outside the top 30,
+#: Google stays through Gemini Omni), each beaten by a row above; Kling 3.0
+#: Pro left OpenRouter. FLUX 3.1 Video and HappyWan are new and unranked.
+#: Everything not listed here is still reachable through search.
 #:
-#: Audio: Gemini 3.8 Flash TTS (1270) is the default.
+#: Audio: see TTS_MODELS below. Gemini 3.8 Flash TTS stays the default although
+#: Qwen-Audio-3.1-TTS Plus ranks higher: it is the top row with a fixed voice
+#: list, and OpenRouter refuses a speech call that names no voice.
 RECOMMENDED: Dict[str, List[str]] = {
     "image": [
-        "openai/gpt-image-2.5-sunburst",
-        "openai/gpt-image-2.5-flare",
-        "x-ai/grok-imagine-image-2.0",
-        "microsoft/mai-image-2.6",
-        "google/gemini-3.1-flash-image",
+        "openai/gpt-image-2.6-sunburst",
+        "google/gemini-nano-banana-3",
+        "black-forest-labs/flux-3-1-image",
+        "openai/gpt-image-2.6-flare",
+        "microsoft/mai-image-2.7-flash",
         "meta/muse-image",
-        "microsoft/mai-image-2.6-flash",
-        "google/gemini-3.1-flash-lite-image",
-        "qwen/qwen-image-3-pro",
-        "bytedance-seed/seedream-5-0-pro",
-        "recraft/recraft-v4.1-flash",
-        "inclusionai/ming-image-0.1-design",
+        "recraft/recraft-v4.1-flash-v2",
     ],
     "video": [
         "alibaba/wan-3.0",
+        "google/gemini-omni-1.2-flash",
         "minimax/hailuo-3-max",
-        "bytedance/seedance-2.5",
-        "black-forest-labs/flux-3-video",
+        "heygen/heygen-video-1",
         "alibaba/wan-3.0-prime",
-        "bytedance/seedance-2.0",
-        "x-ai/grok-imagine-video-1.5",
-        "alibaba/happyhorse-1.1",
-        "kwaivgi/kling-v3.0-pro",
-        "google/veo-3.1-fast",
-        "google/veo-3.1-lite",
     ],
     "audio": [
         "google/gemini-3.8-flash-tts",
-        "qwen/qwen-audio-3.0-tts-plus",
-        "google/gemini-3.8-flash-lite-tts",
+        "qwen/qwen-audio-3.1-tts-plus",
+        "speechify/simba-3.5",
         "hexgrad/kokoro-82m",
     ],
 }
@@ -103,54 +101,42 @@ RECOMMENDED: Dict[str, List[str]] = {
 #: means "this model takes a free-form voice id", which the UI renders as a
 #: text field rather than a chip row.
 #:
-#: Re-curated 2026-10-01. There is still no listing endpoint, but
+#: Re-curated 2026-12-12. There is still no listing endpoint, but
 #: `GET /api/v1/models/<id>/endpoints` answers per id, so every row here was
-#: probed that day and answers 200 with modality `text->speech`. Two rows did
-#: not and are gone: `openai/gpt-4o-mini-tts` — which was the *default*, so the
-#: first thing the audio panel offered was a model that could not be called —
-#: and `mistralai/voxtral-mini-tts`. Ranked by the Artificial Analysis speech
-#: arena (Elo), with price per million characters: Gemini 3.8 Flash TTS 1270
-#: at ~$16, Qwen-Audio-3.0-TTS Plus 1257 at ~$20, Gemini 3.8 Flash-Lite TTS
-#: 1240 at ~$11, Grok Voice 1134 at $15, Kokoro 1064 at $0.62. MiniMax Speech
-#: 2.8 HD and Turbo left on price: 1170 and 1151 at $100 and $60, under models
-#: that cost a sixth as much. Gemini 3.1 Flash TTS Preview left for its own
-#: successor. No row declares `supports_instructions` any more — only the
-#: OpenAI speech models took that field.
+#: probed that day and answers 200 with modality `text->speech`. Ranked by the
+#: Artificial Analysis speech arena (Elo), with price per million characters,
+#: and kept only if it wins on price or quality: Qwen-Audio-3.1-TTS Plus 1355
+#: at ~$19 (the quality leader on OpenRouter), Speechify Simba 3.5 1296 at
+#: ~$6.58 (better *and* cheaper than every Gemini tier), Gemini 3.8 Flash TTS
+#: 1286 at ~$16 (kept as Google's row and the default, see RECOMMENDED), Kokoro
+#: 1064 at $0.62 (by far the cheapest). Gone: Qwen-Audio-3.0-TTS Plus (1266,
+#: superseded by 3.1 at the same price), Gemini 3.8 Flash-Lite TTS (1269 at
+#: $11, beaten by Simba), Grok Voice (1134 at $15) and MAI-Voice-2 Flash (not
+#: in the top 30). Eleven v4 Turbo (1346 at $40) is on OpenRouter but Qwen 3.1
+#: beats it on both. A retired id still answers upstream, so a saved
+#: `UserProfile.tts_model` naming one keeps working. No row declares
+#: `supports_instructions` -- only the OpenAI speech models took that field.
 TTS_MODELS: List[Dict[str, Any]] = [
     {
         "id": "google/gemini-3.8-flash-tts",
         "name": "Google: Gemini 3.8 Flash TTS",
-        "description": "The best-rated voice we serve. Expressive, multi-speaker capable.",
+        "description": "Expressive, multi-speaker capable, with a fixed voice list (the default).",
         "voices": ["Puck", "Charon", "Kore", "Fenrir", "Aoede"],
         "supports_speed": False,
     },
     {
-        "id": "qwen/qwen-audio-3.0-tts-plus",
-        "name": "Qwen: Qwen-Audio-3.0-TTS Plus",
-        "description": "Close second on quality; strong on Chinese and mixed-language text.",
+        "id": "qwen/qwen-audio-3.1-tts-plus",
+        "name": "Qwen: Qwen-Audio-3.1-TTS Plus",
+        "description": "Top-rated voice in the arena; takes style instructions and emotion tags.",
         "voices": [],
         "supports_speed": False,
     },
     {
-        "id": "google/gemini-3.8-flash-lite-tts",
-        "name": "Google: Gemini 3.8 Flash-Lite TTS",
-        "description": "Cheaper, faster sibling of Gemini 3.8 Flash TTS.",
-        "voices": ["Puck", "Charon", "Kore", "Fenrir", "Aoede"],
-        "supports_speed": False,
-    },
-    {
-        "id": "x-ai/grok-voice-tts-1.0",
-        "name": "xAI: Grok Voice TTS 1.0",
-        "description": "Conversational delivery from xAI's voice stack.",
+        "id": "speechify/simba-3.5",
+        "name": "Speechify: Simba 3.5",
+        "description": "Near the top on quality at under half the price; 48 languages.",
         "voices": [],
         "supports_speed": False,
-    },
-    {
-        "id": "microsoft/mai-voice-2-flash",
-        "name": "Microsoft: MAI-Voice-2 Flash",
-        "description": "Expressive 24 kHz speech across 15 languages and 18 locales.",
-        "voices": ["en-US-Harper:MAI-Voice-2", "en-US-Aria:MAI-Voice-2"],
-        "supports_speed": True,
     },
     {
         "id": "hexgrad/kokoro-82m",

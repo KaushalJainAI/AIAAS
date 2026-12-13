@@ -243,6 +243,38 @@ async def _held_sends():
     return await sweep()
 
 
+async def _video_polls():
+    # Pending video generations (O2): prod runs no Celery worker for the
+    # poll task's retries, so the billed job is polled here instead.
+    from imagine.services.video_poll import sweep_pending_videos
+    return await sync_to_async(sweep_pending_videos)()
+
+
+async def _stalled_documents():
+    # Documents left pending/processing by a restart (F6).
+    from inference.indexing import sweep_stalled_documents
+    return {'requeued': await sync_to_async(sweep_stalled_documents)()}
+
+
+async def _pending_drafts():
+    # Office drafts whose render a restart lost (F8).
+    from inference.drafts import sweep_orphaned_drafts
+    return await sync_to_async(sweep_orphaned_drafts)()
+
+
+async def _esign_expiry():
+    # Sent signature requests nobody answered expire (T2).
+    from esign.provider import expire_stale
+    return {'expired': await sync_to_async(expire_stale)()}
+
+
+async def _interrupted_chats():
+    # Chat turns cut by a deploy (C4): no live run in this process and an
+    # unanswered user message past the staleness window gets a marker.
+    from chat.turn.runs import sweep_interrupted_turns
+    return await sweep_interrupted_turns()
+
+
 async def _purge_change_sets():
     # What a chat message or run changed, past CHANGE_HISTORY_DAYS (`logs/changes.py`).
     from logs.changes import purge_old_sets
@@ -269,6 +301,14 @@ PERIODIC_JOBS: tuple[PeriodicJob, ...] = (
                 _held_sends),
     PeriodicJob('logs.purge_change_sets', 'CHANGE_SET_SWEEP_SECONDS',
                 _purge_change_sets),
+    PeriodicJob('imagine.sweep_video_polls', 'VIDEO_POLL_SWEEP_SECONDS',
+                _video_polls),
+    PeriodicJob('inference.sweep_stalled_documents',
+                'INDEXING_STALL_SWEEP_SECONDS', _stalled_documents),
+    PeriodicJob('inference.sweep_pending_drafts', 'DRAFT_SWEEP_SECONDS', _pending_drafts),
+    PeriodicJob('chat.sweep_interrupted_turns', 'RUN_RECOVERY_SWEEP_SECONDS',
+                _interrupted_chats),
+    PeriodicJob('esign.sweep_expired', 'ESIGN_SWEEP_SECONDS', _esign_expiry),
 )
 
 #: Beat entries this loop deliberately does not run, and why.

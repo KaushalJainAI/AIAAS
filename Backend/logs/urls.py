@@ -18,6 +18,8 @@ urlpatterns = [
 
     # Month-to-date spend, in the unit the spend cap is enforced in.
     path('spend/summary/', views.spend_summary, name='spend_summary'),
+    # Model usage by model and by day, last `days` (default 30).
+    path('usage/', views.usage, name='usage'),
 
     # Execution history
     path('executions/', views.execution_list, name='execution_list'),

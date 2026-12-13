@@ -1,6 +1,32 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:5173';
+const FILM = process.env.E2E_FILM === '1';
+const FLOWS = process.env.E2E_FLOWS === '1';
+
+/**
+ * Filmed flows (Backend/docs/FLOW_TESTS_PLAN.md Phase 3): two projects, phone
+ * 390x844 and desktop 1280x800, `video: 'on'` for the flows only, slowMo
+ * ~250ms when E2E_FILM=1 so a person can follow the recording, and no
+ * retries — a flaky flow is fixed or marked test.fail(), never retried
+ * silently. The older specs keep their single `chromium` project with
+ * retain-on-failure video and never run the flows directory.
+ *
+ * Flows need the scripted-model backend (`manage.py e2e_serve`, port 8765)
+ * behind the vite proxy (`E2E_API_TARGET=http://localhost:8765 npm run dev`);
+ * CI starts both (the `flows` job in .github/workflows/frontend.yml). The
+ * bug reporter writes BUGS.md for a flows run only (E2E_FLOWS=1), so a plain
+ * `playwright test` never overwrites it.
+ */
+const flowUse = (viewport: { width: number; height: number }) => ({
+  ...devices['Desktop Chrome'],
+  viewport,
+  hasTouch: viewport.width < 600,
+  video: 'on' as const,
+  trace: 'retain-on-failure' as const,
+  screenshot: 'only-on-failure' as const,
+  ...(FILM ? { launchOptions: { slowMo: 250 } } : {}),
+});
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -10,8 +36,15 @@ export default defineConfig({
   globalTeardown: './tests/e2e/live/helpers/global-teardown.ts',
   timeout: 30_000,
   expect: { timeout: 5_000 },
+  // Flows share one seeded account and one run slot (RUNS_PER_USER_LIMIT=1),
+  // so they run one at a time however many projects/workers exist.
+  workers: FLOWS ? 1 : undefined,
   retries: process.env.CI ? 2 : 0,
-  reporter: [['list'], ['html', { open: 'never' }]],
+  reporter: [
+    ['list'],
+    ['html', { open: 'never' }],
+    ...(FLOWS ? [['./tests/e2e/flows/helpers/bugs-reporter.ts', {}] as [string, object]] : []),
+  ],
   use: {
     baseURL: BASE,
     // No extraHTTPHeaders here. A custom header on every browser request makes
@@ -24,7 +57,27 @@ export default defineConfig({
     video: 'retain-on-failure',
   },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    {
+      name: 'chromium',
+      testIgnore: '**/flows/**',
+      use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'phone',
+      testDir: './tests/e2e/flows',
+      testMatch: /.*\.spec\.ts/,
+      retries: 0,
+      timeout: 180_000,
+      use: flowUse({ width: 390, height: 844 }),
+    },
+    {
+      name: 'desktop',
+      testDir: './tests/e2e/flows',
+      testMatch: /.*\.spec\.ts/,
+      retries: 0,
+      timeout: 180_000,
+      use: flowUse({ width: 1280, height: 800 }),
+    },
   ],
   // If `npm run dev` isn't already running, Playwright will start it.
   webServer: process.env.E2E_NO_SERVER

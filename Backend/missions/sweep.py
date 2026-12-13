@@ -166,12 +166,22 @@ def _claim(mission_id: int, now) -> bool:
     )
 
 
-def _record_launch(mission_id: int, execution_id: str) -> None:
+def _record_launch(mission_id: int, execution_id: str) -> bool:
+    """Record the run this launch started. False when the claim is gone: the
+    owner cancelled the mission while its run was starting (cancel clears the
+    claim), so the caller must stop the run rather than let it go on."""
     from missions.models import Mission
 
-    Mission.objects.filter(id=mission_id).update(
-        current_execution_id=execution_id, status='active',
-        updated_at=timezone.now())
+    now = timezone.now()
+    recorded = Mission.objects.filter(
+        id=mission_id, current_execution_id=STARTING,
+    ).update(current_execution_id=execution_id, updated_at=now)
+    if not recorded:
+        return False
+    # Paused while starting keeps its status; only a waiting mission becomes active.
+    Mission.objects.filter(id=mission_id, status='waiting').update(
+        status='active', updated_at=now)
+    return True
 
 
 def _release(mission_id: int, *, pause_reason: str = '') -> None:
@@ -182,6 +192,11 @@ def _release(mission_id: int, *, pause_reason: str = '') -> None:
 
     mission = Mission.objects.filter(id=mission_id).first()
     if mission is None:
+        return
+    if mission.status in ('done', 'failed', 'cancelled'):
+        # The owner ended it while the launch was claimed: nothing to retry.
+        mission.current_execution_id = ''
+        mission.save(update_fields=['current_execution_id', 'updated_at'])
         return
     mission.current_execution_id = ''
     if pause_reason:
@@ -224,6 +239,8 @@ async def sweep(now=None, *, wait: bool = False) -> dict[str, int]:
     def bump(key: str) -> None:
         counts[key] = counts.get(key, 0) + 1
 
+    # A mission whose run id points at a run that has ended is settled here
+    # (its id is cleared), so it never waits on a run that is gone (R17).
     in_flight = await sync_to_async(list)(
         Mission.objects.exclude(current_execution_id='')
     )
@@ -263,7 +280,12 @@ async def sweep(now=None, *, wait: bool = False) -> dict[str, int]:
             await sync_to_async(_release)(mission.id)
             bump('failed')
             continue
-        await sync_to_async(_record_launch)(mission.id, execution_id)
+        if not await sync_to_async(_record_launch)(mission.id, execution_id):
+            from missions.service import stop_run
+
+            await stop_run(execution_id)
+            bump('cancelled')
+            continue
         bump('fired')
         if wait:
             fresh = await sync_to_async(Mission.objects.get)(id=mission.id)

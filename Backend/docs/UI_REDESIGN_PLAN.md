@@ -22,8 +22,12 @@ lands.
 - **B2 — Narrower approvals** — approve "this vendor, this run" via an
   argument match; the approve API takes only `scope` today. Must refuse a
   match that isn't a subset of the paused call's arguments.
-- **B3 — Edit draft before approving — deferred.** The approval item shows
-  Send / Decline and a steer instead.
+- **B3 — Edit a request before approving — built 2026-12-09.** The chat
+  approval card and the Inbox offer *Edit*; the edit rides as
+  `edited_arguments` on the approval. `chat/turn/edits.py` checks it (same
+  tool, only arguments it takes, same kinds of value, 64 KB, approved once)
+  and `tools_node` substitutes it before every check, so an edit can never
+  reach past the agent's grants or scopes. The model is told what changed.
 - **B4 — Turn timing on the saved reply** — steps count + duration saved on
   the message (today only logged).
 - **B5 — Run state in the chat list** — per-session state + last agent for
@@ -39,8 +43,11 @@ lands.
   palette value, not free text.
 - **B11 — Approval rule wording only** — API values stay
   `plan | ask | auto | full`.
-- **B12 — Live turn cost — deferred.** A `turn_usage` frame with tokens
-  and ₹ while running (today cost is known only after the turn ends).
+- **B12 — Live turn cost — built 2026-12-09.** A `turn_usage` frame after
+  every model call (tokens, cost so far, its source), shown as "₹… so far"
+  beside the turn's timer. The saved reply keeps the final figure and, new
+  with it, `metadata.cost_breakdown` (answer, follow-ups, tools, other
+  models), which the receipt opens when there is more than one part.
 
 **Frontend:** tokens + shared components first (F0), then screen batches
 (F1–F7), each on its own files, never two agents editing the same file.
@@ -66,7 +73,6 @@ on its own first.
 
 ## Open
 
-- **B3** (edit a request before approving it) — deferred; not part of
-  this redesign.
-- **B12** (live turn cost) — deferred.
-- **Not started** — nothing in the file is built.
+- **B3 and B12** — built 2026-12-09 (H-194 in `DESIGN_HISTORY.md`), not
+  checked by hand in a browser; the mobile app does not offer either yet.
+- **Not started** — everything else in the file.

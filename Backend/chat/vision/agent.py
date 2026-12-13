@@ -172,11 +172,35 @@ def readings_diverge(answer: str, parsed: str) -> bool:
     return bool(said - seen)
 
 
+def _attachment_bytes(attachment) -> bytes:
+    with open(attachment.file.path, "rb") as fh:
+        return fh.read()
+
+
 async def _call_witness(
     *, provider: str, model: str, question: str, transcript: list[dict[str, str]],
-    attachment, user_id: int,
+    attachment, user_id: int, pictures: list[bytes] | None = None,
 ) -> tuple[str | None, str | None]:
-    """`(answer, error)` for one model. Retries transient failures, not 404s."""
+    """`(answer, error)` for one model. Retries transient failures, not 404s.
+
+    `pictures` (a rendered PDF page, sprint follow-up 4) rides in `history`
+    as list content — the shape the OpenAI-protocol handlers pass through —
+    instead of as an attachment, which is how a page with no image file of
+    its own reaches the witness.
+    """
+    history = list(transcript)
+    attachments = [attachment]
+    if pictures:
+        import base64 as _b64
+
+        content: list[dict] = [{"type": "text", "text": "The page to examine."}]
+        content += [
+            {"type": "image_url",
+             "image_url": {"url": "data:image/jpeg;base64," + _b64.b64encode(p).decode("ascii")}}
+            for p in pictures
+        ]
+        history.append({"role": "user", "content": content})  # type: ignore[arg-type]
+        attachments = []
     for attempt in range(WITNESS_ATTEMPTS):
         try:
             async with asyncio.timeout(WITNESS_TIMEOUT_SECONDS):
@@ -191,8 +215,8 @@ async def _call_witness(
                     # whose agreement is the only check there is.
                     temperature=0.0,
                     max_tokens=1024,
-                    history=list(transcript),
-                    attachments=[attachment],
+                    history=history,
+                    attachments=attachments,
                 )
             # Paid for on the user's behalf; the turn that asked prices it.
             from chat.turn import side_calls
@@ -252,6 +276,7 @@ async def _cross_check(attachment, answer: str, *, user_id: int) -> str | None:
 
 async def ask(
     attachment, question: str, *, session_id: str, user_id: int, turn_id: str = "",
+    page: int | None = None,
 ) -> str:
     """
     Put one question to the witness about `attachment` and return its answer.
@@ -259,6 +284,10 @@ async def ask(
     Always returns a string. Every failure path produces a sentence the main
     agent can act on, because the one thing it must not do is leave that agent
     with nothing and let it fill the gap by inference.
+
+    `page` (1-based, sprint follow-up 4) asks about one rendered PDF page:
+    the witness sees that page's picture instead of the file, so a chart or
+    vector-drawn page the text layer cannot describe can still be examined.
     """
     question = (question or "").strip()
     if not question:
@@ -275,6 +304,27 @@ async def ask(
     if witness is None:
         return VISION_UNAVAILABLE
 
+    pictures: list[bytes] | None = None
+    if page is not None:
+        name = (getattr(attachment, "filename", "") or "").lower()
+        if not name.endswith(".pdf"):
+            return ("Page numbers only apply to PDF attachments, and this one is "
+                    "not a PDF. Ask about the file itself instead.")
+        from inference.ocr import render_pdf_page
+
+        try:
+            data = await asyncio.to_thread(_attachment_bytes, attachment)
+        except OSError:
+            return (f"I could not examine page {page}: the file could not be read. "
+                    "Tell the user you cannot see it rather than guessing.")
+        jpeg = await sync_to_async(render_pdf_page)(data, page - 1)
+        if jpeg is None:
+            return (f"I could not examine page {page} of that PDF: it rendered "
+                    "blank, or there is no such page. Tell the user rather than "
+                    "guessing at its contents.")
+        pictures = [jpeg]
+        question = f"Page {page}: {question}"
+
     transcript = await _load_transcript(session_id, getattr(attachment, "id", None))
 
     answer: str | None = None
@@ -284,6 +334,7 @@ async def ask(
         answer, error = await _call_witness(
             provider=witness.provider, model=model, question=question,
             transcript=transcript, attachment=attachment, user_id=user_id,
+            pictures=pictures,
         )
         if answer is not None:
             used_model = model
@@ -300,7 +351,7 @@ async def ask(
         return VISION_UNAVAILABLE
 
     disagreement = False
-    if wants_verbatim(question):
+    if pictures is None and wants_verbatim(question):
         try:
             if parsed := await _cross_check(attachment, answer, user_id=user_id):
                 answer += DISAGREEMENT_NOTE.format(parsed=parsed[:400])

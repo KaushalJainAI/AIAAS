@@ -316,6 +316,11 @@ class ExecutionLog(models.Model):
     #: a zero that means "free" and a zero that means "unknown" must never
     #: render alike. See `llm/pricing.py`.
     cost_source = models.CharField(max_length=12, blank=True, default='')
+    #: Rupees of this run's non-token spend that the ledger write refused twice
+    #: (`logs/costs.py::record`). Parked here so the spend cap still sees it:
+    #: a failed write must never make spend look smaller than it was. Logged
+    #: at ERROR when it happens; nothing else reads it except `agents/spend.py`.
+    unrecorded_rupees = models.IntegerField(default=0, validators=[MinValueValidator(0)])
 
     supervision_level = models.CharField(
         max_length=20, blank=True, help_text='Level of supervision used for this run'
@@ -657,6 +662,8 @@ class CostEntry(models.Model):
 
     KIND_CHOICES = [
         ('image', 'Image generation'),
+        ('video', 'Video generation'),
+        ('audio', 'Audio generation'),
         ('sms', 'SMS'),
         ('whatsapp', 'WhatsApp'),
         ('browser', 'Browser minutes'),
@@ -697,6 +704,19 @@ class CostEntry(models.Model):
         max_length=100, blank=True, default='',
         help_text='Tool or provider that produced the charge, e.g. generate_image',
     )
+    #: The model the call ran on (`''` on rows written before this column).
+    model = models.CharField(max_length=200, blank=True, default='')
+    #: The same charge in dollars, as the provider reported it or as our
+    #: estimate. Null on rows written before this column, and when unknown.
+    amount_usd = models.DecimalField(
+        max_digits=12, decimal_places=6, null=True, blank=True,
+    )
+    #: The provider call did not produce its output. Its charge still counts
+    #: (an unpriced failure is estimated, never free), but a usage table shows
+    #: failed attempts apart from the outputs people kept. A failed row is
+    #: never in a run's rolled-up cost (the step returned none), so the
+    #: exclusion for rolled kinds does not apply to it (`agents/spend.py`).
+    failed = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

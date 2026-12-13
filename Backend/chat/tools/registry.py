@@ -30,7 +30,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterator, Literal
 #: (`workspaces/engine.py`); `sidecar` — the code sandbox must be the hardened
 #: sidecar (`sandbox/engine.py::sidecar_available`), which JavaScript and
 #: `run_command` need because nothing in-process could confine them.
-Requirement = Literal["memory", "vision", "spill", "files", "browser", "stt", "tts", "esign", "workspace", "agent_run", "sidecar"]
+Requirement = Literal["memory", "vision", "spill", "files", "browser", "stt", "tts", "esign", "workspace", "agent_run", "sidecar", "deferred"]
 
 #: What running this tool does to the world, which is what an autonomy level
 #: actually needs to know. `sensitive` answers "ask in chat"; this answers "how

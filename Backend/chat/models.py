@@ -93,6 +93,13 @@ class ChatSession(models.Model):
     #: history list can show the conversation as waiting on the person. Set by
     #: `pipeline.run_chat_turn` and cleared at the start of every turn.
     awaiting_approval = models.BooleanField(default=False)
+    #: When the person last pressed Stop in this chat (`chat/views.py::
+    #: stop_message_stream`). A send still waiting in the send window that was
+    #: queued before this, by the chat or by a worker it started, is cancelled
+    #: when its timer fires (`messaging/holds.py::_stop_reason`). Kept here, not
+    #: in the in-process run registry, because the registry entry is replaced by
+    #: the next turn on the same chat and is gone after a restart.
+    stopped_at = models.DateTimeField(null=True, blank=True)
     #: Display name of the worker the last turn delegated to, for the history
     #: list ("Researcher" under a conversation). Blank until a turn names one.
     last_agent = models.CharField(max_length=120, blank=True, default="")

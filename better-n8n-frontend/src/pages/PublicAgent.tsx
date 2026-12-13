@@ -205,7 +205,9 @@ export default function PublicAgent() {
             </li>
             <li className="flex items-start gap-2">
               <Coins className="w-3.5 h-3.5 mt-0.5 text-muted-foreground shrink-0" />
-              Spends at most ₹{config.spendCapRupees ?? 500} a month.
+              {config.spendCapRupees === null
+                ? 'No monthly spend cap.'
+                : `Spends at most ₹${config.spendCapRupees ?? 500} a month.`}
             </li>
             {config.schedule && (
               <li className="flex items-start gap-2">

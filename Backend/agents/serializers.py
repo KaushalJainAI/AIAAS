@@ -21,12 +21,13 @@ class HITLRequestSerializer(serializers.ModelSerializer):
     workflow_name = serializers.SerializerMethodField()
     detail = serializers.SerializerMethodField()
     question = serializers.SerializerMethodField()
+    args = serializers.SerializerMethodField()
 
     class Meta:
         model = HITLRequest
         fields = [
             'request_id', 'request_type', 'type', 'title', 'message', 'options',
-            'detail', 'question', 'node_id', 'execution_id', 'workflow_name',
+            'detail', 'question', 'args', 'node_id', 'execution_id', 'workflow_name',
             'timeout_seconds', 'created_at', 'status', 'response', 'responded_at'
         ]
         read_only_fields = ['request_id', 'created_at']
@@ -47,6 +48,16 @@ class HITLRequestSerializer(serializers.ModelSerializer):
         Inbox draws the same card as the chat. None on every other row."""
         question = (obj.context_data or {}).get('question')
         return question if isinstance(question, dict) and question else None
+
+    def get_args(self, obj):
+        """The paused call's arguments, on an approval row only: what the
+        Inbox's editor starts from (B3). Read from `context_data`, where the
+        pause already filed them; the edit itself is checked against the
+        checkpoint, never against this copy. None on every other row."""
+        if obj.request_type != 'approval':
+            return None
+        args = (obj.context_data or {}).get('args')
+        return args if isinstance(args, dict) and args else None
 
     def get_execution_id(self, obj):
         return str(obj.execution.execution_id) if obj.execution else None

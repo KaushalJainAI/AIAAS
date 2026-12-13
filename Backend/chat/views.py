@@ -16,12 +16,15 @@ import logging
 from uuid import UUID
 
 from adrf.decorators import api_view
+from asgiref.sync import async_to_sync
+from drf_spectacular.utils import extend_schema, inline_serializer
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_exempt
-from rest_framework import status, viewsets
+from rest_framework import serializers, status, viewsets
 from rest_framework.exceptions import APIException
 from rest_framework.decorators import (
+    action,
     api_view as sync_api_view,
     parser_classes,
     permission_classes,
@@ -48,7 +51,7 @@ from .models import ChatAttachment, ChatMessage, ChatSession
 from .turn.pipeline import (
     TurnError,
     TurnRequest,
-    _thread_id,
+    paused_thread_id,
     persist_interrupted_answer,
     run_chat_turn,
 )
@@ -171,41 +174,65 @@ class ChatSessionViewSet(viewsets.ModelViewSet):
         else:
             serializer.save(user=self.request.user, **extra)
 
+    @extend_schema(
+        responses={200: inline_serializer('ChatLiveRuns', {'live_runs': serializers.IntegerField()})},
+    )
+    @action(detail=True, methods=['get'], url_path='live')
+    def live(self, request, pk=None):
+        """How many things are running in this chat: the live turn and every run it started.
+
+        The delete confirm reads this to warn the person first, because deleting
+        the chat stops all of them (`perform_destroy`).
+        """
+        session = self.get_object()
+        return Response({'live_runs': live_run_count(session, request.user)})
+
     def perform_destroy(self, instance) -> None:
-        """Delete the session along with its RAG documents and vector index."""
+        """Stop what is running in the chat, then delete it with its RAG documents
+        and vector index. Deleting is the same as Stop plus removal (C10)."""
+        async_to_sync(stop_chat_work)(instance, self.request.user)
         attachments.purge_session(instance)
         instance.delete()
 
 
 # ── Sending messages ─────────────────────────────────────────────────────────
 
+def _checked_approval_requested(payload) -> bool:
+    """Whether the body asks for an approval that must be checked up front."""
+    return isinstance(payload, dict) and bool(
+        payload.get("match") or payload.get("edited_arguments") is not None)
+
+
 async def _apply_narrowed_approval(session, user, payload) -> str | None:
-    """Record a narrowed approval before the turn starts; return the refusal.
+    """Record a narrowed or edited approval before the turn starts; return the refusal.
 
     `run_chat_turn` approves through `approve_tool_call` but has no notion of
-    `match`, so a narrowed approval is written here first, by the same
-    function. The turn's own approve then finds the call already approved and
-    the session rule already in place: both writes are idempotent. Refused
-    here, the turn never starts and the card stays paused.
+    `match` or of an edit (B3), so such an approval is written here first, by
+    the same function. The turn's own approve then finds the call already
+    approved, the session rule and the edit already in place: both writes are
+    idempotent. Refused here, the turn never starts and the card stays paused.
 
     Memory-off sessions get a throwaway checkpoint id per request (see
-    `pipeline._thread_id`), so no paused call can be found under it and the
-    narrowing is refused. That is the safe answer.
+    `pipeline._thread_id`); the paused turn's own thread is resolved via
+    `pipeline.paused_thread_id` (C1), so a narrowed/edited approval finds
+    the call it is narrowing. A refusal now means genuinely no paused call.
     """
-    if not isinstance(payload, dict):
+    if not _checked_approval_requested(payload):
         return None
     match = payload.get("match")
+    edited = payload.get("edited_arguments")
     approval = (payload.get("approve_tool_call") or "").strip()
-    if not match or not approval:
+    if not approval:
         return None
     try:
         await approve_tool_call(
-            _thread_id(session), approval,
+            await paused_thread_id(session), approval,
             remember=bool(payload.get("remember_approval")),
             scope=str(payload.get("approval_scope") or "").strip().lower(),
             session_key=str(session.id),
             user_id=user.id,
-            match=match,
+            match=match or None,
+            arguments=edited,
         )
     except ApprovalRefused as exc:
         return str(exc)
@@ -256,16 +283,24 @@ async def send_message_stream(request, session_id: str):
         return unauthenticated()
 
     # A send while this session is already answering would interleave two
-    # transcripts. Attach to the turn in flight instead of starting a rival.
+    # transcripts. It used to attach to the turn in flight, which showed the
+    # send as accepted and then dropped its text, because the message was never
+    # stored (C9, including the window right after Stop while the partial answer
+    # is still being saved). Refuse it with the reason, so the composer keeps the
+    # text and the person can send again once the reply has ended. Following a
+    # turn that is already running is the attach endpoint's job.
     live = runs.get(session_id)
-    if live is not None and live.status == "running" and live.user_id == user.id:
-        return stream_response(live)
+    if live is not None and live.status == "running":
+        return JsonResponse({
+            "error": "This chat is still answering. Wait for the reply, or stop it, then send again.",
+            "code": "turn_in_progress",
+        }, status=409)
 
     payload = json_body(request)
 
-    # A narrowed approval is refused before the stream starts, so the client
-    # gets a plain 400 it can show on the card instead of a dead turn.
-    if isinstance(payload, dict) and payload.get("match"):
+    # A narrowed or edited approval is refused before the stream starts, so
+    # the client gets a plain 400 it can show on the card instead of a dead turn.
+    if _checked_approval_requested(payload):
         session = await get_session(session_id, user)
         refusal = await _apply_narrowed_approval(session, user, payload)
         if refusal is not None:
@@ -352,6 +387,82 @@ async def attach_message_stream(request, session_id: str):
     return stream_response(run, from_index if isinstance(from_index, int) else 0)
 
 
+async def _stop_turn_workers(session, user, run) -> None:
+    """Stop the detached runs the stopped turn started. Never raises."""
+    import time
+
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from chat.tools.tasks import stop_turn_runs
+
+    try:
+        since = None
+        message_id = runs.turn_user_message_id(run)
+        if message_id is not None:
+            since = await (ChatMessage.objects.filter(pk=message_id)
+                           .values_list("created_at", flat=True).afirst())
+        if since is None:
+            since = timezone.now() - timedelta(seconds=time.monotonic() - run.started_at)
+        await stop_turn_runs(user.id, str(session.id), since)
+    except Exception:  # noqa: BLE001 — the stop itself must still answer
+        logger.exception("[Stop] Could not stop the workers of %s", session.id)
+
+
+def live_run_count(session, user) -> int:
+    """The live turn (0 or 1) plus the runs this chat started that are still going."""
+    from agents.agent.runtime import LIVE_RUN_STATUSES
+    from logs.models import ExecutionLog
+
+    key = str(session.id)
+    turn = runs.get(key)
+    turn_live = 1 if turn is not None and turn.status == "running" and turn.user_id == user.id else 0
+    delegated = ExecutionLog.objects.filter(
+        user=user, chat_session=session, status__in=LIVE_RUN_STATUSES).count()
+    return turn_live + delegated
+
+
+async def stop_chat_work(session, user) -> None:
+    """Stop everything running in a chat and withdraw what it waits on (C10).
+
+    Used before the chat is deleted: the live turn is cancelled the way Stop
+    cancels it, every run the chat started is stopped through the same door,
+    every pending approval of those runs is withdrawn, and the checkpoints of
+    the chat's own turn are dropped. Never raises for one run: the delete must
+    still happen.
+    """
+    from agents.models import HITLRequest
+    from django.utils import timezone
+
+    from .turn.agent import forget_thread
+
+    key = str(session.id)
+    run = runs.get(key)
+    if run is not None and run.user_id == user.id and run.status == "running":
+        try:
+            if await runs.stop(key, user.id) is not None:
+                # Whoever is attached sees the turn close, as on Stop.
+                await run.emit(Event.DONE, ai_response=None, stopped=True)
+                runs.finish(run, "stopped")
+        except Exception:  # noqa: BLE001 — the delete must still happen
+            logger.exception("[Delete] Could not stop the live turn of %s", key)
+    try:
+        await _stop_delegated_runs(session, user)
+    except Exception:  # noqa: BLE001
+        logger.exception("[Delete] Could not stop the runs of %s", key)
+    await HITLRequest.objects.filter(
+        execution__chat_session=session, status="pending",
+    ).aupdate(status="cancelled", responded_at=timezone.now())
+    thread_ids = {key}
+    try:
+        thread_ids.add(await paused_thread_id(session))
+    except Exception:  # noqa: BLE001 — no stamped thread: the session id covers it
+        pass
+    for thread_id in thread_ids:
+        await forget_thread(thread_id)
+
+
 @csrf_exempt
 async def stop_message_stream(request, session_id: str):
     """
@@ -372,6 +483,21 @@ async def stop_message_stream(request, session_id: str):
     message = None
     try:
         session = await get_session(session_id, user)
+        # The stop is written on the chat before anything else, so a send this
+        # chat (or a worker it started) queued in the send window is cancelled
+        # when its timer fires. The run registry cannot carry it: the next turn
+        # on this chat replaces the entry, and a restart empties it.
+        from django.utils import timezone
+
+        await ChatSession.objects.filter(pk=session.pk).aupdate(stopped_at=timezone.now())
+        # Both stop implementations survive the merge, scoped one first:
+        # _stop_turn_workers cancels the runs this turn started (depth-ordered,
+        # C7); _stop_delegated_runs then sweeps every run still live on this
+        # chat through the Run view's door (sprint follow-up 2). Each filters
+        # to live statuses only, so the second pass finds nothing the first
+        # already stopped.
+        await _stop_turn_workers(session, user, run)
+        await _stop_delegated_runs(session, user)
         message = await persist_interrupted_answer(
             session, user, runs.partial_answer(run), runs.last_plan(run)
         )
@@ -391,6 +517,50 @@ async def stop_message_stream(request, session_id: str):
         pass
 
     return JsonResponse({"stopped": True, "ai_response": serialized})
+
+
+async def _stop_delegated_runs(session, user) -> None:
+    """Stop every run this chat delegated that is still going.
+
+    Through the same door the Run view's stop uses (`cancel_agent_run`, with
+    the detached-code-worker fallback `run_cancel` applies), never a second
+    way of closing a run. A run that refuses both — a delegated worker whose
+    parent is another run, still going elsewhere — is left to that parent or
+    to recovery, and is logged: stopping the chat must not fail because one
+    worker could not be reached. Never raises.
+    """
+    from agents.agent.runtime import CannotCancel, cancel_agent_run
+    from logs.models import ExecutionLog
+
+    logs = [log async for log in ExecutionLog.objects.filter(
+        user=user, chat_session=session,
+        status__in=('running', 'pending', 'paused'),
+    ).order_by('-started_at')]
+    for log in logs:
+        try:
+            await cancel_agent_run(log)
+            continue
+        except CannotCancel:
+            pass
+        except Exception:  # noqa: BLE001 — one worker must not strand the stop
+            logger.warning('[Stop] stopping delegated run %s failed', log.execution_id,
+                           exc_info=True)
+            continue
+        # Detached code workers run in their own spawned task, so stopping
+        # them alone is safe (the Run view's fallback, `stop_task`'s door);
+        # a paused worker's close is the same door's paused branch.
+        try:
+            from agents.agent import tasks as _code_tasks
+            from chat.tools.tasks import _cancel_detached
+
+            await _cancel_detached(log)
+            _code_tasks.finish_execution(
+                str(log.execution_id), status='cancelled', error='Chat stopped.')
+        except Exception:  # noqa: BLE001 — logged, never raised into the stop
+            logger.warning(
+                '[Stop] delegated run %s could not be stopped from the chat; '
+                'it will end on its own or be closed by recovery',
+                log.execution_id, exc_info=True)
 
 
 @csrf_exempt
@@ -659,7 +829,12 @@ def upload_file(request, session_id: str):
     file_type = attachments.classify_file(upload.name)
     data = upload.read()
     upload.seek(0)
-    text, text_complete = attachments.extract_text_checked(data, file_type)
+    # A scanned PDF's pages are read from their pictures here (`inference/ocr.py`),
+    # bounded by its page, token and time caps, so the upload returns with text
+    # the turn's injection checks can read. A page left unread keeps the
+    # attachment `scan_incomplete`, and a turn sending it raw starts tainted.
+    text, text_complete = attachments.extract_text_checked(
+        data, file_type, user_id=request.user.id)
 
     # Every upload gets a Document row: the file library is the single source
     # of truth for bytes + extracted text, and the attachment points at it —

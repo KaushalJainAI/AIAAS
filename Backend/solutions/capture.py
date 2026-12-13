@@ -271,7 +271,14 @@ async def capture_answer(answer_id: int, *, trigger: str) -> dict:
         found = await search(user.id, org_id, question[:2000], limit=3, record_use=False)
         transcript = await sync_to_async(_transcript)(window)
 
-        data, tokens, model_label = await _extract(user.id, transcript, found['results'])
+        from llm.access import LLMQuotaExhausted
+
+        try:
+            data, tokens, model_label = await _extract(user.id, transcript, found['results'])
+        except LLMQuotaExhausted:
+            # The account's platform spend is used up for today: capture is a
+            # convenience, so it is skipped, as the capture cap skips it.
+            return {'outcome': 'budget'}
         if tokens:
             from chat.models import ChatSession
 

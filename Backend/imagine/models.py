@@ -11,6 +11,10 @@ class Generation(models.Model):
     STATUS_CHOICES = [
         ('pending', 'Pending'),
         ('processing', 'Processing'),
+        #: A video the provider is still rendering after the fast polling
+        #: budget. Not a failure: the provider bills it and keeps it, so the
+        #: sweep keeps collecting it until it finishes or the hard limit passes.
+        ('rendering', 'Still rendering'),
         ('completed', 'Completed'),
         ('failed', 'Failed'),
     ]
@@ -78,7 +82,10 @@ class Generation(models.Model):
     polling_url = models.URLField(max_length=1000, blank=True, null=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     error_message = models.TextField(blank=True, null=True)
-    
+    #: When a video that is `rendering` (or pending past its fast budget) is
+    #: next due for a poll. Null = due on the next sweep.
+    next_poll_at = models.DateTimeField(blank=True, null=True)
+
     # Metadata for dynamic options
     metadata = models.JSONField(default=dict, blank=True)
     

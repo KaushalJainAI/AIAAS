@@ -3,7 +3,9 @@ Read a scanned document the way a person would: as text, as rows, or as fields.
 
 Upload extraction already reads born-digital files; this is for the rest —
 scanned PDFs and photos of bills, forms and letters. A PDF is re-read page by
-page from the stored bytes (never the whole file at once); an image with no
+page from the stored bytes (never the whole file at once); a scanned page has
+no text layer, so its text is the one read from its picture when the file was
+stored (`inference/ocr.py`, kept as `content_text`); an image with no
 extracted text is not guessed at — `ask_vision` holds the pixels, so the tool
 says so. `fields` runs the extraction engine against a saved schema, and
 low-confidence values wait on the Extraction page where they belong.
@@ -90,12 +92,19 @@ def _ocr_sync(user_id: int, scope, path: str, mode: str, pages: int,
                     'on the Extraction page.'
                 )}
 
+    texts = []
+    stored = (doc.content_text or '').strip()
     if doc.file_type == 'pdf' and doc.file:
         texts = _read_pdf_pages(doc, min(max(pages, 1), OCR_MAX_PAGES))
-        if not any(t.strip() for t in texts):
+        if not any(t.strip() for t in texts) and not stored:
             raise ValueError(
-                'The pages came back empty — this scan has no text layer. '
-                'Use `ask_vision` on the page images instead of guessing.')
+                'The pages came back empty: this scan has no text layer, and its '
+                'page pictures could not be read. Tell the user rather than guessing.')
+    # A page with no text layer was read from its picture when the file was
+    # stored (`inference/ocr.py`), and that text is `content_text`. So a PDF with
+    # an empty page reads the stored text below; one with text on every page is
+    # re-read page by page, as it always was.
+    if texts and (all(t.strip() for t in texts) or not stored):
         capped, stopped = [], False
         for i, text in enumerate(texts):
             if len(text) > page_chars:
@@ -115,7 +124,9 @@ def _ocr_sync(user_id: int, scope, path: str, mode: str, pages: int,
     body = doc.content_text or ''
     if body.strip():
         if mode == 'table':
-            rows = [[c.strip() for c in line.split(',')] for line in body.splitlines()
+            # A page read from its picture writes a table row as cells joined by " | ".
+            sep = '|' if doc.file_type == 'pdf' else ','
+            rows = [[c.strip() for c in line.split(sep)] for line in body.splitlines()
                     if line.strip()]
             return {'path': path, 'rows': rows[:max_rows], 'truncated': len(rows) > max_rows}
         return {'path': path, 'text': body[:TOOL_OUTPUT_CHAR_LIMIT],

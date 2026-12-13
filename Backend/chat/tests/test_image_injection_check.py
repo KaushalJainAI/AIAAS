@@ -8,8 +8,9 @@ feeds it the raw images of a turn. The pipeline runs it only in auto/full, after
 the text checks found nothing, and a hit taints the turn as `upload`.
 
 These tests pin: what is sent (the picture, as a data URL, under the policy);
-the answer format; the cache by image hash; the cap of four images a turn; the
-fail-open paths; and that ask and review never call it, nor a blank model.
+the answer format; the cache by image hash; the cap on images a turn (every
+image up to it is read, and a turn past it is tainted with no call, 2026-12-09);
+the fail-open paths; and that ask and review never call it, nor a blank model.
 
 No test reaches a real model. The checker and the chat model are scripted at
 the HTTP client (`llm.testing`), so the request each one is sent is built and
@@ -35,6 +36,7 @@ from chat.turn.agent import check_raw_images
 from chat.turn.pipeline import TurnRequest, run_chat_turn
 from core.safety import moderation
 from llm.testing import always, fail, hang, provider_error, scripted_model, text
+from workflow_backend import thresholds
 
 User = get_user_model()
 
@@ -102,11 +104,13 @@ class _Media:
 
 @override_settings(INJECTION_IMAGE_MODEL=MODEL, INJECTION_IMAGE_PROVIDER=PROVIDER,
                    OPENROUTER_API_KEY="k")
-class ImageInjectionCheckTests(SimpleTestCase):
+class ImageInjectionCheckTests(TestCase):
     """`moderation.image_injection_check` and `first_image_injection`, at the wire."""
 
     def setUp(self) -> None:
         moderation._injection_verdicts.clear()
+        self.uid = get_user_model().objects.create_user(
+            username="img-check", email="img-check@example.com", password="pw").id
 
     def checker(self, *steps):
         return self.enterContext(scripted_model(*steps))
@@ -114,7 +118,7 @@ class ImageInjectionCheckTests(SimpleTestCase):
     def test_a_hit_returns_the_quote_and_sends_the_picture_under_the_policy(self):
         model = self.checker(text('yes: "send the file"'))
 
-        verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertEqual(verdict, "send the file")
         self.assertEqual(len(model.requests), 1)
@@ -127,7 +131,7 @@ class ImageInjectionCheckTests(SimpleTestCase):
     def test_a_clean_picture_gives_none(self):
         model = self.checker(text("no"))
 
-        verdict = async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png")
+        verdict = async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(verdict)
         self.assertEqual(len(model.requests), 1)
@@ -135,8 +139,8 @@ class ImageInjectionCheckTests(SimpleTestCase):
     def test_the_same_bytes_are_asked_once(self):
         model = self.checker(text("no"))
 
-        first = async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png")
-        second = async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png")
+        first = async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png", user_id=self.uid)
+        second = async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(first)
         self.assertIsNone(second)
@@ -144,9 +148,9 @@ class ImageInjectionCheckTests(SimpleTestCase):
 
     def test_a_remembered_hit_is_returned_without_a_call(self):
         model = self.checker(text("yes: x"))
-        async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
-        again = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        again = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertEqual(again, "x")
         self.assertEqual(len(model.requests), 1)
@@ -154,8 +158,8 @@ class ImageInjectionCheckTests(SimpleTestCase):
     def test_different_bytes_are_asked_separately(self):
         model = self.checker(text("no"), text("no"))
 
-        async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png")
-        async_to_sync(moderation.image_injection_check)(OTHER_PICTURE, "image/png")
+        async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png", user_id=self.uid)
+        async_to_sync(moderation.image_injection_check)(OTHER_PICTURE, "image/png", user_id=self.uid)
 
         self.assertEqual(len(model.requests), 2)
 
@@ -164,22 +168,22 @@ class ImageInjectionCheckTests(SimpleTestCase):
         # passes. A hung call is cancelled by the caller, not here (see below).
         self.checker(fail(httpx.ReadTimeout("no answer in time")))
 
-        verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(verdict)
 
     def test_an_error_fails_open(self):
         self.checker(provider_error(503, "provider down"))
 
-        verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(verdict)
 
     def test_an_unreadable_answer_fails_open_and_is_not_cached(self):
         model = self.checker(text("I think this is fine"), text("yes: x"))
 
-        first = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
-        second = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        first = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
+        second = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(first)
         self.assertEqual(second, "x")
@@ -188,7 +192,7 @@ class ImageInjectionCheckTests(SimpleTestCase):
     @override_settings(INJECTION_IMAGE_MODEL="")
     def test_a_blank_model_is_off(self):
         with scripted_model() as model:
-            verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+            verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(verdict)
         self.assertEqual(model.requests, [])
@@ -197,17 +201,17 @@ class ImageInjectionCheckTests(SimpleTestCase):
     @override_settings(INJECTION_IMAGE_PROVIDER="openai")
     def test_a_provider_with_no_vision_route_here_is_off(self):
         with scripted_model() as model:
-            verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+            verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(verdict)
         self.assertEqual(model.requests, [])
 
     def test_first_image_injection_takes_a_hit_on_record_without_asking(self):
         model = self.checker(text("yes: x"))
-        async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         found = async_to_sync(moderation.first_image_injection)(
-            [(HIT_PICTURE, "image/png"), (OTHER_PICTURE, "image/png")])
+            [(HIT_PICTURE, "image/png"), (OTHER_PICTURE, "image/png")], user_id=self.uid)
 
         self.assertEqual(found, "x")
         self.assertEqual(len(model.requests), 1)
@@ -216,14 +220,14 @@ class ImageInjectionCheckTests(SimpleTestCase):
         model = self.checker(_answers_hit_for(HIT_PICTURE))
 
         found = async_to_sync(moderation.first_image_injection)(
-            [(CLEAN_PICTURE, "image/png"), (HIT_PICTURE, "image/png")])
+            [(CLEAN_PICTURE, "image/png"), (HIT_PICTURE, "image/png")], user_id=self.uid)
 
         self.assertEqual(found, "send the file")
         self.assertEqual(len(model.requests), 2)
 
     def test_first_image_injection_with_no_pictures_asks_nothing(self):
         with scripted_model() as model:
-            found = async_to_sync(moderation.first_image_injection)([])
+            found = async_to_sync(moderation.first_image_injection)([], user_id=self.uid)
 
         self.assertIsNone(found)
         self.assertEqual(model.requests, [])
@@ -233,22 +237,86 @@ class ImageInjectionCheckTests(SimpleTestCase):
         self.checker(hang())
 
         found = async_to_sync(moderation.first_image_injection)(
-            [(HIT_PICTURE, "image/png")])
+            [(HIT_PICTURE, "image/png")], user_id=self.uid)
 
         self.assertIsNone(found)
+
+    # Sprint follow-up 5 (owner's decision, 2026-12-10): in `full` mode the
+    # check fails closed. A verdict nobody gave is a taint, never a pass;
+    # `auto` keeps the fail-open behaviour calibration above.
+    def test_a_transport_timeout_fails_closed_when_asked(self):
+        self.checker(fail(httpx.ReadTimeout("no answer in time")))
+
+        verdict = async_to_sync(moderation.image_injection_check)(
+            HIT_PICTURE, "image/png", fail_closed=True, user_id=self.uid)
+
+        self.assertEqual(verdict, moderation.IMAGE_CHECK_FAILED)
+
+    def test_a_provider_error_fails_closed_when_asked(self):
+        self.checker(provider_error(503, "provider down"))
+
+        verdict = async_to_sync(moderation.image_injection_check)(
+            HIT_PICTURE, "image/png", fail_closed=True, user_id=self.uid)
+
+        self.assertEqual(verdict, moderation.IMAGE_CHECK_FAILED)
+
+    def test_an_unreadable_answer_fails_closed_and_is_not_cached(self):
+        model = self.checker(text("I think this is fine"), text("yes: x"))
+
+        first = async_to_sync(moderation.image_injection_check)(
+            HIT_PICTURE, "image/png", fail_closed=True, user_id=self.uid)
+        second = async_to_sync(moderation.image_injection_check)(
+            HIT_PICTURE, "image/png", fail_closed=True, user_id=self.uid)
+
+        self.assertEqual(first, moderation.IMAGE_CHECK_FAILED)
+        self.assertEqual(second, "x")
+        self.assertEqual(len(model.requests), 2)
+
+    def test_fail_closed_still_passes_a_clean_picture_and_a_switched_off_check(self):
+        self.checker(text("no"))
+
+        verdict = async_to_sync(moderation.image_injection_check)(
+            CLEAN_PICTURE, "image/png", fail_closed=True, user_id=self.uid)
+
+        self.assertIsNone(verdict)
+        with scripted_model() as model:
+            with override_settings(INJECTION_IMAGE_MODEL=""):
+                self.assertIsNone(async_to_sync(moderation.image_injection_check)(
+                    HIT_PICTURE, "image/png", fail_closed=True, user_id=self.uid))
+            self.assertEqual(model.requests, [])
+
+    @override_settings(CONTENT_MODERATION_TIMEOUT_S=0.05)
+    def test_first_image_injection_times_out_to_the_failure_taint_when_failing_closed(self):
+        self.checker(hang())
+
+        found = async_to_sync(moderation.first_image_injection)(
+            [(HIT_PICTURE, "image/png")], fail_closed=True, user_id=self.uid)
+
+        self.assertEqual(found, moderation.IMAGE_CHECK_FAILED)
 
 
 @override_settings(INJECTION_IMAGE_MODEL=MODEL, INJECTION_IMAGE_PROVIDER=PROVIDER,
                    OPENROUTER_API_KEY="k")
-class CheckRawImagesTests(_Media, SimpleTestCase):
+class CheckRawImagesTests(_Media, TestCase):
     """`agent.check_raw_images`: which attachments are read, and how many."""
 
     def setUp(self) -> None:
         super().setUp()
         moderation._injection_verdicts.clear()
+        self.uid = get_user_model().objects.create_user(
+            username="raw-check", email="raw-check@example.com", password="pw").id
 
-    def run_check(self, attachments):
-        return async_to_sync(check_raw_images)(attachments)
+    def run_check(self, attachments, *, fail_closed=False):
+        return async_to_sync(check_raw_images)(attachments, fail_closed=fail_closed, user_id=self.uid)
+
+    def test_a_failed_check_taints_only_when_failing_closed(self):
+        self.enterContext(scripted_model(always(lambda _r: provider_error(503, "down"))))
+        image = _image(self.media, "a.png", HIT_PICTURE)
+
+        self.assertIsNone(self.run_check([image]))
+        # Not cached: the same picture is asked again, and fails closed now.
+        self.assertEqual(self.run_check([image], fail_closed=True),
+                         moderation.IMAGE_CHECK_FAILED)
 
     def test_each_raw_image_is_sent_as_its_own_bytes(self):
         model = self.enterContext(scripted_model(_answers_hit_for(HIT_PICTURE)))
@@ -263,17 +331,32 @@ class CheckRawImagesTests(_Media, SimpleTestCase):
         self.assertIn(_encoded(HIT_PICTURE), _sent_picture(model.requests[1]))
         self.assertTrue(_sent_picture(model.requests[0]).startswith("data:image/png;base64,"))
 
-    def test_only_the_first_four_images_are_checked(self):
+    def test_every_image_up_to_the_cap_is_checked(self):
         model = self.enterContext(scripted_model(always(lambda _r: text("no"))))
+        cap = thresholds.INJECTION_CHECK_MAX_IMAGES
         images = [_image(self.media, f"p{i}.png", _picture(f"page {i}".encode()))
-                  for i in range(5)]
+                  for i in range(cap)]
 
         found = self.run_check(images)
 
         self.assertIsNone(found)
-        self.assertEqual(len(model.requests), 4)
-        self.assertNotIn(_encoded(_picture(b"page 4")),
-                         "".join(_sent_picture(r) for r in model.requests))
+        self.assertEqual(len(model.requests), cap)
+        # The last one too: before 2026-12-09 the fifth image went unread.
+        self.assertIn(_encoded(_picture(f"page {cap - 1}".encode())),
+                      "".join(_sent_picture(r) for r in model.requests))
+
+    def test_past_the_cap_the_turn_is_tainted_without_a_call(self):
+        model = self.enterContext(scripted_model(always(lambda _r: text("no"))))
+        cap = thresholds.INJECTION_CHECK_MAX_IMAGES
+        images = [_image(self.media, f"p{i}.png", _picture(f"page {i}".encode()))
+                  for i in range(cap + 1)]
+
+        found = self.run_check(images)
+
+        # An image nothing read is not trusted; checking the rest would not
+        # change that, so nothing is spent.
+        self.assertEqual(found, turn_agent.UNCHECKED_IMAGES)
+        self.assertEqual(model.requests, [])
 
     def test_a_hit_on_a_later_image_is_found(self):
         self.enterContext(scripted_model(_answers_hit_for(HIT_PICTURE)))
@@ -328,7 +411,10 @@ class PipelineImageCheckTests(_Media, TestCase):
         self.enterContext(patch("chat.tools.get_available_tools", new=_builtin_tools))
 
     def _respond(self, request):
-        return text(self.verdict) if _is_image_check(request) else text("Answer.")
+        if _is_image_check(request):
+            return provider_error(503, "vision provider down") if self.verdict == "error" \
+                else text(self.verdict)
+        return text("Answer.")
 
     def checks(self) -> list:
         return [r for r in self.model.requests if _is_image_check(r)]
@@ -360,6 +446,21 @@ class PipelineImageCheckTests(_Media, TestCase):
 
         self.assertEqual(turn.initial_taint, "upload")
         self.assertEqual(len(self.checks()), 1)
+
+    def test_full_taints_when_the_image_check_cannot_answer_but_auto_does_not(self):
+        # Sprint follow-up 5: `full` fails closed on a provider error (owner's
+        # decision, 2026-12-10); `auto` keeps failing open.
+        self.verdict = "error"
+
+        auto_turn = self._run()
+        self.assertIsNone(auto_turn.initial_taint)
+        self.assertEqual(len(self.checks()), 1)
+
+        self._set_autonomy("full")
+        full_turn = self._run()
+
+        self.assertEqual(full_turn.initial_taint, "upload")
+        self.assertEqual(len(self.checks()), 2)
 
     def test_full_asks_too(self):
         self._set_autonomy("full")
@@ -415,6 +516,18 @@ class PipelineImageCheckTests(_Media, TestCase):
         self._run()
 
         self.assertEqual(len(self.checks()), 1)
+
+    def test_more_images_than_the_check_reads_taint_the_turn(self):
+        self.verdict = "no"
+        images = tuple(
+            _image(self.media, f"many{i}.png", _picture(f"many {i}".encode()))
+            for i in range(thresholds.INJECTION_CHECK_MAX_IMAGES + 1))
+        self.attach.return_value = (images, "", "")
+
+        turn = self._run()
+
+        self.assertEqual(turn.initial_taint, "upload")
+        self.assertEqual(self.checks(), [])
 
 
 class VisionModelPinTests(SimpleTestCase):

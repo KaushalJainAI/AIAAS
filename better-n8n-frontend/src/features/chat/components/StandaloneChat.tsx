@@ -13,6 +13,7 @@ import {
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { clearChatDraft, useChatDraft } from '@/hooks/useChatDraft';
 import ThinkingTimer from './ThinkingTimer';
+import LiveTurnCost from './LiveTurnCost';
 import {
   Loader2,
   X,
@@ -64,7 +65,7 @@ import type { ChatSessionSummary } from '@/api/chat';
 import orgsService from '@/api/orgs';
 
 import { useAIModels } from '@/hooks/useAIModels';
-import { useChatStream, type StreamEvent } from '../hooks/useChatStream';
+import { pendingFromMetadata, useChatStream, type StreamEvent } from '../hooks/useChatStream';
 import { usePlanStream } from '@/hooks/usePlanStream';
 import { planProgress } from '@/lib/planStream';
 import { useMessagePanels } from '../hooks/useMessagePanels';
@@ -99,6 +100,7 @@ import { appendTranscript } from '@/lib/voice';
 import { useVoiceInput, voiceInputSupported } from '@/hooks/useVoiceInput';
 import { VoiceInputButton } from './VoiceInputButton';
 import { isChatMode, nextChatMode, toChatMode, type ChatMode } from '../lib/chatMode';
+import { clearOnAccepted } from '../lib/cardAnswer';
 import CommandPalette from './CommandPalette';
 import CommandCard from './CommandCard';
 import { useCommands } from '../hooks/useCommands';
@@ -377,6 +379,7 @@ export default function StandaloneChat() {
     clearStatus: clearStreamStatus,
     clearPendingToolCall,
     clearPendingQuestion,
+    restorePending,
     dismissBlockedAttachments,
   } = useChatStream();
 
@@ -516,6 +519,14 @@ export default function StandaloneChat() {
     // not play the entrance animation, which on open read as the page moving.
     setRestoredIds(new Set(session.messages.map(m => m.id)));
     setMessages(session.messages as unknown as ChatMessage[]);
+    // C3: a reload used to drop the approval/question card, leaving only
+    // "Waiting for your answer." Rebuild it from the paused message.
+    {
+      const paused = [...session.messages].reverse().find(
+        (m) => m.role === 'assistant' && (m.metadata as Record<string, unknown> | undefined)?.awaiting_approval);
+      restorePending(pendingFromMetadata(
+        paused?.metadata as Record<string, unknown> | undefined));
+    }
     setConversationId(session.id);
     setCurrentSession(session);
     adoptSessionModel(session.llm_provider, session.llm_model);
@@ -870,10 +881,16 @@ export default function StandaloneChat() {
 
   /** The conversation the person is being asked to delete, or null. */
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  /** How many tasks are running in it: deleting the chat stops them (C10). */
+  const [pendingDeleteLive, setPendingDeleteLive] = useState(0);
 
   const handleDeleteConversation = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     setPendingDeleteId(id);
+    setPendingDeleteLive(0);
+    chatService.liveRuns(id)
+      .then(setPendingDeleteLive)
+      .catch(() => setPendingDeleteLive(0));
   };
 
   const deleteConversation = async (id: string) => {
@@ -1080,17 +1097,20 @@ export default function StandaloneChat() {
      * refuses anything that is not a subset of the paused call's arguments.
      */
     match?: Record<string, unknown>,
+    /** The person's edit of the request (B3); approved once. */
+    edited?: Record<string, unknown>,
   ) => {
     if (!conversationId || !pendingToolCall) return;
 
     dismissNudges();
-    clearPendingToolCall();
     setIsLoading(true);
 
     // Same background-run treatment as a normal send: approving a tool starts
-    // another streamed turn, and it must survive leaving the page too.
+    // another streamed turn, and it must survive leaving the page too. The card
+    // stays up until the server has taken the approval, so a failed send keeps it.
     startChatRun(
       conversationId,
+      clearOnAccepted(
       (onEvent, signal) =>
         chatService.sendMessageStream(
           conversationId,
@@ -1107,8 +1127,11 @@ export default function StandaloneChat() {
           {
             approvalScope: scope,
             approvalMatch: scope === 'session' ? match : undefined,
+            editedArguments: edited,
           },
         ),
+        clearPendingToolCall,
+      ),
       { intent: activeIntent },
     );
   };
@@ -1130,11 +1153,11 @@ export default function StandaloneChat() {
     dismissNudges();
     if (!conversationId || !pendingToolCall) return;
 
-    clearPendingToolCall();
     setIsLoading(true);
 
     startChatRun(
       conversationId,
+      clearOnAccepted(
       (onEvent, signal) =>
         chatService.sendMessageStream(
           conversationId,
@@ -1150,6 +1173,8 @@ export default function StandaloneChat() {
           effortToSend,
           { rejectToolCall: callId },
         ),
+        clearPendingToolCall,
+      ),
       { intent: activeIntent },
     );
   };
@@ -1164,16 +1189,18 @@ export default function StandaloneChat() {
     dismissNudges();
     const callId = pendingQuestion?.call_id;
     if (!conversationId || !callId) return;
-    clearPendingQuestion();
     setIsLoading(true);
     startChatRun(
       conversationId,
-      (onEvent, signal) =>
-        chatService.sendMessageStream(
-          conversationId, 'Answer', activeIntent, onEvent, undefined, signal,
-          llmProvider, llmModel, undefined, undefined, effortToSend,
-          { answerToolCall: callId, answer },
-        ),
+      clearOnAccepted(
+        (onEvent, signal) =>
+          chatService.sendMessageStream(
+            conversationId, 'Answer', activeIntent, onEvent, undefined, signal,
+            llmProvider, llmModel, undefined, undefined, effortToSend,
+            { answerToolCall: callId, answer },
+          ),
+        clearPendingQuestion,
+      ),
       { intent: activeIntent },
     );
   };
@@ -1183,16 +1210,18 @@ export default function StandaloneChat() {
     dismissNudges();
     const callId = pendingQuestion?.call_id;
     if (!conversationId || !callId) return;
-    clearPendingQuestion();
     setIsLoading(true);
     startChatRun(
       conversationId,
-      (onEvent, signal) =>
-        chatService.sendMessageStream(
-          conversationId, 'Skip', activeIntent, onEvent, undefined, signal,
-          llmProvider, llmModel, undefined, undefined, effortToSend,
-          { rejectToolCall: callId, rejectReason: 'skipped' },
-        ),
+      clearOnAccepted(
+        (onEvent, signal) =>
+          chatService.sendMessageStream(
+            conversationId, 'Skip', activeIntent, onEvent, undefined, signal,
+            llmProvider, llmModel, undefined, undefined, effortToSend,
+            { rejectToolCall: callId, rejectReason: 'skipped' },
+          ),
+        clearPendingQuestion,
+      ),
       { intent: activeIntent },
     );
   };
@@ -2138,7 +2167,9 @@ export default function StandaloneChat() {
       {pendingDeleteId && (
         <ConfirmDialog
           title="Delete conversation"
-          body="Are you sure you want to delete this conversation?"
+          body={pendingDeleteLive > 0
+            ? `This chat has ${pendingDeleteLive} ${pendingDeleteLive === 1 ? 'task' : 'tasks'} running. Deleting it will stop ${pendingDeleteLive === 1 ? 'it' : 'them'}.`
+            : 'Are you sure you want to delete this conversation?'}
           confirmLabel="Delete"
           onCancel={() => setPendingDeleteId(null)}
           onConfirm={() => {
@@ -2320,6 +2351,7 @@ export default function StandaloneChat() {
                             <span key={statusMessage} className="inline-block text-[15px] font-semibold text-foreground/80 animate-fade-in">{statusMessage}</span>
                           </span>
                           <ThinkingTimer active={isLoading} />
+                          <LiveTurnCost usage={live.turnUsage} />
                         </div>
                         {live.thinking && (
                           <button

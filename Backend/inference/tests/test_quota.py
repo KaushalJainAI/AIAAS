@@ -49,6 +49,8 @@ class QuotaTestCase(TestCase):
         self._override = override_settings(MEDIA_ROOT=self._media)
         self._override.enable()
         self.user = User.objects.create_user('owner', 'owner@example.com', 'pw')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=self.user, defaults={'email_verified': True})  # U5 gate
         self.client = APIClient()
         self.client.force_authenticate(self.user)
         # No test here is about indexing; a real job would embed in a thread.

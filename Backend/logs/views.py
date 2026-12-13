@@ -24,6 +24,8 @@ from .serializers import (
     ChangeRevertSerializer,
     ExecutionListFilterSerializer,
     RevisionListFilterSerializer,
+    UsageFilterSerializer,
+    UsageSummarySerializer,
 )
 
 
@@ -107,6 +109,19 @@ def spend_summary(request):
     except Exception:  # noqa: BLE001 — a cache failure computes live rather than failing
         pass
     return Response(payload)
+
+
+@extend_schema(responses={200: UsageSummarySerializer})
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def usage(request):
+    """Model usage and spend, by model and by day (`/api/logs/usage/?days=30`).
+
+    Read live, not cached: the table is what a person checks after a run, and
+    the per-model rows are capped in the query (`queries.USAGE_MODEL_ROWS`).
+    """
+    params = _validated(UsageFilterSerializer, request)
+    return Response(queries.usage_summary(request.user, days=params['days']))
 
 
 # ======================== Execution history ========================

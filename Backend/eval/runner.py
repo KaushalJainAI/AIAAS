@@ -46,6 +46,52 @@ class _SweepCeilingReached(RuntimeError):
     """The suite's `max_cost_rupees` was reached. Skips the rest, fails the run."""
 
 
+class SweepSpendGuard:
+    """The sweep's ceiling, checked before every model call of a case as well as
+    before the case starts (E3). A case that crosses the ceiling mid-run stops
+    there, and the refusal fails the sweep, the same way the start check does.
+
+    Spend is what the sweep has closed (`_run_spend_rupees`) plus what its
+    in-flight cases have spent so far. The in-flight part is every eval run
+    of this user that started since this sweep did, so the sum is a little
+    generous when two sweeps overlap. Being generous is the safe direction for
+    a ceiling. Not pausable: an eval has nobody to ask.
+    """
+
+    pausable = False
+
+    def __init__(self, run, ceiling: int) -> None:
+        self.run = run
+        self.ceiling = int(ceiling)
+
+    async def check(self):
+        from agents.spend import SpendCapHit
+
+        closed = await _run_spend_rupees(self.run)
+        live = await sync_to_async(self._live_rupees)()
+        spent = closed + live
+        if spent < self.ceiling:
+            return None
+        return SpendCapHit(
+            spent=spent, cap=self.ceiling, suggested=self.ceiling,
+            ask='',
+            stop=(f'This eval sweep reached its ₹{self.ceiling} cost ceiling '
+                  f'(₹{spent} spent) and stopped the case.'),
+        )
+
+    def _live_rupees(self) -> int:
+        from agents.spend import run_rupees
+        from logs.models import ExecutionLog
+
+        started = self.run.started_at or self.run.created_at
+        in_flight = ExecutionLog.objects.filter(
+            user_id=self.run.user_id, caller='eval',
+            status__in=('running', 'pending', 'paused'),
+            created_at__gte=started,
+        ).values_list('pk', flat=True)
+        return sum(run_rupees(pk) for pk in in_flight)
+
+
 def _goal_for(case, workspace_path: str = '') -> str:
     """The prompt one case hands the agent.
 
@@ -263,7 +309,7 @@ def _finish(run, *, status: str | None = None, error: str = '', tokens: int = 0)
                             'completed_at', 'duration_ms', 'updated_at'])
     # `recompute` owns status for a sweep that got through its cases; it leaves
     # 'failed' and 'cancelled' alone, so calling it here is safe for both.
-    supervision.recompute(run)
+    supervision.recompute(run, sweep_done=True)
     return run
 
 
@@ -301,14 +347,23 @@ async def _run_case(run, suite, case, agent, user, sem, abort: asyncio.Event,
                 )
                 raise _SweepCeilingReached(f'sweep cost ceiling reached (₹{spent} of ₹{ceiling})')
 
+        # The same ceiling, checked again before every model call of this case.
+        guard = SweepSpendGuard(run, ceiling) if ceiling is not None else None
+
         started = time.monotonic()
         spec = workspace.spec_for(case)
         # An accepted world means this attempt runs inside it: confined
-        # scopes, simulated dispatch, fresh fixtures. No world means the run
-        # behaves exactly as today.
+        # scopes, simulated dispatch, fresh fixtures. No world still runs
+        # in the agent's own scope (E1), but under a withhold-only
+        # environment: tools that reach real accounts/services are never
+        # offered, so a hand-added or imported case cannot really send,
+        # publish, spend or sign (MCP is withheld wholesale by the
+        # toolbox whenever an environment is present).
         from . import environment as envmod
         env = (await sync_to_async(envmod.for_attempt)(user, agent, suite, case, world)
                if world is not None else None)
+        withhold_env = (envmod.withholding_only(user, agent, suite)
+                        if env is None else None)
         try:
             # Reset inside the semaphore and the try: a fixture that fails to
             # write is this case's error, and two attempts at the same case
@@ -319,6 +374,7 @@ async def _run_case(run, suite, case, agent, user, sem, abort: asyncio.Event,
                     agent, _goal_for(case, workspace_path), user=user,
                     trigger_type='api', caller='eval',
                     gated_calls=getattr(suite, 'gated_calls', 'run') or 'run',
+                    environment=withhold_env, spend_guard=guard,
                 )
             else:
                 workspace_path = await sync_to_async(env.prepare)(
@@ -327,7 +383,7 @@ async def _run_case(run, suite, case, agent, user, sem, abort: asyncio.Event,
                     agent, _goal_for(case, workspace_path), user=user,
                     trigger_type='api', caller='eval',
                     gated_calls=getattr(suite, 'gated_calls', 'run') or 'run',
-                    environment=env,
+                    environment=env, spend_guard=guard,
                 )
         except (AgentRunRefused, LLMUserActionable) as exc:
             # Every remaining case would fail the same way. Stop the sweep
@@ -607,7 +663,7 @@ async def start_suite_run(suite, agent, user, *, notes: str = '') -> str:
             f'"{suite.name}" has no active cases. Add one before running it.{hint}'
         )
 
-    await check_guardrails(agent, user)
+    await check_guardrails(agent, user, caller='eval')
     provider, model = await resolve_agent_model(agent, user)
     await llm.preflight(
         provider=provider,

@@ -30,6 +30,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable
 
+from asgiref.sync import sync_to_async
+
 from workflow_backend.background import spawn
 
 from . import steering
@@ -319,6 +321,86 @@ def partial_answer(run: ChatRun) -> str:
         elif event == Event.CONTENT_CHUNK:
             chunks.append(payload.get("content", ""))
     return "".join(chunks).strip()
+
+
+#: How long a session's last message may be an unanswered user message
+#: before the sweep assumes its turn died with the process (C4).
+INTERRUPTED_AFTER_SECONDS = 600
+
+INTERRUPTED_TEXT = (
+    'This reply was interrupted before it finished — the server stopped '
+    'while it was being written. Send your message again to continue.')
+
+
+@sync_to_async
+def _interrupted_candidates(cutoff) -> list:
+    """(session_id, user_id) pairs whose latest message is an old user
+    message with no live run in this process."""
+    from chat.models import ChatMessage
+
+    latest_user = (ChatMessage.objects
+                   .filter(role='user', created_at__lt=cutoff)
+                   .order_by('-created_at')[:200])
+    found = []
+    seen_sessions = set()
+    for message in latest_user:
+        if message.session_id in seen_sessions:
+            continue
+        seen_sessions.add(message.session_id)
+        live = _runs.get(str(message.session_id))
+        if live is not None and live.status == 'running':
+            continue
+        is_latest = not (ChatMessage.objects
+                         .filter(session_id=message.session_id,
+                                 created_at__gt=message.created_at)
+                         .exists())
+        if is_latest:
+            found.append((message.session_id, message.session.user_id))
+    return found
+
+
+async def sweep_interrupted_turns(now=None, *,
+                                  stale_after_seconds: int =
+                                  INTERRUPTED_AFTER_SECONDS,
+                                  limit: int = 20) -> dict:
+    """Mark chats whose turn was cut by a deploy as interrupted (C4).
+
+    A chat run lives only in this process's registry (`_runs`), so a
+    deploy mid-turn left the user's message with no answer and no marker.
+    Past the staleness window, with no live run here, persist the failed
+    reply record the stop path writes — the transcript then says what
+    happened instead of trailing off. A session still running in this
+    process is never touched, however long its turn takes.
+    """
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from chat.models import ChatMessage, ChatSession
+
+    now = now or timezone.now()
+    cutoff = now - timedelta(seconds=stale_after_seconds)
+    candidates = await _interrupted_candidates(cutoff)
+    marked = 0
+    for session_id, _user_id in candidates[:limit]:
+        live = _runs.get(str(session_id))
+        if live is not None and live.status == 'running':
+            continue
+        session = await ChatSession.objects.select_related('user').filter(
+            pk=session_id).afirst()
+        if session is None:
+            continue
+        # Recheck at write time: an answer may have landed since the scan.
+        last = await ChatMessage.objects.filter(
+            session=session).alast()
+        if last is None or last.role != 'user':
+            continue
+        from .pipeline import persist_interrupted_answer
+
+        await persist_interrupted_answer(
+            session, session.user, '', failure=INTERRUPTED_TEXT)
+        marked += 1
+    return {'marked': marked}
 
 
 def clear() -> None:

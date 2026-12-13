@@ -17,7 +17,9 @@ import {
   chatKeys,
   createSession,
   deleteSession,
+  deleteWarning,
   fetchSessionsPage,
+  liveRuns,
   updateSession,
 } from '../../../src/features/chat/chatApi';
 import { relativeTime } from '../../../src/features/chat/format';
@@ -79,9 +81,11 @@ export default function ChatListScreen() {
   });
 
   const confirmDelete = async (session: ChatSessionSummary) => {
+    // Deleting stops whatever is running in the chat, so the person is told first (C10).
+    const live = await liveRuns(String(session.id)).catch(() => 0);
     const ok = await confirm({
       title: 'Delete this chat?',
-      message: `"${session.title || 'Untitled chat'}" and its messages will be removed. This cannot be undone.`,
+      message: `"${session.title || 'Untitled chat'}" and its messages will be removed. This cannot be undone.${deleteWarning(live)}`,
       destructiveLabel: 'Delete',
     });
     if (ok) remove.mutate(String(session.id));

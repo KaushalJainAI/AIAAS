@@ -135,6 +135,10 @@ storageState*.json
 
 # Phase 0 answers for the ChatGPT plan provider (raw API responses, no tokens)
 Backend/scripts/chatgpt_spike_out/
+
+# Dev-setup: generated demo logins (local only; demo passwords live in seed code)
+**/DEMO_LOGINS.md
+.devsetup/
 bash.exe.stackdump
 
 # Personal decks stay on disk, out of the repo
@@ -142,3 +146,30 @@ bash.exe.stackdump
 # Stray logs, and dated benchmark scorecards (only reports/latest.md is kept)
 *.log.err
 Backend/eval/benchmarks/reports/20*.md
+# The flow tests' throwaway database, checkpoints and uploads (settings/e2e.py)
+Backend/.e2e/
+
+# graphify: the graph and its report are shared (graph.json, GRAPH_REPORT.md,
+# graph.html, .graphify_labels.json); these hold this machine's paths and caches.
+# (**/ because each sub-project graphifies separately, and a pattern with a
+# slash would otherwise anchor to this file's directory only.)
+**/graphify-out/cache/
+**/graphify-out/manifest.json
+**/graphify-out/cost.json
+**/graphify-out/.graphify_root
+**/graphify-out/.graphify_python
+**/graphify-out/.needs_update
+**/graphify-out/.graphify_detect.json
+**/graphify-out/.graphify_extract.json
+**/graphify-out/.graphify_ast.json
+**/graphify-out/.graphify_semantic.json
+**/graphify-out/.graphify_semantic_new.json
+**/graphify-out/.graphify_cached.json
+**/graphify-out/.graphify_analysis.json
+**/graphify-out/.graphify_build_state.json
+**/graphify-out/.graphify_labels.json.sig
+**/graphify-out/.graphify_labels.pending.json
+**/graphify-out/.graphify_partial.txt
+**/graphify-out/.graphify_uncached.txt
+**/graphify-out/.graphify_chunk_*.json
+**/graphify-out/memory/

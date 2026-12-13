@@ -192,7 +192,17 @@ class _Model:
         return len(self.scripted.requests)
 
     def system_lines(self, call: int) -> list[str]:
-        return self.scripted.requests[call - 1].system_messages()
+        """The notes this pass sent itself: the system messages just before
+        its closing prompt. The first pass's notes are re-sent, frozen in
+        place, on every later pass (`agent.OPENING_NOTES_KEY`), so a note
+        earlier in the request is not this pass's."""
+        messages = self.scripted.requests[call - 1].messages[:-1]
+        own: list[str] = []
+        for message in reversed(messages):
+            if message.get("role") != "system":
+                break
+            own.insert(0, message.get("content") or "")
+        return own
 
     def budget_line(self, call: int) -> str:
         return next(

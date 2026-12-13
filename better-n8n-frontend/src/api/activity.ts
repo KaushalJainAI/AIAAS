@@ -28,6 +28,8 @@ export interface LiveItem {
   href: string;
   /** Past its own run limit plus grace — offers "Mark as failed". */
   stuck?: boolean;
+  /** An agent run opened but still waiting for a free slot (`logs/queued.py`). */
+  queued?: boolean;
   caller?: string;
   is_delegated?: boolean;
   mission_id?: number | null;

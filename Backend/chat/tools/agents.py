@@ -459,6 +459,13 @@ def _agent_summary(row: dict) -> dict:
     grants = row.get("tool_grants") or {}
     return {
         "agent_id": row["id"],
+        # A1: the stamp `update_agent` asks the caller to echo back as
+        # `expected_updated_at`, so a builder edit landing between this
+        # read and that write refuses the write instead of being
+        # silently overwritten.
+        "updated_at": (
+            row["updated_at"].isoformat() if row.get("updated_at") else None
+        ),
         "name": row["name"],
         "description": (row.get("description") or "")[:_AGENT_BLURB_CHARS],
         "tags": _agent_tags(row),
@@ -484,7 +491,23 @@ def worker_caller(context: Dict, default: str = "orchestrator") -> tuple[str, st
     """
     if context.get("caller") == "eval":
         return "eval", str(context.get("record_intents") or "run")
+    if default == "chat" and not delegator_attended(context):
+        # `run_agent` starts its worker as `chat`, a person's own request. A
+        # schedule, trigger or mission (or a worker of one) has no person
+        # there, so its worker is an `orchestrator` run: it needs
+        # `allow_unattended`, meets the recipient allowlist and the AI
+        # disclosure, and its sends are not held for nobody.
+        return "orchestrator", "run"
     return default, "run"
+
+
+def delegator_attended(context: Dict) -> bool:
+    """Whether a person watches the run or chat turn making this call, which
+    is what a worker it starts inherits (`agents.grants.is_attended`). A
+    context with no caller is a chat turn, as `TurnContext.caller` defaults."""
+    from agents.grants import is_attended
+
+    return is_attended(str(context.get("caller") or "chat"), context.get("attended"))
 
 
 def _agent_search_limit(args: Dict, max_results: int) -> int:
@@ -500,7 +523,7 @@ def _agent_search_limit(args: Dict, max_results: int) -> int:
         "type": "function",
         "function": {
             "name": "search_agents",
-            "description": "Find the user's saved agents — the autonomous workers they have built, each with its own brief, tools and guardrails. Call this before `run_agent` to discover what exists and what each one is for, and when the user refers to an agent by name rather than by id. Returns id, name, description, granted tools and autonomy level.",
+            "description": "Find the user's saved agents — the autonomous workers they have built, each with its own brief, tools and guardrails. Call this before `run_agent` to discover what exists and what each one is for, and when the user refers to an agent by name rather than by id. Returns id, name, description, granted tools, autonomy level and `updated_at` (echo it as `expected_updated_at` when you then call `update_agent`).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -550,7 +573,7 @@ async def search_agents(args: Dict, context: Dict) -> str:
             .order_by("-updated_at")
             .values("id", "name", "description", "tags", "status",
                     "tool_grants", "guardrails", "execution_count",
-                    "last_executed_at")[:AGENT_SEARCH_MAX_LIMIT * 4]
+                    "updated_at", "last_executed_at")[:AGENT_SEARCH_MAX_LIMIT * 4]
         )
         matched = [
             row for row in rows
@@ -1157,7 +1180,8 @@ async def invoke_subagent(args: Dict, context: Dict) -> str:
     # none of them has recorded anything yet, so each would see the full
     # remaining cap and all N would proceed.
     cap = (worker_agent.guardrails or {}).get("spendCapRupees")
-    if cap:
+    if cap is not None:
+        # `None` is unlimited, and nothing is divided. A cap of 0 divides to 0.
         share = divide_budget(cap, len(tasks))
         worker_agent.guardrails = dict(worker_agent.guardrails or {},
                                        spendCapRupees=share)
@@ -1252,6 +1276,9 @@ async def invoke_subagent(args: Dict, context: Dict) -> str:
             share_solutions=bool(context.get("share_solutions")),
             inherited_taint=inherited_taint,
             change_parent_id=change_parent_id,
+            # A worker of a watched chat is watched: its sends wait in the
+            # send window, as the chat's own would.
+            attended=delegator_attended(context),
         )
         return WorkerResult(
             index=index, task=task, answer=run.answer or "",

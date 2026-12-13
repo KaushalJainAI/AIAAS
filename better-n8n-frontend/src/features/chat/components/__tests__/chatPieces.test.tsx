@@ -560,4 +560,28 @@ describe('ChatMessageItem undo link', () => {
     withQueryClient(<ChatMessageItem {...answer({ elapsed_ms: 4000, changes: { set_id: 42, total: 0, revertible: 0, not_revertible: 0, incomplete: false } })} />);
     expect(screen.queryByText('Undo changes…')).toBeNull();
   });
+
+  // Sprint follow-up 7: a step whose arguments the person edited says so.
+  it('marks an edited step "edited by you" in the steps panel', () => {
+    const props = answer({
+      elapsed_ms: 4000,
+      tool_trace: [
+        { tool: 'gmail_send_message', iteration: 1, edited: true, args: { to: 'vendor@x.com' } },
+        { tool: 'read_file', iteration: 2, args: { path: '/notes.md' } },
+      ],
+    });
+    withQueryClient(<ChatMessageItem {...props} isPanelOpen={() => true} />);
+    expect(screen.getByText('edited by you')).toBeTruthy();
+    // The unedited step carries no mark: exactly one.
+    expect(screen.getAllByText('edited by you')).toHaveLength(1);
+  });
+
+  it('marks nothing when no step was edited', () => {
+    const props = answer({
+      elapsed_ms: 4000,
+      tool_trace: [{ tool: 'read_file', iteration: 1, args: { path: '/notes.md' } }],
+    });
+    withQueryClient(<ChatMessageItem {...props} isPanelOpen={() => true} />);
+    expect(screen.queryByText('edited by you')).toBeNull();
+  });
 });

@@ -323,16 +323,22 @@ class OpenRouterService:
 
             status = (data.get("status") or "").lower()
 
+            # What the provider charged, when it says so (a job that bills on
+            # completion reports it here). Absent, the ledger keeps its estimate.
+            usage = data.get("usage")
+            cost = usage.get("cost") if isinstance(usage, dict) else None
             if status == "completed":
                 urls = data.get("unsigned_urls") or []
                 return {
                     "status": "completed",
                     "url": urls[0] if urls else None,
+                    "cost": cost,
                 }
             if status in self._VIDEO_FAILURE_STATES:
                 return {
                     "status": "failed",
                     "error": data.get("error") or f"Video job {status}",
+                    "cost": cost,
                 }
             if status in self._VIDEO_PENDING_STATES:
                 return {"status": "pending"}

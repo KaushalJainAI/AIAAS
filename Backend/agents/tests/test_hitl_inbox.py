@@ -256,3 +256,51 @@ class QueueRowContentTests(InboxResponseTestCase):
 
         data = HITLRequestSerializer(self.request()).data
         self.assertIsNone(data['detail'])
+
+
+class AtomicClaimR1Tests(InboxResponseTestCase):
+    """R1: the row is claimed before the checkpoint write, so a second
+    device answering mid-resume meets a closed row — not a second resume."""
+
+    def test_r1_the_row_is_claimed_before_the_checkpoint_write(self):
+        row = self.request()
+        seen_at_checkpoint = []
+
+        async def approve_during(*args, **kwargs):
+            # What a second device's read sees while this resume is in
+            # flight: already claimed, so its pending filter cannot pass.
+            seen_at_checkpoint.append(
+                await HITLRequest.objects.filter(pk=row.pk)
+                .values_list('status', flat=True).afirst())
+
+        with patch('chat.turn.agent.approve_tool_call',
+                   side_effect=approve_during), \
+             patch('agents.agent.runtime.resume_agent_run') as resume:
+            resume.return_value = 'exec-9'
+            response = self.respond(row.request_id, action='approve')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(seen_at_checkpoint, ['approved'])
+
+    def test_r1_a_refused_checkpoint_write_gives_the_row_back(self):
+        from chat.turn.agent import ApprovalRefused
+
+        row = self.request()
+        with patch('chat.turn.agent.approve_tool_call',
+                   side_effect=ApprovalRefused('not your call to narrow')):
+            response = self.respond(row.request_id, action='approve',
+                                    match={'to': 'x@example.com'})
+        self.assertEqual(response.status_code, 400)
+        row.refresh_from_db()
+        self.assertEqual(row.status, 'pending')
+        self.assertIsNone(row.responded_at)
+
+    def test_r9_a_failed_resume_says_so_in_the_response(self):
+        row = self.request()
+        with patch('chat.turn.agent.approve_tool_call'), \
+             patch('agents.agent.runtime.resume_agent_run',
+                   side_effect=RuntimeError('checkpoint gone')):
+            response = self.respond(row.request_id, action='approve')
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data['resumed'])
+        self.assertIn('checkpoint gone', response.data['resume_error'])

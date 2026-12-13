@@ -16,8 +16,8 @@ from imagine.services.capabilities import CACHE_KEY
 CAPS = {
     "image": [
         {
-            "id": "google/gemini-3.1-flash-image",
-            "name": "Nano Banana 2",
+            "id": "google/gemini-nano-banana-3",
+            "name": "Nano Banana 3",
             "provider": "google",
             "description": "",
             "resolutions": ["1K", "2K"],
@@ -78,7 +78,7 @@ class ImagineApiTests(APITestCase):
         self.assertEqual(len(body["image"]), 1)
         # The picker reads `defaults` to choose an initial model; without it
         # every modality would open on "Select a model".
-        self.assertEqual(body["defaults"]["image"], "google/gemini-3.1-flash-image")
+        self.assertEqual(body["defaults"]["image"], "google/gemini-nano-banana-3")
         self.assertEqual(body["defaults"]["video"], "google/veo-3.1")
         self.assertIn("recommended", body)
 
@@ -130,7 +130,7 @@ class ImagineApiTests(APITestCase):
             {
                 "type": "image",
                 "prompt": "a fox",
-                "model": "google/gemini-3.1-flash-image",
+                "model": "google/gemini-nano-banana-3",
                 "aspect_ratio": "16:9",
                 "resolution": "2K",
             }
@@ -147,7 +147,7 @@ class ImagineApiTests(APITestCase):
             {
                 "type": "image",
                 "prompt": "a fox",
-                "model": "google/gemini-3.1-flash-image",
+                "model": "google/gemini-nano-banana-3",
                 "metadata": {"cost_usd": 999},
             }
         )
@@ -186,7 +186,7 @@ class ImagineApiTests(APITestCase):
                 {
                     "type": "image",
                     "prompt": "a fox",
-                    "model": "google/gemini-3.1-flash-image",
+                    "model": "google/gemini-nano-banana-3",
                 },
                 format="json",
             )

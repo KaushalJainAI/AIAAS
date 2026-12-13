@@ -66,7 +66,7 @@ export function Frame({ file, children, extra, hint }: { file: TextFile; childre
   if (file.error) return <EditorError message={file.error} />;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {file.stale && <StaleBanner onReload={file.reload} onOverwrite={() => void file.overwrite()} />}
+      {file.stale && <StaleBanner onReload={file.reload} onKeepCopy={() => void file.keepCopy()} />}
       {children}
       <SaveStatus
         dirty={file.dirty}
@@ -403,7 +403,10 @@ const WEB_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; f
 
 function withCsp(html: string): string {
   const meta = `<meta http-equiv="Content-Security-Policy" content="${WEB_CSP}" />`;
-  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => `${m}${meta}`) : `${meta}${html}`;
+  // Lookahead so `<header>` is not mistaken for `<head>` (O1, as in pageBody).
+  return /<head(?=[\s>])[^>]*>/i.test(html)
+    ? html.replace(/<head(?=[\s>])[^>]*>/i, (m) => `${m}${meta}`)
+    : `${meta}${html}`;
 }
 
 const WEB_VIEWS = [

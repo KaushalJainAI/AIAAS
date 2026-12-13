@@ -38,11 +38,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # retired as duplicates of built-ins, and `MCP_ALLOW_STDIO=False` refuses any
 # user-added local-process server. A Node process per connector (70-150 MB) on
 # a 384 MB container is what killed daphne on 2026-09-16.
+# postgresql-client is only for `pg_dump`: scripts/deploy.sh step 1 runs
+# `manage.py backup_db` in this container before migrating, and that command
+# refuses a Postgres database it cannot dump (it did until now: production
+# dumps went through the db container's pg_dump instead). Client only, no server.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean \
     && apt-get update \
-    && apt-get install -y --no-install-recommends libpq5 libmagic1 curl
+    && apt-get install -y --no-install-recommends libpq5 libmagic1 curl postgresql-client
 
 # Copy installed Python packages and console scripts from the builder.
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages

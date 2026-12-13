@@ -194,7 +194,10 @@ def prepare(trigger, now: datetime | None = None, *,
     # an enabled schedule that will never fire again and does not say so.
     state = trigger.window_state(now)
     if state == 'pending':
-        if manual:
+        if manual or trigger.mode != 'schedule':
+            # T1: an event/webhook trigger has no cron slot to claim or
+            # re-arm; `_rearm` would disable it as "never comes round
+            # again" the first time it fired.
             return 'waiting'
         return _rearm(trigger, now, 'waiting',
                       f'Starts {trigger.starts_at:%Y-%m-%d %H:%M} UTC.')
@@ -216,7 +219,7 @@ def prepare(trigger, now: datetime | None = None, *,
     # un-pausing it would not bring them back. Any owed firing is dropped too:
     # work deferred while paused is not work anyone asked for on resume.
     if agent.status in ('paused', 'archived'):
-        if manual:
+        if manual or trigger.mode != 'schedule':
             return 'paused'
         _clear_queue(trigger)
         return _rearm(trigger, now, 'paused',
@@ -288,7 +291,10 @@ def prepare(trigger, now: datetime | None = None, *,
                       'This trigger has no goal and its agent has no brief, so '
                       'there is no instruction to run.')
 
-    if manual:
+    if manual or trigger.mode != 'schedule':
+        # T1: an event/webhook firing claims no cron slot (`_next_slot`
+        # would disable the trigger — see `_rearm`). The gating above
+        # (window, paused agent, overlap, goal) still applied.
         return Launch(goal=goal)
 
     # Claim the slot: move `next_due_at` forward only if nobody moved it

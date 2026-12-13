@@ -43,6 +43,9 @@ class OpenAINode(OpenAICompatibleLLMNode):
     # same 1.05M context.
     default_model = "gpt-6-luna"
     image_endpoint = "https://api.openai.com/v1/images/generations"
+    #: OpenAI routes requests by a prefix hash combined with this key, so one
+    #: conversation's calls land on the machine that already holds its prefix.
+    cache_key_field = "prompt_cache_key"
 
 
 
@@ -125,6 +128,15 @@ class OpenRouterNode(OpenAICompatibleLLMNode):
         "X-Title": "AIAAS Workflow",
     }
     default_temperature = 0.3
+    #: Sticky routing (2026-12-09). OpenRouter spreads one model over several
+    #: upstream providers, and each keeps its own cache. Without a session id
+    #: it pins a conversation to one upstream only after a cache hit, so a
+    #: conversation whose first calls landed on different upstreams never got
+    #: one: the likeliest reason for `cached=0` on every production call
+    #: (2026-09-18; our own prefix was shown stable by
+    #: `chat/tests/test_prompt_prefix.py`). With it, the key decides the
+    #: upstream from the first request. Not yet confirmed on a live call.
+    cache_key_field = "session_id"
 
     #: Kept as a class attribute because the 404-retry path below and existing
     #: callers both reference it by name.

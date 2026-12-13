@@ -47,6 +47,7 @@ Trashed rows are hidden by the default manager (`LiveManager`), so ordinary quer
 | `recycle.py` | Trash, restore, and the sweep that deletes for good |
 | `quota.py` | Storage per tier and a file count. `check()` refuses a write that does not fit |
 | `indexing.py`, `tasks.py`, `utils.py` | Upload → text → chunks → embeddings, through a queue with a fixed number of workers |
+| `ocr.py` | Reads a scanned PDF: a page with no text layer is read from its picture by a vision model (through `llm.access`), with caps on pages, tokens, time and pages per day. Used by chat uploads and by indexing. Anything left unread makes the reading incomplete |
 | `reindex.py`, `migration_tasks.py` | Re-indexing after the embedding model changes |
 | `signals.py` | Keeps KB document counts right; deleting a row deletes its stored file |
 | `versions.py`, `drafts.py`, `office_edit.py` | Version history, parked autosaves, and create or edit from the in-browser apps |

@@ -221,6 +221,110 @@ class RecoveryOutcomeTests(TestCase):
         self.assertEqual(self.log.status, 'completed')
 
 
+class GapTriageRecoveryTests(TestCase):
+    """C5/C6: a resumed run keeps who started it and what bounded it, and a
+    refused resume ends the row instead of spinning `running` for ever."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user('gaprec', 'g@example.com', 'x')
+
+    def setUp(self):
+        self.agent = SubAgent.objects.create(
+            user=self.user, name='GapWorker', prompt='p',
+            guardrails={'maxRunSeconds': 60}, allow_unattended=True,
+        )
+
+    def _log(self, **extra):
+        data = {'thread_id': 'thread-g', 'goal': 'go'}
+        data.update(extra.pop('input_data', {}))
+        status = extra.pop('status', 'running')
+        return ExecutionLog.objects.create(
+            subagent=self.agent, user=self.user, status=status,
+            started_at=timezone.now() - timedelta(seconds=9999),
+            input_data=data, **extra)
+
+    def _drive_resume(self, log, fake_run_agent):
+        captured = {}
+
+        def fake_spawn(coro, name=None):
+            captured['coro'] = coro
+
+        async def go():
+            await captured['coro']
+
+        with patch('agents.agent.runtime.run_agent', fake_run_agent), \
+                patch('workflow_backend.background.spawn', fake_spawn):
+            self.assertTrue(async_to_sync(recovery._resume)(log, 'thread-g'))
+            async_to_sync(go)()
+        return captured
+
+    def test_c5_resume_carries_caller_parent_and_scopes(self):
+        parent = ExecutionLog.objects.create(
+            subagent=self.agent, user=self.user, status='completed',
+            started_at=timezone.now())
+        from logs.models import AgentStep, AgentTurn
+        turn = AgentTurn.objects.create(execution=parent, index=1)
+        step = AgentStep.objects.create(turn=turn, execution=parent,
+                                        call_id='c1', tool='run_agent')
+        log = self._log(caller='chat', parent_step=step, depth=2,
+                        delegation_task='do the thing', delegation_index=1,
+                        input_data={'write_paths': ['src/**'],
+                                    'command_scope': ['git status'],
+                                    'task_claims': ['t-1']})
+        seen = {}
+
+        async def fake(agent, goal, **kwargs):
+            seen.update(kwargs)
+
+        self._drive_resume(log, fake)
+        self.assertEqual(seen['caller'], 'chat')
+        self.assertEqual(seen['parent_step_id'], step.id)
+        self.assertEqual(seen['delegation_task'], 'do the thing')
+        self.assertEqual(seen['delegation_index'], 1)
+        self.assertEqual(tuple(seen['write_paths']), ('src/**',))
+        self.assertEqual(tuple(seen['command_scope']), ('git status',))
+        self.assertEqual(tuple(seen['task_claims']), ('t-1',))
+
+    def test_c5_a_chat_run_whose_chat_is_gone_is_not_resumed(self):
+        log = self._log(caller='chat')  # chat_session is None: the chat was deleted
+        with patch('chat.turn.checkpoints.is_durable', return_value=True), \
+                patch('agents.recovery._has_state', return_value=True), \
+                patch('agents.agent.runtime.run_agent') as run_agent:
+            tally = async_to_sync(recovery.sweep_orphaned_runs)()
+        run_agent.assert_not_called()
+        self.assertEqual(tally['failed'], 1)
+        log.refresh_from_db()
+        self.assertEqual(log.status, 'failed')
+
+    def test_c6_a_refused_resume_closes_the_row(self):
+        from agents.agent.runtime import AgentRunRefused
+        log = self._log(caller='api')
+
+        async def refused(agent, goal, **kwargs):
+            raise AgentRunRefused('The agent is paused.')
+
+        self._drive_resume(log, refused)
+        log.refresh_from_db()
+        self.assertEqual(log.status, 'failed')
+        self.assertIn('paused', log.error_message)
+
+    def test_c6_run_agent_closes_a_supplied_log_when_refused(self):
+        """The approval-resume door too: `_reopen_log` set `running`, so a
+        refusal before the try must not leave it there."""
+        from agents.agent.runtime import AgentRunRefused, run_agent
+        log = self._log(caller='api', status='paused')
+        with patch('agents.agent.runtime.check_guardrails',
+                   side_effect=AgentRunRefused('spend cap')):
+            with self.assertRaises(AgentRunRefused):
+                async_to_sync(run_agent)(
+                    self.agent, 'go', user=self.user, log=log,
+                    thread_id='thread-g', caller='api')
+        log.refresh_from_db()
+        self.assertEqual(log.status, 'failed')
+        self.assertIn('spend cap', log.error_message)
+
+
 class SweepReachabilityTests(TestCase):
     """Both doors exist, for the reason this sweep in particular needs them."""
 

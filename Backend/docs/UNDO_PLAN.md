@@ -24,6 +24,14 @@ spends money, so no phase needs a paid-run go-ahead.
 | 8 Phone app | **built** 2026-11-25 | 8a: the send bar above the composer (polls only while focused and foreground). 8b: the "Undo changes…" screen. tsc + lint green; no test runner, not run on a device |
 | 9 Docs | **done** with each phase | API.md, SAFETY_AND_GUARDRAILS.md (send window + undo), H-171..H-173, CLAUDE.md (env vars, a core rule), READMEs, OPEN_WORK |
 
+**Safety review fixes (2026-12-09).** A stop is kept on the chat
+(`ChatSession.stopped_at`), so a new turn on the same chat cannot hide it from
+a held send. Workers of a watched chat hold their sends (§11 Q2). Every way out
+of a chat turn closes its change set: `run_chat_turn` closes it on any
+exception once the person's message exists (`chat/tests/test_change_close.py`).
+A process that dies mid-turn still leaves the set `open`; the idle window
+(§6.6) then lets it be reverted.
+
 **Review fixes (H-181, 2026-11-25).** Undo never evicts a fact to make room:
 a removed fact whose category is full is skipped with a note (Phase 7), and a
 run's own stored facts are forgotten first so the facts it pushed out fit back
@@ -272,6 +280,11 @@ caller is **not** in `UNATTENDED_CALLERS` and `OUTBOUND_HOLD_SECONDS > 0`
 (default 20). Unattended runs send at once, as today. *Why:* the window exists
 so a watching person can catch a mistake. For a 3 a.m. schedule nobody is
 watching, and the recipient allowlist and the daily cap already guard it.
+*Changed 2026-12-09 (owner decision, §11 Q2):* "watching" is now
+`agents/grants.py::is_attended`, not the caller alone. A worker
+(`orchestrator`) started from a chat turn or a run a person started is
+attended and holds; a worker of a schedule, trigger or mission is not. The
+delegation tools pass it down and the run stamps it on its log.
 
 **D13. A cancelled hold still counts toward the daily cap.** `sent_last_24h`
 is not changed. *Why:* the cap counts completed send steps, and a held send's
@@ -1333,7 +1346,10 @@ runner, so describe a by-hand check in Progress.
 
 1. Hold time: **20 s** by default. Gmail offers 5–30 s. Should the user be
    able to change it in Settings?
-2. Should unattended runs also hold (D12)? The default is no.
+2. Should unattended runs also hold (D12)? The default is no. **Answered
+   2026-12-09 for workers:** a run delegated from a chat turn a person is
+   watching is attended, so its sends hold. Schedules, triggers, missions and
+   their workers still send at once.
 3. Should "Undo changes" also appear on the Activity list rows, or only on
    the chat answer and the run page (the default)?
 

@@ -283,6 +283,26 @@ def _addresses(value: str) -> str:
     return ", ".join(addr if not name else f"{name} <{addr}>" for name, addr in pairs if addr)
 
 
+def _all_recipients(args: Dict) -> list[str]:
+    """Every address an email names in to, cc and bcc, or [] when it has no
+    `to` (a reply, whose recipient is read from the original only at send)."""
+    if not (args.get("to") or "").strip():
+        return []
+    # Parse each field on its own, never the three joined in one call:
+    # Python 3.12's strict `getaddresses` expects one parsed address per
+    # field (plus one per comma) and discards the whole list as [('', '')]
+    # when the count disagrees — joining ['bob@example.com', '', ''] parses
+    # to 2 entries, not the expected 3, so an ordinary to-only send looked
+    # recipient-less and an eval send was refused for the wrong reason.
+    recipients = []
+    for key in ("to", "cc", "bcc"):
+        value = args.get(key) or ""
+        if value.strip():
+            recipients.extend(
+                addr for _name, addr in getaddresses([value]) if addr)
+    return recipients
+
+
 async def _compose(args: Dict, context: Dict) -> dict[str, Any]:
     """The `message` resource for a draft or a send."""
     to = _addresses(args.get("to") or "")
@@ -382,13 +402,27 @@ async def gmail_create_draft(args: Dict, context: Dict) -> str:
    action_label="Send email")
 @handles_google_errors
 async def gmail_send_message(args: Dict, context: Dict) -> str:
+    # When this send was asked for, before the checks below: the send window
+    # compares a Stop against it (sprint follow-up 3).
+    from django.utils import timezone as _tz
+
+    context['queued_at'] = _tz.now()
     # The same floor every channel meets (`core/safety/outbound.py`): content
     # policy, the account's daily cap, and a disclosure on unreviewed mail.
     from asgiref.sync import sync_to_async
 
     from core.safety import outbound
 
-    refused = await sync_to_async(outbound.check)(context.get("user_id"), args.get("body") or "")
+    # An eval sends for real only to addresses on the eval allowlist: every
+    # one of to, cc and bcc. A reply with no `to` names nobody yet, so an eval
+    # is refused it.
+    refused = outbound.eval_refusal(context, _all_recipients(args))
+    if refused:
+        return json.dumps({"status": "error", "error": refused})
+    # The slot is taken in the same step as the cap check (T6); a send that
+    # fails at once gives it back below.
+    slot_id, refused = await sync_to_async(outbound.reserve)(
+        context.get("user_id"), args.get("body") or "", "gmail_send_message")
     if refused:
         return json.dumps({"status": "error", "error": refused})
     args = {**args, "body": outbound.disclose(args.get("body") or "", context)}
@@ -414,6 +448,7 @@ async def gmail_send_message(args: Dict, context: Dict) -> str:
     try:
         sent = await deliver_gmail(context.get("user_id"), args)
     except DeliveryError as exc:
+        await sync_to_async(outbound.release)(slot_id)
         # The same shape `GoogleAPIError.as_json()` gave before the split.
         return json.dumps({"error": str(exc), "code": exc.code})
     return json.dumps(sent)

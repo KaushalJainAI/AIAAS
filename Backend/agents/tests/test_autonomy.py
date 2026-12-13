@@ -117,6 +117,26 @@ class LadderTests(SimpleTestCase):
                 f'{lname} gates {sorted(looser - stricter)} that {sname} does not',
             )
 
+    def test_a15_a_worker_is_never_wider_than_its_delegator(self):
+        """A15: a read-only `ask` delegator used to field a `full` worker
+        that sent mail and wrote files with no pause at all."""
+        from agents.agent.runtime import lifted_autonomy
+
+        self.assertEqual(lifted_autonomy('full', 'ask'), 'ask')
+        # An `auto` parent is not a clamp (its reviewer floor still gates
+        # the worker) — pinned by test_auto_mode.
+        self.assertEqual(lifted_autonomy('full', 'auto'), 'full')
+        # `review`/`plan` parents stand, as documented above (pinned by
+        # test_auto_mode); only an `ask` delegator clamps (A15's row).
+        self.assertEqual(lifted_autonomy('full', 'review'), 'full')
+        self.assertEqual(lifted_autonomy('auto', 'plan'), 'auto')
+        self.assertEqual(lifted_autonomy('ask', 'plan'), 'ask')
+        # The documented lifts still lift, and eval measures as saved.
+        self.assertEqual(lifted_autonomy('ask', 'auto'), 'auto')
+        self.assertEqual(lifted_autonomy('ask', 'full'), 'full')
+        self.assertEqual(lifted_autonomy('full', 'ask', caller='eval'), 'full')
+        self.assertEqual(lifted_autonomy('ask', ''), 'ask')
+
     def test_review_gates_everything_the_agent_has(self):
         gated = sensitive_tools_for('review', self.box)
         self.assertTrue(self.box.allowed_names <= gated)

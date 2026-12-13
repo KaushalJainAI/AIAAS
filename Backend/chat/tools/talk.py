@@ -99,15 +99,11 @@ def _recipients(context: Dict) -> list[str] | None:
 
 
 def _recipient_allowed(to: str, allowed: list[str]) -> bool:
-    """Exact match, or an `@domain` entry matching that email domain. An
-    allowlist that needs globbing to be useful is one nobody can audit."""
-    if to in allowed:
-        return True
-    lower = to.lower()
-    return any(
-        entry.startswith('@') and lower.endswith(entry.lower())
-        for entry in allowed
-    )
+    """Exact match, or an `@domain` entry matching that email domain. One rule
+    for every allowlist: `core/safety/outbound.py::recipient_allowed`."""
+    from core.safety.outbound import recipient_allowed
+
+    return recipient_allowed(to, allowed)
 
 
 def _unattended(context: Dict) -> bool:
@@ -355,6 +351,12 @@ async def message_draft(args: Dict, context: Dict) -> str:
     },
 }, sensitive=True, effect='irreversible', external=True, action_label='Send message')
 async def message_send(args: Dict, context: Dict) -> str:
+    # When this send was asked for, before the checks below: the send window
+    # compares a Stop against it, so a stop pressed while the queueing work
+    # runs still cancels the hold (sprint follow-up 3).
+    from django.utils import timezone as _tz
+
+    context['queued_at'] = _tz.now()
     user_id = context.get('user_id')
     if not user_id:
         return json.dumps({'error': 'No user context.'})
@@ -400,6 +402,12 @@ async def message_send(args: Dict, context: Dict) -> str:
         if not _recipient_allowed(to, allowed):
             return json.dumps({
                 'error': f'{to} is not on this run\'s recipient allowlist.'})
+    from core.safety import outbound
+
+    # An eval reaches a real channel only for recipients on the eval allowlist.
+    refused = outbound.eval_refusal(context, [to])
+    if refused:
+        return json.dumps({'error': refused})
     refused = _check_rate(
         context, to,
         await alimit(context, 'message_send', 'maxPerRun'),
@@ -407,10 +415,10 @@ async def message_send(args: Dict, context: Dict) -> str:
     if refused:
         return json.dumps({'error': refused})
     # One floor across every channel and every run: content policy, a daily
-    # cap per account, and an AI disclosure on unreviewed messages.
-    from core.safety import outbound
-
-    refused = await sync_to_async(outbound.check)(user_id, body)
+    # cap per account, and an AI disclosure on unreviewed messages. The slot
+    # is taken in the same step as the cap check (T6), so concurrent runs
+    # cannot all pass it; a send that fails at once gives it back below.
+    slot_id, refused = await sync_to_async(outbound.reserve)(user_id, body, 'message_send')
     if refused:
         return json.dumps({'error': refused})
     body = outbound.disclose(body, context)
@@ -441,6 +449,7 @@ async def message_send(args: Dict, context: Dict) -> str:
     try:
         result = await deliver_message(user_id, payload)
     except DeliveryError as exc:
+        await sync_to_async(outbound.release)(slot_id)
         return json.dumps({'error': str(exc)})
     _sent_counts(context)[to] = _sent_counts(context).get(to, 0) + 1
     await _record_message_cost(context, channel)
