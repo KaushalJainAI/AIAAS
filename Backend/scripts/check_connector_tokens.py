@@ -14,6 +14,7 @@ connector check.
 """
 import base64
 import json
+import ssl
 import sys
 import urllib.error
 import urllib.parse
@@ -22,6 +23,12 @@ from pathlib import Path
 
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env.connectors"
 TIMEOUT_S = 15
+
+try:  # a Python without system CAs (seen on Windows) fails TLS; certifi is in the venv
+    import certifi
+    SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+except ImportError:
+    SSL_CONTEXT = ssl.create_default_context()
 
 
 def load_env(path):
@@ -155,7 +162,7 @@ def run_one(name, keys, build, identity_paths, ok_test, env):
     request = urllib.request.Request(url, method=method, headers=headers,
                                      data=b"" if method == "POST" else None)
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_S, context=SSL_CONTEXT) as response:
             status, body = response.status, response.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         status, body = exc.code, exc.read().decode("utf-8", "replace")

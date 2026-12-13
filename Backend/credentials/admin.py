@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import CredentialType, Credential
+from .models import CredentialType, Credential, ServiceApiLimit
 
 
 @admin.register(CredentialType)
@@ -27,6 +27,15 @@ class CredentialTypeAdmin(admin.ModelAdmin):
             'fields': ('is_active',)
         }),
     )
+
+
+
+@admin.register(ServiceApiLimit)
+class ServiceApiLimitAdmin(admin.ModelAdmin):
+    list_display = ['credential_type', 'plan', 'plan_name', 'per_minute', 'per_day', 'per_month', 'unit', 'verified_on']
+    list_filter = ['plan']
+    search_fields = ['credential_type__slug', 'credential_type__name', 'plan_name']
+    autocomplete_fields = ['credential_type']
 
 
 @admin.register(Credential)

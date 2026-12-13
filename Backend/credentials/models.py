@@ -83,6 +83,52 @@ class CredentialType(models.Model):
         return self.name
 
 
+class ServiceApiLimit(models.Model):
+    """What a vendor's API allows on one plan: the free plan and the cheapest paid one.
+
+    Reference data, one row per (service, plan). It records what the vendor states and
+    nothing more: a limit the vendor does not publish stays null, never a guess, so a
+    null `per_day` means "not stated", not "unlimited". Vendors mostly state per minute
+    or per month, which is why all three windows exist. Nothing enforces these numbers
+    yet; they tell a person (and later the runtime) how far a key can be pushed.
+    """
+
+    PLAN_FREE = 'free'
+    PLAN_PAID = 'paid'
+    PLAN_CHOICES = [(PLAN_FREE, 'Free'), (PLAN_PAID, 'Cheapest paid')]
+
+    credential_type = models.ForeignKey(
+        CredentialType,
+        on_delete=models.CASCADE,
+        related_name='api_limits',
+        help_text='The service these limits belong to (slack, github, card-todoist, ...)',
+    )
+    plan = models.CharField(max_length=16, choices=PLAN_CHOICES)
+    plan_name = models.CharField(max_length=80, blank=True, help_text='The vendor\'s name for the plan, e.g. "Pro"')
+    usd_per_month = models.DecimalField(
+        max_digits=8, decimal_places=2, null=True, blank=True,
+        help_text='Monthly price in USD of the cheapest paid plan; empty for free',
+    )
+    per_minute = models.PositiveIntegerField(null=True, blank=True, help_text='Requests per minute, if the vendor states one')
+    per_day = models.PositiveIntegerField(null=True, blank=True, help_text='Requests per day, if the vendor states one')
+    per_month = models.PositiveIntegerField(null=True, blank=True, help_text='Requests per month, if the vendor states one')
+    unit = models.CharField(max_length=40, blank=True, help_text='What the limit counts against: per token, per workspace, per account...')
+    notes = models.CharField(max_length=200, blank=True, help_text='Over-limit behaviour, send quotas, caveats')
+    source_url = models.URLField(blank=True, help_text='The vendor page the numbers came from')
+    verified_on = models.DateField(null=True, blank=True, help_text='When the numbers were last checked against the source')
+
+    class Meta:
+        verbose_name = 'Service API limit'
+        verbose_name_plural = 'Service API limits'
+        ordering = ['credential_type__name', 'plan']
+        constraints = [
+            models.UniqueConstraint(fields=['credential_type', 'plan'], name='unique_api_limit_per_service_plan'),
+        ]
+
+    def __str__(self):
+        return f'{self.credential_type.slug} ({self.plan})'
+
+
 class Credential(models.Model):
     """
     Stores encrypted user credentials for integrations.
