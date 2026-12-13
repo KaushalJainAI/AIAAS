@@ -162,6 +162,13 @@ def _add(user_id: int, day: date, delta: int, cap: int | None) -> bool:
         return conditional()
     if cap is not None and delta > cap:
         return False
+    from django.contrib.auth import get_user_model
+
+    if not get_user_model().objects.filter(pk=user_id).exists():
+        # No account to charge (a system call, or one deleted mid-call): the
+        # call is allowed and uncounted rather than written against a missing
+        # user, which would fail its foreign key.
+        return True
     try:
         with transaction.atomic():
             PlatformSpendDay.objects.create(
@@ -182,6 +189,9 @@ def reserve(user_id: int, est_rupees: Decimal | float | int | str) -> Hold | Non
     """
     paise = to_paise(est_rupees)
     day = today()
+    if not user_id:
+        # A call made for no account (system work, user id 0): nothing to count.
+        return Hold(user_id=user_id, day=day, paise=0)
     try:
         if _add(user_id, day, paise, limit_paise(user_id)):
             return Hold(user_id=user_id, day=day, paise=paise)
@@ -205,7 +215,7 @@ def record(user_id: int, cost_rupees: Decimal | float | int | str | None,
         day, delta = today(), paise
     else:
         day, delta = hold.day, paise - hold.paise
-    if delta == 0:
+    if delta == 0 or not user_id:
         return
     try:
         _add(user_id, day, delta, None)

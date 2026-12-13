@@ -17,6 +17,8 @@ from agents.models import SubAgent
 class AgentPreviewTests(APITestCase):
     def setUp(self):
         self.author = User.objects.create_user('author', 'a@example.com', 'pw')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=self.author, defaults={'email_verified': True})  # U5 gate
         self.agent = SubAgent.objects.create(
             user=self.author, name='Reconciler', prompt='Reconcile.',
             tool_grants={'webSearch': True},

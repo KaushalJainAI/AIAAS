@@ -20,6 +20,8 @@ export default function Signup() {
   /* The sign-in link keeps `?next=` (a public agent link sends people here
      with it), so they land on the page they came for after verifying. */
   const { search } = useLocation();
+  // Where a Google sign-up and the "Log in" link should return to.
+  const landing = nextFrom(search);
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();

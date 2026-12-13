@@ -44,7 +44,7 @@ class _ModerationBase(TestCase):
     def setUp(self):
         cache.clear()
         self.user = get_user_model().objects.create_user(username='mod-user', password='pw')
-        UserProfile.objects.create(user=self.user)
+        UserProfile.objects.create(user=self.user, email_verified=True)  # U5 gate
 
     def _answer(self, content, status=200, usage=None):
         return mock.patch('httpx.post', return_value=_Response(content, status, usage))

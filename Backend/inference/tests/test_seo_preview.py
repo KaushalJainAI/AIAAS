@@ -19,6 +19,8 @@ User = get_user_model()
 class PagePreviewTests(APITestCase):
     def setUp(self):
         self.owner = User.objects.create_user('owner', 'owner@example.com', 'pw')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=self.owner, defaults={'email_verified': True})  # U5 gate
 
     def page(self, visibility='public', title='Q3 review', body='# Q3\nRevenue grew.'):
         return publish(self.owner, title=title, kind='report', body=body,
