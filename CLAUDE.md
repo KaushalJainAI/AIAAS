@@ -405,6 +405,22 @@ rule names.
   never by sleeping. Outbound HTTP goes through `workflow_backend.httpclient.shared_client`,
   the seam both kits use. CI is `.github/workflows/` at the repo root (H-174).
 - **Paid runs** (benchmarks, calibration, eval proof runs) need the user's go-ahead.
+- **No credential ever reaches git or GitHub.** Real keys, tokens, passwords, client
+  secrets, cookies and private keys live only in git-ignored files (`Backend/.env.local`,
+  `Backend/.env.connectors`, any `Backend/.env.*`) or in the app's encrypted credential
+  store, never in code, tests, fixtures, docs, commit messages, PR text or issue comments.
+  Tests use obviously fake values (`sk-or-v1-0123…`). Before every commit, check the
+  staged diff: `git diff --cached --name-only` must show no `.env*` (other than
+  `.env.example`), `*.pem`, `*.key` or credential JSON, and
+  `git diff --cached | grep -E 'xox[abpr]-|ghp_|github_pat_|sk-or-v1-|AKIA|AIza|-----BEGIN'`
+  must find nothing real. CI backs this up: `.github/workflows/secrets.yml` runs gitleaks
+  (rules + fake-value allowlist in `.gitleaks.toml`) over every push's and PR's new
+  commits; widen the allowlist only for values that are visibly fake, never by path.
+  Never `git add -A` / `git add .` while such a file is untracked
+  and not ignored; add a new secrets file to `.gitignore` before writing it. Scripts and
+  logs print a token's presence or prefix, never its value. If a secret is ever committed
+  or pushed, stop and tell the user: rotate it at the vendor first, since deleting the
+  commit does not un-leak it.
 - **No schema change without the user's explicit approval of that exact change**
   (tables, columns, indexes, keys, checks, types, defaults, nullability — a
   migration that alters model state). Explain the exact fields and their effect on
