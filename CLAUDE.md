@@ -405,6 +405,47 @@ rule names.
   never by sleeping. Outbound HTTP goes through `workflow_backend.httpclient.shared_client`,
   the seam both kits use. CI is `.github/workflows/` at the repo root (H-174).
 - **Paid runs** (benchmarks, calibration, eval proof runs) need the user's go-ahead.
+- **No schema change without the user's explicit approval of that exact change**
+  (tables, columns, indexes, keys, checks, types, defaults, nullability — a
+  migration that alters model state). Explain the exact fields and their effect on
+  existing rows, then wait; a plan approval does not cover it. Data-only migrations
+  are not schema changes but are still named in the plan. See
+  `ENGINEERING_STANDARDS.md`.
+
+---
+
+## Engineering standards and codebase graph
+
+`ENGINEERING_STANDARDS.md` (repo root) states the principles behind the Core
+rules above — clarity and naming first, deliberate architecture, production-grade
+handling, dependency and testing discipline — plus the project rules that follow
+from them (scoped access as two checks, the schema-approval hard rule, one
+feature at a time with its plan doc, atomic commits). Read it before writing or
+reviewing code; the Core rules here remain the binding specifics.
+
+### graphify
+
+Each sub-project carries a graphify knowledge graph in its own `graphify-out/`
+(`Backend/`, `better-n8n-frontend/`, `mobile-native/`). This section applies only
+where `graphify-out/graph.json` exists on this machine; if it does not, ignore it
+and search the code directly.
+
+- For codebase questions, run `graphify query "<question>"` first, from the
+  sub-project folder. Use `graphify path "<A>" "<B>"` for relationships and
+  `graphify explain "<concept>"` for a single concept.
+- If `graphify-out/wiki/index.md` exists, use it for broad navigation. Read
+  `graphify-out/GRAPH_REPORT.md` only for architecture-level review.
+- After modifying code, run `graphify update .` from the sub-project folder
+  (AST-only, no API cost) and commit the refreshed shared outputs
+  (`graph.json`, `GRAPH_REPORT.md`, `graph.html`, `.graphify_labels.json`) with
+  the change. The machine-local files (`cache/`, `manifest.json`,
+  `.graphify_root`, `.graphify_python`, cost/temp files) are gitignored — never
+  force-add them.
+- The first graphs are AST-built from code (doc coverage is shallow — headings
+  and explicit references, not semantic extraction), so for docs and design
+  history keep using `CLAUDE.md`, `Backend/docs/` and a targeted search of
+  `DESIGN_HISTORY.md` as above. Run the `/graphify` skill for a semantic rebuild
+  over a sub-project's docs when that is worth its cost.
 
 ---
 
