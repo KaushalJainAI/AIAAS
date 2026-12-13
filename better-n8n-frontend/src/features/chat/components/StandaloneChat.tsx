@@ -30,6 +30,7 @@ import {
   Code,
   Slash,
   Cpu,
+  Info,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -64,7 +65,8 @@ import { forgetTranscript, readTranscript, writeTranscript } from '@/lib/transcr
 import type { ChatSessionSummary } from '@/api/chat';
 import orgsService from '@/api/orgs';
 
-import { useAIModels } from '@/hooks/useAIModels';
+import { useAIModels, useGuestFreeModels } from '@/hooks/useAIModels';
+import { GUEST_RATE_LIMIT_MESSAGE, isGuestRateLimitError } from '@/lib/streamErrors';
 import { pendingFromMetadata, useChatStream, type StreamEvent } from '../hooks/useChatStream';
 import { usePlanStream } from '@/hooks/usePlanStream';
 import { planProgress } from '@/lib/planStream';
@@ -293,9 +295,11 @@ export default function StandaloneChat() {
   });
 
   // --- Model Selection State ---
-  // Default to NVIDIA Nemotron 3 Super so the chat works out-of-the-box using
-  // the server-side NVIDIA_API_KEY (no per-user credential required).
+  // Signed-in default is OpenRouter's free router on the platform key;
+  // guests get their own free-model list below (see useGuestFreeModels).
   const { providers: dynamicProviders, meta: catalogueMeta, refresh: refreshModels } = useAIModels();
+  // The models a guest may pick (free OpenRouter rows); empty while signed in.
+  const { guestModels, guestPreferred } = useGuestFreeModels(isGuest);
 
   const {
     provider: llmProvider,
@@ -308,7 +312,10 @@ export default function StandaloneChat() {
     dropdownRef,
     select: selectModel,
     adopt: adoptSessionModel,
-  } = useChatModelSelection({ isGuest, providers: dynamicProviders, fallbackModel: catalogueMeta?.fallback?.model });
+  } = useChatModelSelection({
+    isGuest, providers: dynamicProviders, fallbackModel: catalogueMeta?.fallback?.model,
+    guestModels, guestPreferred,
+  });
 
   // Which rungs are on offer depends on the model chosen just above, so this
   // reads that selection rather than owning it. See `useEffortSelection` for
@@ -474,6 +481,10 @@ export default function StandaloneChat() {
   // Last no-credential failure, kept on screen (not just a toast) so the fix
   // — add a key in Credentials, then Verify it — stays visible while acted on.
   const [credentialError, setCredentialError] = useState<string | null>(null);
+  // A guest hit the free endpoint's rate limit. Kept on screen like the
+  // credential banner: the fix is to log in / upgrade, and a toast alone
+  // vanishes before anyone reaches it.
+  const [guestRateLimited, setGuestRateLimited] = useState(false);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [isReasoningExpanded, setIsReasoningExpanded] = useState(false);
   // Closed until asked for: the answer is what a turn is for, and its
@@ -1241,6 +1252,20 @@ export default function StandaloneChat() {
   };
 
   /**
+   * A guest hit the free endpoint's rate limit: say log in / upgrade — with
+   * a button to do it — instead of showing the throttle sentence. Also pins
+   * the banner above the composer, where the fix stays clickable after the
+   * toast goes.
+   */
+  const notifyGuestRateLimit = useCallback(() => {
+    setGuestRateLimited(true);
+    toast.error(GUEST_RATE_LIMIT_MESSAGE, {
+      duration: 12000,
+      action: { label: 'Log in', onClick: () => navigate('/login') },
+    });
+  }, [navigate]);
+
+  /**
    * Applies one SSE frame. Live turn state is folded by `useChatStream`; only
    * the effects that reach outside the turn are handled here.
    */
@@ -1348,7 +1373,14 @@ export default function StandaloneChat() {
         // tell the user what to change — no credential, no credit, a model the
         // provider retired — and each is a sentence or two, not a word.
         if (!replayed && typeof event.message === 'string') {
-          toast.error(event.message, { duration: 12000 });
+          if (isGuest && isGuestRateLimitError(event.message)) {
+            // The free endpoint's upstream 429 arrives as an in-stream error
+            // frame, not a transport failure: same log-in/upgrade prompt as
+            // the throttle 429, never the raw rate-limit sentence.
+            notifyGuestRateLimit();
+          } else {
+            toast.error(event.message, { duration: 12000 });
+          }
           // No-credential also pins a banner with the fix, since a toast alone
           // vanishes before anyone reaches Credentials + Verify.
           setCredentialError(isNoCredentialError(event.message) ? event.message : null);
@@ -1447,7 +1479,11 @@ export default function StandaloneChat() {
         // so the status frame's own `error?: string` has to be re-narrowed
         // here rather than assumed.
         if (!replayed && frame.status === 'error' && typeof frame.error === 'string') {
-          toast.error(frame.error);
+          if (isGuest && frame.error === GUEST_RATE_LIMIT_MESSAGE) {
+            notifyGuestRateLimit();
+          } else {
+            toast.error(frame.error);
+          }
           if (isNoCredentialError(frame.error)) setCredentialError(frame.error);
         }
         return;
@@ -1457,7 +1493,7 @@ export default function StandaloneChat() {
     // `runningKeys` is the signal that a run was created for this conversation
     // after the effect first ran (a brand-new session starts its run one tick
     // after `conversationId` is set).
-  }, [conversationId, runningKeys, resetStream, resetPlan, clearStreamStatus]);
+  }, [conversationId, runningKeys, resetStream, resetPlan, clearStreamStatus, isGuest, notifyGuestRateLimit]);
 
   /**
    * Send a message to a turn that is already running, instead of dropping it.
@@ -1719,6 +1755,7 @@ export default function StandaloneChat() {
     setInput('');
     setIsLoading(true);
     setCredentialError(null);
+    setGuestRateLimited(false);
 
     resetStream();
     resetPlan();
@@ -1727,7 +1764,7 @@ export default function StandaloneChat() {
     setIsLiveSourcesExpanded(false);
     setIsLiveMediaExpanded(false);
 
-    const meta: RunMeta = { optimisticId: userMessage.id as number, intent: intentToSend };
+    const meta: RunMeta = { optimisticId: userMessage.id as number, intent: intentToSend, guest: isGuest };
 
     try {
       let currentSessionId = conversationId;
@@ -1750,7 +1787,7 @@ export default function StandaloneChat() {
           }
         }
         if (!currentSessionId) {
-          const newSession = await chatService.guest.createSession(textToSend.slice(0, 30) + '...');
+          const newSession = await chatService.guest.createSession(textToSend.slice(0, 30) + '...', llmModel);
           meta.createdSession = true;
           currentSessionId = newSession.id;
           setConversationId(newSession.id);
@@ -1760,7 +1797,7 @@ export default function StandaloneChat() {
         startChatRun(
           sessionId,
           (onEvent, signal) =>
-            chatService.guest.sendMessageStream(sessionId, textToSend, onEvent, signal),
+            chatService.guest.sendMessageStream(sessionId, textToSend, llmModel, onEvent, signal),
           meta,
         );
       } else {
@@ -1840,7 +1877,17 @@ export default function StandaloneChat() {
       }
     } catch (err) {
       // Only session creation can throw here; stream failures surface as a
-      // run status frame instead.
+      // run status frame instead. A guest session create is itself under the
+      // guest throttles, so its 429 gets the log-in/upgrade prompt rather
+      // than an "Error: Request was throttled…" bubble in the transcript.
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      const message = err instanceof Error ? err.message : String(err);
+      if (isGuest && (status === 429 || isGuestRateLimitError(message) || /throttled/i.test(message))) {
+        setIsLoading(false);
+        clearStreamStatus();
+        notifyGuestRateLimit();
+        return;
+      }
       setIsLoading(false);
       clearStreamStatus();
       setMessages(prev => [...prev, {
@@ -1934,18 +1981,92 @@ export default function StandaloneChat() {
   // header now, so the composer is only the message box and its send controls.
   const runSettings = (
     <div className="flex items-center gap-1.5 min-w-0 shrink-0">
-                      {/* Model selector. Guests have nothing to select: the
-                          backend serves them one pinned model and ignores any
-                          model a client names, so they get a label rather than
-                          a dropdown whose choices would change nothing. */}
+                      {/* Model selector. Guests pick among the free OpenRouter
+                          models the backend lists (`guestModels`) — every one
+                          is free, and the backend refuses any other id on the
+                          platform key. One provider, so no provider grid: just
+                          the list, with the generally-available router marked. */}
                       {isGuest ? (
-                        <div
-                          className="flex items-center gap-2 h-11 md:h-8 px-3 rounded-md border border-transparent text-xs font-semibold text-muted-foreground/50"
-                          title="Guest mode runs on NVIDIA NIM — log in to choose a model"
-                        >
-                          <span className="inline max-w-[22vw] sm:max-w-[140px] truncate">
-                            {prettyModel(llmModel)}
-                          </span>
+                        <div className="relative min-w-0" ref={dropdownRef}>
+                          <button
+                            onClick={() => setShowModelDropdown(!showModelDropdown)}
+                            className={cn(
+                              "flex items-center gap-1.5 sm:gap-2 h-11 md:h-8 px-2.5 sm:px-3 rounded-full md:rounded-md transition-colors text-xs font-medium border min-w-0 max-w-[40vw] sm:max-w-none",
+                              showModelDropdown
+                                ? "bg-primary/10 border-primary/30 text-primary"
+                                : "border-transparent text-muted-foreground/50 hover:text-muted-foreground hover:bg-muted/40"
+                            )}
+                            title="Free OpenRouter models — log in to choose any model"
+                          >
+                            <Cpu size={14} className="shrink-0" />
+                            <span className="inline max-w-[22vw] sm:max-w-[140px] truncate">
+                              {guestModels.find(m => m.value === llmModel)?.name || prettyModel(llmModel)}
+                            </span>
+                            <ChevronDown className={cn("w-3 h-3 transition-transform duration-200", showModelDropdown && "rotate-180")} />
+                          </button>
+
+                          {showModelDropdown && (
+                            <>
+                              <div className="fixed inset-0 z-[9998]" onClick={() => setShowModelDropdown(false)} />
+                              <div className="absolute top-[calc(100%+8px)] right-0 w-[300px] max-w-[calc(100vw-2rem)] bg-card border border-border rounded-md shadow-lg z-[9999] backdrop-blur-2xl overflow-hidden animate-in slide-in-from-bottom-3 fade-in duration-200">
+                                <div className="p-3 border-b border-border/30">
+                                  <div className="relative">
+                                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground/30" />
+                                    <input
+                                      id="guest-model-search-input"
+                                      name="guest-model-search"
+                                      type="text"
+                                      placeholder="Search free models..."
+                                      value={modelSearchQuery}
+                                      onChange={(e) => setModelSearchQuery(e.target.value)}
+                                      className="w-full bg-muted/30 border border-border/20 pl-7 pr-3 py-1.5 rounded-md text-[11px] focus:ring-1 focus:ring-primary/30 outline-none placeholder:text-muted-foreground/30"
+                                      onClick={(e) => e.stopPropagation()}
+                                    />
+                                  </div>
+                                </div>
+                                <div className="max-h-[220px] overflow-y-auto px-2 py-2 space-y-0.5 scrollbar-thin scrollbar-thumb-border">
+                                  {guestModels
+                                    .filter(m => {
+                                      const q = modelSearchQuery.toLowerCase().trim();
+                                      if (!q) return true;
+                                      return m.name.toLowerCase().includes(q) || m.value.toLowerCase().includes(q);
+                                    })
+                                    .map(m => (
+                                      <button
+                                        key={m.value}
+                                        onClick={() => selectModel('openrouter', m.value)}
+                                        className={cn(
+                                          "w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-left transition-colors text-[12px]",
+                                          llmModel === m.value
+                                            ? "bg-primary text-primary-foreground shadow-md shadow-primary/20 font-bold"
+                                            : "hover:bg-muted/50 text-foreground/70 font-medium"
+                                        )}
+                                      >
+                                        <span className="flex-1 min-w-0 truncate">{m.name}</span>
+                                        {m.value === guestPreferred && (
+                                          <span className={cn(
+                                            "text-[7px] font-semibold px-1.5 py-0.5 rounded shrink-0",
+                                            llmModel === m.value
+                                              ? "bg-primary-foreground/20 text-primary-foreground"
+                                              : "bg-success-subtle text-emerald-500 border border-border"
+                                          )}>Generally available</span>
+                                        )}
+                                      </button>
+                                    ))}
+                                  {guestModels.length === 0 && (
+                                    <div className="py-6 text-center text-[10px] text-muted-foreground/40 font-medium italic">
+                                      Free models are loading…
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="px-3 py-2 border-t border-border/30 text-[10px] text-muted-foreground/60">
+                                  Free models only as a guest.{' '}
+                                  <Link to="/login" className="font-semibold text-primary hover:underline">Log in</Link>{' '}
+                                  to choose any model.
+                                </div>
+                              </div>
+                            </>
+                          )}
                         </div>
                       ) : (
                       <div className="relative min-w-0" ref={dropdownRef}>
@@ -2801,6 +2922,46 @@ export default function StandaloneChat() {
                     onClick={() => setCredentialError(null)}
                     aria-label="Dismiss"
                     className="shrink-0 rounded p-0.5 text-amber-600/60 transition-colors hover:bg-amber-500/20 hover:text-amber-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* A guest hit the free endpoint's rate limit. Persistent for
+                  the same reason as the credential banner above: the fix
+                  (log in / upgrade) needs to stay clickable after the toast
+                  has gone. */}
+              {guestRateLimited && isGuest && (
+                <div className="mb-2 flex items-start gap-2.5 rounded-md border border-primary-line bg-primary-subtle
+                                px-3.5 py-2.5 animate-in fade-in slide-in-from-bottom-2 duration-300">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[11px] leading-relaxed text-foreground">
+                      {GUEST_RATE_LIMIT_MESSAGE}
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                      <Link
+                        to="/login"
+                        className="text-[11px] font-bold text-primary hover:underline"
+                      >
+                        Log in →
+                      </Link>
+                      <Link
+                        to="/signup"
+                        className="text-[11px] font-bold text-primary hover:underline"
+                      >
+                        Create a free account
+                      </Link>
+                      <span className="text-[11px] text-muted-foreground">
+                        Upgrade any time for higher limits.
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setGuestRateLimited(false)}
+                    aria-label="Dismiss"
+                    className="shrink-0 rounded p-0.5 text-muted-foreground/60 transition-colors hover:bg-primary/10 hover:text-foreground"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>

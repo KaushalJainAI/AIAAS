@@ -4,12 +4,16 @@ Guest-mode helpers for anonymous AI chat.
 The guest pipeline is intentionally narrow:
   - One shared Django user (settings.GUEST_USER_EMAIL) owns every guest
     ChatSession so existing FK constraints stay intact.
-  - One provider and one model, pinned in code (GUEST_PROVIDER / GUEST_MODEL):
-    NVIDIA NIM serving Nemotron 3.5 Lightning. A guest has no picker and no
-    credential of their own, so there is nothing for a second model to be
-    chosen by — and an env knob that could point the demo somewhere else is a
-    way for the pinning to stop being true without anyone noticing.
-  - The key is the platform NVIDIA key, resolved through the same
+  - One provider — OpenRouter — and only its free models, as held in the
+    AIModel registry (`is_free` rows). A guest picks among them; no single
+    model is pinned for everyone, and a paid model can never be named here,
+    because the call runs on the platform key and an anonymous visitor must
+    not be able to spend it. `GUEST_PREFERRED_MODEL` is only the pre-selected
+    pick when a guest (or an old client that sends no model) has not chosen:
+    the free-models router, i.e. the generally-available option, because
+    OpenRouter routes it to whichever free model can serve the request
+    instead of betting on one model's capacity or lifespan.
+  - The key is the platform OpenRouter key, resolved through the same
     `credentials.resolution.platform_api_key` funnel every other platform-paid
     call uses, bypassing the per-user credential vault.
   - Streaming uses the same SSE format the frontend already handles for the
@@ -31,20 +35,21 @@ from llm.handlers.llm_base import ChatChunkParser, iter_sse_chunks
 
 logger = logging.getLogger(__name__)
 
-NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
-# The whole of guest mode's model policy. Nemotron 3.5 Lightning is free to
-# call on NIM, so an anonymous demo costs the platform nothing beyond the
-# platform key it already holds for authenticated fallback.
-# Pinned rather than read from settings: "guests only get this model" has to be
-# a property of the code, not of whichever .env the box happens to have.
+# The whole of guest mode's model policy: OpenRouter, free models only (the
+# registry's `is_free` rows for that provider — see `guest_free_models`).
 #
-# A single pinned name is one retirement away from a 410 the guest cannot act
-# on, which is exactly what happened to the previous pin — so the 410 branch in
-# `stream_guest_chat` logs the provider body for the operator and tells the
-# visitor to sign in, rather than rendering a model-voiced apology.
-GUEST_PROVIDER = "nvidia"
-GUEST_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+# `GUEST_PREFERRED_MODEL` is the pick offered when a guest has not chosen one
+# (and what an old session row falls back to): OpenRouter's free-models
+# router. It is the generally-available choice because the router is served
+# by whichever free model currently has capacity, so it neither dies with one
+# model's retirement (the failure that took the previous single-model pin,
+# NVIDIA NIM's Nemotron, down with a 410) nor queues behind one model's
+# rate limit. It is a preference, not a pin: any other free model above may
+# be picked instead, per session and per request.
+GUEST_PROVIDER = "openrouter"
+GUEST_PREFERRED_MODEL = "openrouter/free"
 
 # Whitelist of tools a guest is allowed to invoke from the agentic loop.
 GUEST_ALLOWED_TOOLS: frozenset[str] = frozenset({
@@ -69,6 +74,74 @@ def fits_token_budget(prompt_text: str, max_output_tokens: int) -> bool:
     """Return True if prompt + max output fits within GUEST_CHAT_MAX_TOKENS."""
     budget = getattr(settings, "GUEST_CHAT_MAX_TOKENS", 200_000)
     return _estimate_tokens(prompt_text) + max(0, int(max_output_tokens)) <= budget
+
+
+def guest_free_models():
+    """The models a guest may pick: active, free OpenRouter chat rows.
+
+    "Free" is the registry's `is_free` flag — the same one the authenticated
+    picker reads — so the guest list and the picker's Free badges can never
+    disagree about which models cost nothing. The preferred router sorts
+    first: it is the generally-available pick, and listing it first is what
+    makes it the pre-selection both here and in the UI.
+    """
+    from llm.models import AIModel
+
+    rows = list(
+        AIModel.objects.filter(
+            provider__slug=GUEST_PROVIDER,
+            provider__is_active=True,
+            is_active=True,
+            is_free=True,
+            supports_text_generation=True,
+        ).exclude(
+            supports_embedding_generation=True,
+            supports_image_generation=True,
+            supports_video_generation=True,
+            supports_audio_generation=True,
+        ).order_by("name")
+    )
+    rows.sort(key=lambda m: (m.value != GUEST_PREFERRED_MODEL, m.name.lower()))
+    return rows
+
+
+def guest_free_model_values() -> list[str]:
+    return [m.value for m in guest_free_models()]
+
+
+def is_guest_free_model(value: str | None) -> bool:
+    """Whether `value` is a model guest chat may run on the platform key.
+
+    An empty registry (seed not run yet) still allows the preferred router
+    id, which is a real free OpenRouter id whether or not a row holds it —
+    guest chat should not be dark on a fresh install for want of a re-seed.
+    """
+    value = (value or "").strip()
+    if not value:
+        return False
+    values = guest_free_model_values()
+    return value in values if values else value == GUEST_PREFERRED_MODEL
+
+
+def resolve_guest_model(requested: str | None = None, fallback: str | None = None) -> str | None:
+    """The model one guest turn runs on, or None when it may not run.
+
+    - a model the guest named: honoured only if it is a guest-free model —
+      naming a paid one is refused (None), never silently swapped, because
+      the spend would otherwise happen under a name nobody agreed to;
+    - no model named: the session's own model if it is still guest-free
+      (continuity for an ongoing conversation, and for old clients that send
+      no model at all), else the preferred router, else the first free
+      model, else the preferred id on an unseeded registry.
+    """
+    requested = (requested or "").strip()
+    if requested:
+        return requested if is_guest_free_model(requested) else None
+    fallback = (fallback or "").strip()
+    if fallback and is_guest_free_model(fallback):
+        return fallback
+    values = guest_free_model_values()
+    return values[0] if values else GUEST_PREFERRED_MODEL
 
 
 @sync_to_async
@@ -124,14 +197,18 @@ def get_guest_user_sync():
 async def stream_guest_chat(
     messages: list[dict],
     *,
+    model: str,
     temperature: float = 0.6,
     max_tokens: int = 4096,
 ) -> AsyncIterator[dict]:
     """
-    Stream a chat completion from NVIDIA NIM, always on GUEST_MODEL.
+    Stream a chat completion from OpenRouter on one guest-free `model`.
 
-    There is deliberately no `model` argument: a caller able to name a model is
-    a caller able to take guest mode off its one pinned model.
+    The caller resolves `model` through `resolve_guest_model` — this function
+    trusts that, and never re-checks the registry from async code. What it
+    does guarantee is the spend shape: the platform OpenRouter key, the one
+    model named, nothing else (no fallbacks list that could quietly land on
+    a paid variant, no tools).
 
     Yields dicts of shape:
       {"type": "content", "content": str}
@@ -154,7 +231,7 @@ async def stream_guest_chat(
         return
 
     payload = {
-        "model": GUEST_MODEL,
+        "model": model,
         "messages": messages,
         "temperature": float(temperature),
         "max_tokens": int(max_tokens),
@@ -167,11 +244,17 @@ async def stream_guest_chat(
 
     try:
         async with shared_client().stream(
-            "POST", f"{NIM_BASE_URL}/chat/completions",
+            "POST", f"{OPENROUTER_BASE_URL}/chat/completions",
             headers=headers, json=payload, timeout=120,
         ) as response:
             if response.status_code == 429:
-                yield {"type": "error", "message": "The demo is rate-limited right now. Try again shortly."}
+                # Wording matters: the frontend recognises this sentence and
+                # replaces it with the log-in/upgrade prompt, so it must say
+                # why logging in helps (higher limits) rather than only
+                # "try again shortly" — with < $10 of credits bought, the
+                # free tier's daily cap is account-wide across every free
+                # model, so switching models does not reset it.
+                yield {"type": "error", "message": "Rate limit exceeded on the free models. Log in for higher limits."}
                 return
             if response.status_code >= 500:
                 from llm.access import explain_provider_failure
@@ -185,19 +268,20 @@ async def stream_guest_chat(
 
                 body = (await response.aread()).decode("utf-8", "replace")[:300]
                 if response.status_code == 410:
-                    # The *server's* model reached end of life, not one the
-                    # guest chose — they have no picker and nothing to fix.
-                    # So they get an apology and the operator gets the body.
+                    # The guest's chosen free model reached end of life.
+                    # They can pick another free one; the body is logged for
+                    # the operator either way, because a retired row is a
+                    # registry problem, not a visitor problem.
                     logger.error(
                         "Guest chat model %s is retired: %s",
-                        GUEST_MODEL,
+                        model,
                         humanize_provider_body(body),
                     )
                     yield {
                         "type": "error",
                         "message": (
-                            "This demo's model is no longer available. Sign in "
-                            "to pick your own model, or try again later."
+                            "That free model is no longer available. Pick "
+                            "another free model, or log in to use any model."
                         ),
                     }
                     return

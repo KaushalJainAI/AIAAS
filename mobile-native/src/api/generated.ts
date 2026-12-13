@@ -637,6 +637,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/guest/models/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description The free OpenRouter models a guest may pick, preferred first.
+         *
+         *     Public on purpose — the picker is unauthenticated — and deliberately not
+         *     under the guest chat throttles: reading the list must not spend any of a
+         *     visitor's message budget. On an unseeded registry the preferred router
+         *     is listed alone, matching what `resolve_guest_model` allows there.
+         */
+        get: operations["api_chat_guest_models_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/guest/sessions/": {
         parameters: {
             query?: never;
@@ -8486,6 +8510,24 @@ export interface operations {
         };
     };
     api_chat_execute_tool_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_chat_guest_models_retrieve: {
         parameters: {
             query?: never;
             header?: never;
