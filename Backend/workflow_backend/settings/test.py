@@ -121,3 +121,8 @@ SESSION_NOTES_ENABLED = False
 # No native push in tests either: `notifications/tests/test_expo_push.py` mocks
 # the Expo HTTP client, and nothing may reach exp.host from a test run.
 EXPO_PUSH_ENABLED = False
+
+# U5: verification and every other mail go to the in-memory outbox, never SMTP
+# or the console. Django's test runner also forces this; it is pinned here so a
+# runner that does not (pytest without pytest-django) still cannot send.
+EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'

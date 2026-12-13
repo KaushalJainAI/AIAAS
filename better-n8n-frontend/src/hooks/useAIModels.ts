@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import nodeService, { type AIProvider, type CatalogueMeta } from '../api/nodeService';
 import { tokenManager } from '../api/client';
+import { chatService, type GuestFreeModel } from '../api/chat';
 
 /**
  * The provider/model catalogue, fetched once per session rather than once per
@@ -49,5 +50,27 @@ export function useAIModels() {
     error: (error as Error | null) ?? null,
     refresh: refetch,
     refreshCatalog,
+  };
+}
+
+/**
+ * The free OpenRouter models a guest may pick (`GET /chat/guest/models/`).
+ * The signed-in catalogue above needs auth, so it stays empty for guests;
+ * this is its public counterpart, fetched only while unauthenticated.
+ * `preferred` is the generally-available free router the backend lists
+ * first and pre-selects when a guest has not chosen one yet.
+ */
+export function useGuestFreeModels(enabled: boolean) {
+  const { data, isLoading } = useQuery({
+    queryKey: ['guest-models'],
+    queryFn: () => chatService.guest.listModels(),
+    enabled,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  return {
+    guestModels: (data?.models ?? []) as GuestFreeModel[],
+    guestPreferred: data?.preferred as string | undefined,
+    isLoading: enabled ? isLoading : false,
   };
 }

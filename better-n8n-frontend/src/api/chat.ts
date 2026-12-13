@@ -454,6 +454,24 @@ async function isTurnRunning(sessionId: string): Promise<boolean> {
   return (response.data.active ?? []).includes(sessionId);
 }
 
+/** One model a guest may pick: a free OpenRouter row from the registry. */
+export interface GuestFreeModel {
+  name: string;
+  value: string;
+  description: string;
+  is_free: boolean;
+  context_window: number;
+  supports_image_input: boolean;
+}
+
+/** `GET /chat/guest/models/`: provider, the pre-selected pick, and the list. */
+export interface GuestModelsResponse {
+  provider: string;
+  /** Generally-available free router; listed first and pre-selected. */
+  preferred: string;
+  models: GuestFreeModel[];
+}
+
 export const chatService = {
   async getSessions(): Promise<ChatSessionSummary[]> {
     const sessions: ChatSessionSummary[] = [];
@@ -493,6 +511,16 @@ export const chatService = {
 
   async deleteSession(id: string): Promise<void> {
     await apiClient.delete(`/chat/sessions/${id}/`);
+  },
+
+  /**
+   * How many things are running in a chat (the live turn and the runs it
+   * started). Deleting the chat stops them, so the delete confirm reads this
+   * first and warns about it.
+   */
+  async liveRuns(id: string): Promise<number> {
+    const response = await apiClient.get<{ live_runs: number }>(`/chat/sessions/${id}/live/`);
+    return response.data.live_runs;
   },
 
   /** Tick a saved reply's plan step done, or open it again (`set_plan_step`). */
@@ -740,12 +768,23 @@ export const chatService = {
 
   // --- Guest (unauthenticated) chat ---
   //
-  // The backend pins guest chat to one provider and one model
-  // (chat/guest/runtime.py), so nothing here sends one. The pair the UI shows
-  // lives in hooks/useChatModelSelection.ts.
+  // Guests pick among OpenRouter's free models (the backend's `is_free`
+  // registry rows, `chat/guest/runtime.py`). The chosen model is sent on
+  // create and on every turn; the backend re-validates it against the same
+  // free list and refuses a paid one, so the pick here is a preference, not
+  // an entitlement. Omitting the model keeps working: the backend falls
+  // back to the session's model, then to the generally-available free router.
   guest: {
-    async createSession(title: string = 'New Chat'): Promise<ChatSession> {
-      const response = await apiClient.post<ChatSession>('/chat/guest/sessions/', { title });
+    async listModels(): Promise<GuestModelsResponse> {
+      const response = await apiClient.get<GuestModelsResponse>('/chat/guest/models/');
+      return response.data;
+    },
+
+    async createSession(title: string = 'New Chat', model?: string): Promise<ChatSession> {
+      const response = await apiClient.post<ChatSession>('/chat/guest/sessions/', {
+        title,
+        ...(model ? { llm_model: model } : {}),
+      });
       return response.data;
     },
 
@@ -757,12 +796,13 @@ export const chatService = {
     async sendMessageStream(
       sessionId: string,
       content: string,
+      model: string | undefined,
       onEvent: (event: SseEvent) => void,
       signal?: AbortSignal,
     ): Promise<void> {
       return streamSse({
         path: `/chat/guest/sessions/${sessionId}/message/stream/`,
-        body: { content },
+        body: { content, ...(model ? { llm_model: model } : {}) },
         onEvent,
         signal,
         authenticated: false,

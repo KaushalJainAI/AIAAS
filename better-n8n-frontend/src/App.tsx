@@ -7,6 +7,7 @@ import ThemeSync from './components/layout/ThemeSync';
 import { useAuth } from './contexts/authState';
 import Sidebar from './components/layout/Sidebar';
 import MobileTopBar from './components/layout/MobileTopBar';
+import VerifyEmailBanner from './components/layout/VerifyEmailBanner';
 import MobileBottomNav from './components/layout/MobileBottomNav';
 import HubTabs from './components/layout/HubTabs';
 import { HubHeaderProvider } from './components/layout/hubHeader';
@@ -32,6 +33,9 @@ import { useShortcuts } from './hooks/useShortcuts';
 import { useRecentPagesTracker } from './hooks/useRecentPages';
 import { ShortcutsHelpHost } from './components/layout/ShortcutsHelp';
 import { useDocumentHead } from './hooks/useDocumentHead';
+import { withNext } from './lib/nextPath';
+import { tokenManager } from './api/client';
+import { Button } from './components/ui/Button';
 
 // Route-level code splitting.
 //
@@ -62,6 +66,7 @@ const Credentials = lazyPage(() => import('./pages/Credentials'));
 const Documents = lazyPage(() => import('./pages/Documents'));
 const Imagine = lazyPage(() => import('./pages/Imagine'));
 const OAuthCallback = lazyPage(() => import('./pages/OAuthCallback'));
+const VerifyEmail = lazyPage(() => import('./pages/VerifyEmail'));
 const Profile = lazyPage(() => import('./pages/Profile'));
 const Runs = lazyPage(() => import('./pages/Runs'));
 const Schedules = lazyPage(() => import('./pages/Schedules'));
@@ -80,15 +85,34 @@ const NotFound = lazyPage(() => import('./pages/NotFound'));
 const CommandMenu = lazy(() => import('./components/command/CommandMenu'));
 
 // Protected route wrapper
+/**
+ * The tokens are still stored but the profile could not be read: the server
+ * was unreachable, not refusing us. Offer a retry rather than signing out.
+ */
+function SessionUnreachable({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-background px-6 text-center">
+      <p className="text-muted-foreground">We could not reach the server to check your session.</p>
+      <Button variant="secondary" onClick={onRetry}>Try again</Button>
+    </div>
+  );
+}
+
 function ProtectedRoute({ children }: { children?: React.ReactNode }) {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, refreshUser } = useAuth();
+  const { pathname, search, hash } = useLocation();
 
   if (isLoading) {
     return <AppLoader label="Checking your session" />;
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    if (tokenManager.isAuthenticated()) {
+      return <SessionUnreachable onRetry={() => void refreshUser()} />;
+    }
+    // Sign-in brings the visitor back to the page they asked for (`?next=`),
+    // not to chat. The login screens read it through safeNext.
+    return <Navigate to={withNext('/login', `${pathname}${search}${hash}`)} replace />;
   }
 
   return children ? <>{children}</> : <Outlet />;
@@ -117,6 +141,7 @@ const Layout = () => {
   return (
     <div className="flex h-viewport w-full flex-col bg-background text-foreground overflow-hidden">
       <MobileTopBar />
+      <VerifyEmailBanner />
       <div className="flex flex-1 min-h-0 overflow-hidden">
         <Sidebar />
         <div className="flex-1 flex min-h-0 overflow-hidden relative">
@@ -264,6 +289,8 @@ const AppContent = () => {
               choosing "public" was meant to avoid. */}
           <Route path="/a/:slug" element={<PublicAgent />} />
           <Route path="/p/:slug" element={<PublishedPageView />} />
+          {/* U5: the link from the verification email. Public: the token is the credential. */}
+          <Route path="/verify-email" element={<VerifyEmail />} />
           <Route path="/" element={<LandingRoute />} />
           <Route path="/chat" element={<GuestChatRoute />} />
 

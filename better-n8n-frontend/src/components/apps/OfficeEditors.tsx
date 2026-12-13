@@ -23,6 +23,7 @@ import OfficePreview, { DeckSlide } from '../files/OfficePreview';
 import {
   Divider, EditorError, EditorLoading, SaveStatus, StaleBanner, ToolButton, Toolbar,
 } from './EditorChrome';
+import { saveAsCopy, useEditorSafety } from './useEditorSafety';
 import { useRegisterSave } from './useSave';
 import { useHistory } from '../../lib/history';
 import { isEditableTarget, isRedoKey, isSaveKey, isUndoKey } from '../../lib/editorKeys';
@@ -134,14 +135,14 @@ function useSpecFile<T>(
     [doc.id, qc, saving, pick],
   );
 
-  const saveDraft = useCallback(async (): Promise<boolean> => {
+  const saveDraft = useCallback(async (keepalive = false): Promise<boolean> => {
     const current = specRef.current;
     if (!draftOf || current === null || saving) return false;
     const body = draftOf(current);
     if (!body) return true;
     setSaving(true);
     try {
-      const saved = await documentsService.saveDraft(doc.id, body, etag.current);
+      const saved = await documentsService.saveDraft(doc.id, body, etag.current, { keepalive });
       etag.current = saved.updated_at;
       setParked(JSON.stringify(current));
       qc.invalidateQueries({ queryKey: ['documents'] });
@@ -157,36 +158,11 @@ function useSpecFile<T>(
 
   // Autosave after a quiet pause: a draft parks the state cheaply, and the
   // bytes rebuild after quiet. The Save button is gone; this is the save.
-  const dirtyRef = useRef(dirty);
-  useEffect(() => {
-    dirtyRef.current = dirty;
-  }, [dirty]);
   useEffect(() => {
     if (!draftOf || !dirty || stale || loading) return;
     const t = window.setTimeout(() => void saveDraft(), 1500);
     return () => window.clearTimeout(t);
   }, [draftOf, dirty, stale, loading, spec, saveDraft]);
-
-  // Flush the draft when the tab is hidden or closed.
-  const draftRef = useRef(saveDraft);
-  useEffect(() => {
-    draftRef.current = saveDraft;
-  });
-  useEffect(() => {
-    if (!draftOf) return;
-    const onHidden = () => {
-      if (document.visibilityState === 'hidden' && dirtyRef.current) void draftRef.current();
-    };
-    const onHide = () => {
-      if (dirtyRef.current) void draftRef.current();
-    };
-    document.addEventListener('visibilitychange', onHidden);
-    window.addEventListener('pagehide', onHide);
-    return () => {
-      document.removeEventListener('visibilitychange', onHidden);
-      window.removeEventListener('pagehide', onHide);
-    };
-  }, [draftOf]);
 
   const reload = () => {
     setLoading(true);
@@ -195,7 +171,33 @@ function useSpecFile<T>(
     setNonce((n) => n + 1);
   };
 
-  return { spec, setSpec, full, loading, error, saving, stale, dirty, save, reload, undo, redo };
+  // "Keep mine as a copy": the deck's state goes into a copy made from the
+  // current file (a full save, so the copy's .pptx is rebuilt at once), then
+  // the saved deck loads. The original is never overwritten.
+  const keepCopy = async () => {
+    const current = specRef.current;
+    const body = draftOf && current !== null ? draftOf(current) : null;
+    if (!body || !('spec' in body)) return;
+    try {
+      await saveAsCopy(doc, (copyId) => documentsService.editOffice(copyId, body));
+      reload();
+    } catch (err) {
+      toast.error('Could not save a copy', apiErrorMessage(err, 'Please try again.'));
+    }
+  };
+
+  // Leaving or returning: the pending state is parked as a draft now, keepalive.
+  useEditorSafety({
+    docId: doc.id,
+    pending: dirty || saving,
+    etag,
+    onNewer: reload,
+    flush: () => {
+      if (draftOf) void saveDraft(true);
+    },
+  });
+
+  return { spec, setSpec, full, loading, error, saving, stale, dirty, save, keepCopy, reload, undo, redo };
 }
 
 function ReadOnlyNotice({ children }: { children: React.ReactNode }) {
@@ -385,7 +387,7 @@ export function SlidesEditor({ doc, onDirtyChange }: EditorProps) {
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={(e) => specKeys(e, save, file.undo, file.redo)}
     >
-      {file.stale && <StaleBanner onReload={file.reload} onOverwrite={() => save(false)} />}
+      {file.stale && <StaleBanner onReload={file.reload} onKeepCopy={() => void file.keepCopy()} />}
       <Toolbar>
         <div className="relative">
           <ToolButton onClick={() => setAddOpen((o) => !o)} title="New slide">

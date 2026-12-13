@@ -75,7 +75,7 @@ class SaveAndRunTests(APITestCase):
         async def resolved(agent, user):
             return 'chatgpt', 'chatgpt/gpt-6-luna', None
 
-        async def no_guardrails(agent, user):
+        async def no_guardrails(agent, user, **_kwargs):
             return None
 
         async def preflight(**_kwargs):

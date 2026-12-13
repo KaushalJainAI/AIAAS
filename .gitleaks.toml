@@ -1,0 +1,27 @@
+# Secret scan for CI (.github/workflows/secrets.yml) and local runs.
+# Gitleaks' default rules, plus an allowlist for the obviously fake values tests
+# and docs use. A value is skipped only if it looks fake (test, fake, example,
+# placeholder, 0123..., your-...), never because of the file it sits in: a real
+# key pasted into a test must still fail.
+#
+# Local run (Docker):
+#   docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 \
+#     git /repo --redact --config /repo/.gitleaks.toml --log-opts="-1"
+
+title = "AIAAS secret scan"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Obviously fake values used by tests and docstrings"
+regexTarget = "match"
+regexes = [
+  '''(?i)(test|fake|dummy|example|placeholder|changeme|your[-_])''',
+  '''0123456789''',
+  '''(?i)abcdef''',
+  '''(?i)x{6,}''',
+]
+paths = [
+  '''(^|/)\.env\.example$''',
+]

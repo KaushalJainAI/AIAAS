@@ -20,6 +20,7 @@ from chat.tools.google import calendar, gmail
 from core.safety import outbound
 from messaging import holds
 from messaging.models import MessagingAccount, PendingSend
+from core.tests.verified_users import verified_user
 
 User = get_user_model()
 
@@ -30,7 +31,7 @@ EVAL = {'caller': 'eval'}
 
 class EvalMessageTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user('evaluator', 'e@example.com', 'pw')
+        self.user = verified_user('evaluator', 'e@example.com', 'pw')
         MessagingAccount.objects.create(
             user=self.user, channel='slack', label='team', verified=True)
         self.slack = mock.AsyncMock(return_value='ts-1')
@@ -75,7 +76,7 @@ class EvalEmailTests(TestCase):
     ARGS = {'to': 'bob@example.com', 'subject': 'Hi', 'body': 'Body text'}
 
     def setUp(self):
-        self.user = User.objects.create_user('mailer', 'm@example.com', 'pw')
+        self.user = verified_user('mailer', 'm@example.com', 'pw')
         self.send_json = mock.AsyncMock(return_value={'id': 'm1', 'threadId': 't1'})
 
     def send(self, args=None):
@@ -121,7 +122,7 @@ class EvalCalendarTests(TestCase):
               'attendees': ['bob@example.com']}
 
     def setUp(self):
-        self.user = User.objects.create_user('calendareval', 'caleval@example.com', 'pw')
+        self.user = verified_user('calendareval', 'caleval@example.com', 'pw')
         self.send_json = mock.AsyncMock(
             return_value={'id': 'e1', 'summary': 'Offsite', 'attendees': []})
         self.get_json = mock.AsyncMock(return_value={
@@ -205,7 +206,7 @@ class EvalApiCallerTests(TestCase):
     def setUp(self):
         from datasources.models import ApiConnection
 
-        self.user = User.objects.create_user('apieval', 'apieval@example.com', 'pw')
+        self.user = verified_user('apieval', 'apieval@example.com', 'pw')
         self.conn = ApiConnection.objects.create(
             user=self.user, name='Eval API', base_url='https://93.184.216.34/v1',
             auth={'type': 'none'}, allowed_methods=['GET', 'POST'])

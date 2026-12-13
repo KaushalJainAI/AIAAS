@@ -21,6 +21,14 @@ def sweep_recycle_bin():
     return run_recycle_sweep()
 
 
+@shared_task(name='inference.sweep_pending_drafts', ignore_result=True)
+def sweep_pending_drafts():
+    """Beat path for orphaned office drafts (F8); the in-process scheduler runs
+    the same function where no broker exists."""
+    from .drafts import sweep_orphaned_drafts
+    return sweep_orphaned_drafts()
+
+
 @shared_task(name='inference.sweep_stalled_documents', ignore_result=True)
 def sweep_stalled_documents():
     """Beat path for the stalled-document re-queue (F6); the in-process
@@ -213,7 +221,11 @@ class DocumentIndexingService:
         """Add document to the platform-wide shared KB (KB id=-1 by convention).
 
         The platform KB stays vector-only by convention regardless of the
-        source KB's backend: it exists for cross-user semantic discovery."""
+        source KB's backend: it exists for cross-user semantic discovery.
+
+        The file is marked shared only after its copy is saved (T3). A failure
+        leaves it private, so the person can share it again.
+        """
         try:
             doc = Document.objects.get(id=document_id)
             logger.info(f"Sharing document {document_id} to platform KB")
@@ -227,11 +239,14 @@ class DocumentIndexingService:
                     'name': doc.name,
                     'user_id': user_id,
                     'shared': True,
-                    'sharing_mode': doc.sharing_mode,
+                    'sharing_mode': 'shared_read',
                 })
                 return "Added"
 
             result = async_to_sync(_share)()
+            if result in ("Added", "Skipped (duplicate)"):
+                Document.objects.filter(id=doc.id, sharing_mode='private').update(
+                    sharing_mode='shared_read', is_shared=True, shared_at=timezone.now())
             logger.info(f"Platform KB: doc {document_id} → {result}")
             return result
 

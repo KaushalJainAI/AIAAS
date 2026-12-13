@@ -12,10 +12,17 @@ aiaas.kaushaljain.com {
 	}
 }
 
-# Reaching the box by IP (or any other host) still answers, over plain http,
-# so a deploy can be verified before DNS/TLS is in the picture.
+# Any other host, the bare IP included, reaches no part of the app over plain
+# http: it used to serve the whole app here, so a login by IP sent the password
+# and tokens unencrypted. Only /health still answers (frontend nginx's own
+# check), so a deploy can be verified before DNS/TLS is in the picture; every
+# other request is sent to the https site. The redirect is temporary (302) so a
+# browser does not remember it for a box whose DNS is not set up yet.
 :80 {
-	reverse_proxy frontend:80 {
-		flush_interval -1
+	handle /health {
+		reverse_proxy frontend:80
+	}
+	handle {
+		redir https://aiaas.kaushaljain.com{uri}
 	}
 }

@@ -22,6 +22,7 @@ from skills.models import Skill
 from agents import publishing
 from agents.models import SharedAgent, SubAgent
 from agents.config import AgentSerializer
+from core.tests.verified_users import verified_user
 
 
 def curated(name):
@@ -32,7 +33,7 @@ class PublishingProjectionTests(APITestCase):
     """`to_shareable` — what leaves an account, and what cannot."""
 
     def setUp(self):
-        self.user = User.objects.create_user('author', 'a@example.com', 'pw')
+        self.user = verified_user('author', 'a@example.com', 'pw')
         self.kb = KnowledgeBase.objects.create(user=self.user, name='Vendor records')
         self.skill = Skill.objects.create(
             user=self.user, title='GSTIN rules', content='...'
@@ -101,7 +102,7 @@ class PublishingProjectionTests(APITestCase):
     def test_the_published_config_is_installable(self):
         """A projection the serializer refuses is a listing nobody can use."""
         config, requirements = publishing.to_shareable(self.agent)
-        other = User.objects.create_user('other', 'o@example.com', 'pw')
+        other = verified_user('other', 'o@example.com', 'pw')
         kb = KnowledgeBase.objects.create(user=other, name='Theirs')
         skill = Skill.objects.create(user=other, title='Theirs', content='.')
         request = type('R', (), {'user': other})()
@@ -129,7 +130,7 @@ class PublishingProjectionTests(APITestCase):
 
 class ShareEndpointTests(APITestCase):
     def setUp(self):
-        self.user = User.objects.create_user('author', 'a@example.com', 'pw')
+        self.user = verified_user('author', 'a@example.com', 'pw')
         self.client.force_authenticate(user=self.user)
         self.agent = SubAgent.objects.create(
             user=self.user, name='Reconciler', prompt='Reconcile invoices.',
@@ -180,7 +181,7 @@ class ShareEndpointTests(APITestCase):
 
     def test_two_authors_can_publish_the_same_name(self):
         self.client.post(self.url, {'tagline': 'Mine.'}, format='json')
-        other = User.objects.create_user('other', 'o@example.com', 'pw')
+        other = verified_user('other', 'o@example.com', 'pw')
         theirs = SubAgent.objects.create(user=other, name='Reconciler')
         self.client.force_authenticate(user=other)
         response = self.client.post(
@@ -191,7 +192,7 @@ class ShareEndpointTests(APITestCase):
         self.assertNotEqual(response.data['slug'], 'reconciler')
 
     def test_you_cannot_publish_somebody_elses_agent(self):
-        other = User.objects.create_user('other', 'o@example.com', 'pw')
+        other = verified_user('other', 'o@example.com', 'pw')
         theirs = SubAgent.objects.create(user=other, name='Theirs')
         response = self.client.post(
             reverse('orchestrator:agent_share', args=[theirs.id]),
@@ -235,8 +236,8 @@ class ExploreTests(APITestCase):
     """What each viewer may see, and install."""
 
     def setUp(self):
-        self.author = User.objects.create_user('author', 'a@example.com', 'pw')
-        self.viewer = User.objects.create_user('viewer', 'v@example.com', 'pw')
+        self.author = verified_user('author', 'a@example.com', 'pw')
+        self.viewer = verified_user('viewer', 'v@example.com', 'pw')
         self.agent = SubAgent.objects.create(
             user=self.author, name='Reconciler', prompt='Reconcile.',
             tool_grants={'webSearch': True},
@@ -362,7 +363,7 @@ class PublicCatalogueTests(APITestCase):
     """
 
     def setUp(self):
-        self.author = User.objects.create_user('author', 'a@example.com', 'pw')
+        self.author = verified_user('author', 'a@example.com', 'pw')
         self.agent = SubAgent.objects.create(
             user=self.author, name='Reconciler', prompt='Reconcile.',
             tool_grants={'webSearch': True},
@@ -474,7 +475,7 @@ class PublicCatalogueTests(APITestCase):
     def test_a_public_agent_is_also_listed_to_signed_in_users(self):
         """`public` is wider than `platform`, not parallel to it."""
         self.publish('public')
-        viewer = User.objects.create_user('viewer', 'v@example.com', 'pw')
+        viewer = verified_user('viewer', 'v@example.com', 'pw')
         self.client.force_authenticate(user=viewer)
         response = self.client.get(reverse('orchestrator:template_list'))
         self.assertIn('reconciler', {t['slug'] for t in response.data})

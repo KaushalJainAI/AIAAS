@@ -6,6 +6,7 @@ from typing import Optional
 from django.conf import settings
 
 from ..models import Generation
+from ..spend import KINDS, check_caps, record_generation
 from .events import broadcast_generation
 from .openrouter import MissingOpenRouterCredentialError, OpenRouterService
 
@@ -137,6 +138,10 @@ def run_image_generation(generation: Generation, service: OpenRouterService) -> 
                 "cost_usd": result["cost"],
             }
     generation.save()
+    # Settle the reserved ledger row to what the provider reported (or keep
+    # the estimate), and mark it failed when the call produced no image.
+    record_generation(generation, reported_usd=result.get("cost"),
+                      failed="error" in result)
     if generation.status == "completed" and generation.output_url:
         try:
             from .documents import persist_generation_as_document
@@ -169,7 +174,8 @@ def run_generation(generation: Generation) -> Generation:
         # The model second opinion, only once the patterns passed.
         from core.safety import moderation
 
-        refused = moderation.check(generation.prompt or '', where='image prompt')
+        refused = moderation.check(generation.prompt or '', where='image prompt',
+                                   user_id=generation.user_id)
     if refused is not None:
         generation.status = "failed"
         generation.error_message = refused.message
@@ -186,6 +192,22 @@ def run_generation(generation: Generation) -> Generation:
         broadcast_generation(generation, "generation.failed")
         return generation
 
+    # The daily caps, before any money is spent. A refusal is a failed row
+    # with the sentence the UI shows; no provider call and no ledger row.
+    reserved = False
+    if generation.type in KINDS:
+        refusal = check_caps(generation.user, generation.type)
+        if refusal is not None:
+            generation.status = "failed"
+            generation.error_message = refusal
+            generation.save()
+            broadcast_generation(generation, "generation.failed")
+            return generation
+        # Reserve the allowance now, with the estimate, so requests that arrive
+        # together cannot all pass the check. The outcome settles this row.
+        record_generation(generation)
+        reserved = True
+
     try:
         if generation.type == "image":
             if settings.RUN_WORKFLOWS_ASYNC:
@@ -199,11 +221,14 @@ def run_generation(generation: Generation) -> Generation:
                 generation.status = "failed"
                 generation.error_message = result["error"]
                 generation.save()
+                record_generation(generation, failed=True)
             else:
                 generation.status = "pending"
                 generation.job_id = result["job_id"]
                 generation.polling_url = result["polling_url"]
                 generation.save()
+                # The job's cost is settled when the poll collects it
+                # (`video_poll.poll_video_once`), with the provider's figure.
                 # O2: no `.delay()` here — production runs no Celery
                 # worker, so the enqueued poll never ran and the billed
                 # job stayed `pending` for ever. The in-process
@@ -220,6 +245,7 @@ def run_generation(generation: Generation) -> Generation:
                 generation.output_url = result["url"]
                 generation.output_urls = [result["url"]]
             generation.save()
+            record_generation(generation, failed="error" in result)
             if generation.status == "completed" and generation.output_url:
                 try:
                     from .documents import persist_generation_as_document
@@ -238,6 +264,8 @@ def run_generation(generation: Generation) -> Generation:
         generation.status = "failed"
         generation.error_message = str(e)
         generation.save()
+        if reserved:
+            record_generation(generation, failed=True)
 
     if generation.status in ("completed", "failed"):
         broadcast_generation(

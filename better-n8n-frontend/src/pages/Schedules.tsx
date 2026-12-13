@@ -39,6 +39,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { toast } from 'sonner';
+import { apiErrorMessage } from '../lib/apiError';
 import {
   AlertTriangle,
   CalendarClock,
@@ -226,11 +228,15 @@ function TriggerCard({ trigger, onEdit }: {
       setRunId(res.execution_id ?? null);
       invalidate();
     },
+    onError: (err) => toast.error(apiErrorMessage(err, 'Could not run this schedule now.')),
   });
 
+  // Every mutation below says so when it fails. Without it a rejected change
+  // just snaps the control back, and the person cannot tell why.
   const toggle = useMutation({
     mutationFn: (enabled: boolean) => triggersService.update(trigger.id, { enabled }),
     onSuccess: invalidate,
+    onError: (err) => toast.error(apiErrorMessage(err, 'Could not change whether this schedule is on.')),
   });
 
   // The two fixes that live on the agent, not the schedule: letting it run
@@ -239,16 +245,19 @@ function TriggerCard({ trigger, onEdit }: {
   const allowUnattended = useMutation({
     mutationFn: () => agentsService.update(trigger.subagent, { allowUnattended: true }),
     onSuccess: () => { setConfirmAllow(false); invalidate(); },
+    onError: (err) => toast.error(apiErrorMessage(err, 'Could not allow unattended runs for this agent.')),
   });
 
   const resumeAgent = useMutation({
     mutationFn: () => agentsService.update(trigger.subagent, { status: 'active' }),
     onSuccess: invalidate,
+    onError: (err) => toast.error(apiErrorMessage(err, 'Could not resume this agent.')),
   });
 
   const remove = useMutation({
     mutationFn: () => triggersService.remove(trigger.id),
     onSuccess: invalidate,
+    onError: (err) => toast.error(apiErrorMessage(err, 'Could not delete this schedule.')),
   });
 
   // Rotation is instant and there is no grace period: a leaked credential that
@@ -257,6 +266,7 @@ function TriggerCard({ trigger, onEdit }: {
   const rotate = useMutation({
     mutationFn: () => triggersService.rotateSecret(trigger.id),
     onSuccess: () => { setConfirmRotate(false); invalidate(); },
+    onError: (err) => toast.error(apiErrorMessage(err, 'Could not rotate this webhook secret.')),
   });
 
   const mode = MODE_COPY[trigger.mode];
@@ -701,14 +711,17 @@ function NewTriggerPicker({ mode, onPick, onCancel }: {
   );
 }
 
+const NO_TRIGGERS: Trigger[] = [];
+
 export default function Schedules() {
-  const { data: triggers = [], isLoading } = useQuery({
+  const { data: listing, isLoading } = useQuery({
     queryKey: ['triggers'],
-    queryFn: () => triggersService.list(),
+    queryFn: () => triggersService.listPage(),
     // The sweep runs every minute; anything much slower than this would show a
     // "next due" that has already passed.
     refetchInterval: 30_000,
   });
+  const triggers = listing?.triggers ?? NO_TRIGGERS;
   // Whether anything is running the sweep. Polled slowly: the lease renews
   // every 30s, so a minute is plenty to notice it stopped — and this is the
   // message that would have caught "nothing ever fires" on day one.
@@ -766,6 +779,13 @@ export default function Schedules() {
             New schedule
           </button>
         </div>
+
+        {listing?.truncated && (
+          <p role="status" className="mb-4 flex items-center gap-1.5 text-[12px] text-muted-foreground">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            Showing the first {listing.limit ?? triggers.length} schedules. Some are not listed here.
+          </p>
+        )}
 
         {isLoading ? (
           <div className="flex items-center gap-2 text-muted-foreground text-sm">

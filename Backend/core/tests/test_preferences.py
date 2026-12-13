@@ -244,20 +244,25 @@ class EmailChangeTests(APITestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(sent, {})
 
-    def test_an_address_another_account_holds_is_refused(self):
+    def test_an_address_another_account_holds_gets_the_same_answer_and_no_code(self):
+        # U4: a taken address answers like a free one; its owner is told instead
+        # (`core/tests/test_signup_and_login_privacy.py`).
         User.objects.create_user(username='x', email='new@example.com', password='pw')
         response, sent = self._request()
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['detail'], 'A code was sent to new@example.com.')
         self.assertEqual(sent, {})
 
 
 class RegistrationEmailTests(APITestCase):
-    def test_an_address_already_registered_is_refused(self):
+    def test_an_address_already_registered_gets_the_generic_answer(self):
+        # U4: a taken address is answered exactly as a free one, with no 400 that
+        # names the email (`core/tests/test_signup_and_login_privacy.py`).
         User.objects.create_user(username='first', email='taken@example.com',
                                  password='pw')
         response = self.client.post('/api/auth/register/', {
             'username': 'second', 'email': 'Taken@example.com',
             'password': 'Sufficiently-long-9', 'password2': 'Sufficiently-long-9',
         }, format='json')
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('email', response.data)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data, {'message': 'Check your email to continue.'})

@@ -1,7 +1,48 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { cn } from '../../lib/utils';
 import { usePresence } from '../../hooks/usePresence';
+
+/**
+ * Open modals, bottom to top. Escape and Tab belong to the top one only, so a
+ * confirm opened over a form closes itself and leaves the form (and its edits)
+ * alone, and Tab cannot wander into the page under the top dialog.
+ */
+const openModals: symbol[] = [];
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), ' +
+  'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** The focusable controls inside `root` that are not inside an inert subtree. */
+function focusables(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+    (el) => !el.closest('[inert]'),
+  );
+}
+
+/** Keeps Tab and Shift+Tab inside `dialog`, wrapping at either end. */
+function trapTab(event: KeyboardEvent, dialog: HTMLElement) {
+  const items = focusables(dialog);
+  if (items.length === 0) {
+    event.preventDefault();
+    dialog.focus();
+    return;
+  }
+  const first = items[0];
+  const last = items[items.length - 1];
+  const active = document.activeElement;
+  const outside = !dialog.contains(active);
+  if (event.shiftKey) {
+    if (active === first || outside) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (active === last || outside) {
+    event.preventDefault();
+    first.focus();
+  }
+}
 
 interface ModalProps {
   onClose: () => void;
@@ -45,22 +86,50 @@ export function Modal({ onClose, children, size = 'md', label, open = true }: Mo
   const { present, state } = usePresence(open, EXIT_MS);
   const exiting = state === 'exit';
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // Read through a ref so a parent that passes a new onClose on every render
+  // does not re-run the effect below, which would reorder the stack.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
   // Only while open: a caller that keeps the Modal mounted with `open={false}`
-  // (to get the exit animation) must not keep the page scroll-locked or have
-  // Escape fire its onClose.
+  // (to get the exit animation) must not keep the page scroll-locked, take
+  // Escape or hold focus.
   useEffect(() => {
     if (!open) return;
+    const id = Symbol('modal');
+    openModals.push(id);
+
+    // Where focus was before the dialog took it, to hand it back on close.
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (openModals[openModals.length - 1] !== id) return;
+      if (e.key === 'Escape') {
+        onCloseRef.current();
+      } else if (e.key === 'Tab' && dialogRef.current) {
+        trapTab(e, dialogRef.current);
+      }
     };
     window.addEventListener('keydown', onKey);
+
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.contains(document.activeElement)) {
+      (focusables(dialog)[0] ?? dialog).focus();
+    }
+
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       window.removeEventListener('keydown', onKey);
+      const at = openModals.indexOf(id);
+      if (at >= 0) openModals.splice(at, 1);
       document.body.style.overflow = prev;
+      if (opener && opener.isConnected && !dialog?.contains(opener)) opener.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!present) return null;
 
@@ -74,9 +143,13 @@ export function Modal({ onClose, children, size = 'md', label, open = true }: Mo
       role="presentation"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={label}
+        // Focusable itself, so focus has somewhere to land when the dialog has
+        // no controls of its own.
+        tabIndex={-1}
         // A closing dialog must not take clicks or focus while it fades.
         inert={exiting}
         onClick={(e) => e.stopPropagation()}

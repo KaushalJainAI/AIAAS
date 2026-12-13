@@ -380,7 +380,10 @@ class AgentSerializer(serializers.Serializer):
     # Guardrails
     autonomy = serializers.ChoiceField(choices=sorted(AUTONOMY), required=False, default='ask')
     notifyOnHitl = serializers.BooleanField(required=False, default=True)
-    spendCapRupees = serializers.IntegerField(required=False, default=500, min_value=0)
+    # Rupees a month, or null for unlimited. Zero is a real cap: no spend at all.
+    spendCapRupees = serializers.IntegerField(
+        required=False, default=500, min_value=0, allow_null=True,
+    )
     # The other half of the blast radius, and the one that was missing. The
     # spend cap is monthly and per agent: it says nothing about how long a
     # single run may hold an event-loop slot, a checkpointer and a DB

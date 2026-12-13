@@ -219,7 +219,7 @@ export default function ShareDialog({ doc, onClose, beforeShare }: Props) {
                 </button>
               </div>
               <p className="mt-3 text-[12px] leading-relaxed text-muted-foreground">
-                The link shows the file as it is right now. If you change the file, share it again to send the new version.
+                The link shows the file as it was when you last shared it. Share it again to update the same link to the new version.
               </p>
             </section>
           ) : (

@@ -89,6 +89,15 @@ const RULES: Rule[] = [
     action: onAgent('Raise the step limit'),
   },
   {
+    // chat/tools/google/client.py: "The Google connection has expired or was
+    // revoked. Ask the user to reconnect Google on the Connections page.", and
+    // "Google is not connected.", "Google refused the connection even after
+    // refreshing it." Above the key rule, which would call it an AI key.
+    test: /\bgoogle\b.*\b(reconnect|expired|revoked|not connected|refused the connection)\b|\breconnect google\b/,
+    headline: 'Google needs to be reconnected.',
+    action: fixed('Reconnect Google', '/connections'),
+  },
+  {
     // llm/access.py ~410 ("out of credit") and ~730 ("used all your credits").
     // Above the key rule: "Credentials" contains "credential".
     test: /credit|insufficient|quota|\b402\b/,

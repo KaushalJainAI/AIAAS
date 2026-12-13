@@ -65,7 +65,7 @@ configures tool by tool.
 | Control | Threat | Code |
 |---|---|---|
 | Input sanitizer | *Direct* attempts — read through disguises (look-alike letters, invisible characters, leetspeak, spacing, base64). Refuses the whole message; never rewrites it. | `core/safety/security.py`, `core/http/middleware.py` |
-| Taint flag | A tool result that addresses an AI marks the turn; `auto` then asks before anything irreversible, and memory becomes read-only. Patterns first; then, in an `auto`/`full` turn with no pattern hit, a model is asked about each new untrusted result (plain prose passes the patterns). A hit taints the turn; the model fails open, verdicts are cached in memory (512, LRU), and `ask`/`review` never ask. | `core/safety/provenance.py::instruction_shaped`, `core/safety/moderation.py::injection_check` / `first_injection`, `chat/turn/agent.py::_model_taint` |
+| Taint flag | A tool result that addresses an AI marks the turn; `auto` then asks before anything irreversible, and memory becomes read-only. Patterns first; then, in an `auto`/`full` turn with no pattern hit, a model is asked about each new untrusted result (plain prose passes the patterns). A hit taints the turn; the model fails open, verdicts are cached in memory (512, LRU), and `ask`/`review` never ask. The mark is **sticky for the turn**: every source is recorded in graph state (`AgentState.taint`, first seen first), so curation folding the poisoned result out of the transcript, or a pause and resume, does not clear it. A new turn starts clean. | `core/safety/provenance.py::instruction_shaped`, `core/safety/moderation.py::injection_check` / `first_injection`, `chat/turn/agent.py::_taint_sources` / `_model_taint` |
 | Enclosed third-party text | Every tool result and uploaded file reaches the model inside `<untrusted_data source="…" tag="…">`. The tag is random per request, and any envelope marker inside the text is neutralised, so a page cannot close its own envelope. A tool whose output is only ours declares `trusted_output=True` (clock, planning, charts, ask) and is not enclosed. Refusals are our own sentences and are never enclosed. The tag is made once per run and kept across an approval pause and resume, so every envelope in a run shares one tag. | `core/safety/provenance.py::wrap_untrusted`, `chat/turn/agent.py::enclose_result`, `chat/tools/registry.py` (`trusted_output`) |
 | Uploads and search seeds | An uploaded file's text, and the result of a `/search` or `/research` seed that runs before the first model call, are enclosed and scanned like a tool result. Patterns run in every mode; in `auto`/`full` the model is asked when they find nothing. A hit taints the turn as `upload`, or as the seed's tool name. A raw PDF or office file (sent as a file block, not wrapped) is scanned through its extracted text the same way, and the question carries one trusted line saying attached files are third-party content. A raw image is read by a vision model (`meta-llama/llama-4-scout`) in `auto`/`full`, up to eight a turn; a hit taints the turn as `upload`, and so does a turn with more images than that. A scanned PDF's pages are read from their pictures at upload, so their words are enclosed and scanned like any upload's text; a page left unread keeps the file `scan_incomplete`, which taints in every mode. | `chat/turn/pipeline.py` (`initial_taint`), `chat/turn/agent.py::_describe_attachment_for_text_model`, `chat/turn/agent.py::prepare_attachments` (`scan_text`), `chat/turn/agent.py::check_raw_images`, `core/safety/moderation.py::image_injection_check`, `inference/ocr.py::read_pdf` |
 | Taint carried by workers | A worker started from a tainted turn starts tainted. A delegation whose own brief reads like orders starts tainted as `delegated task`. The taint is stored on the run's log, so a worker resumed after an approval comes back tainted. It only widens: a later clean result does not clear it. | `agents/agent/runtime.py::run_agent` (`inherited_taint`), `_remember_taint`, `chat/tools/agents.py`, `chat/tools/tasks.py` |
@@ -93,7 +93,7 @@ configures tool by tool.
 
 | Control | Code |
 |---|---|
-| Spend cap per agent, enforced on the recorded number | `agents/spend.py`, `check_guardrails` |
+| Spend cap per agent (`null` = unlimited, `0` = no spend), enforced on the recorded number before the run and again before every model call; a watched run pauses to ask to raise it, an unwatched run stops. A failed ledger write is parked on the run, not dropped | `agents/spend.py`, `check_guardrails`, `chat/turn/agent.py::_spend_gate`, `agents/agent/spend_cap.py`, `logs/costs.py` |
 | Iteration cap, wall-clock limit, graceful last answer | `TurnContext.max_iterations`, `agents/budget.py` |
 | Delegation depth, budget split up front, result-size caps | `agents/agent/orchestrator.py` |
 | Tool output bounded; the rest archived, not silently cut | `chat/tools/tool_output.py` |
@@ -153,6 +153,21 @@ What an agent changed can be put back from the chat answer or the run page. An u
 | Link preview is read only and limited | `POST /api/browser/preview/` opens a link with no steps, checks the address before anything is sent, is throttled at 20 an hour per user, records one browser minute on the ledger, and keeps its picture owner-only. | `browsing/views.py::browser_preview`, `workflow_backend/settings/base.py` (`browser_preview`) |
 | Retention | After 180 days a finished run's reasoning and tool payloads are cleared; the run record stays. Runs daily. | `logs/retention.py`, `agents/scheduler.py` |
 | Audit trail | Every run records turns (with reasoning), every tool call, every approval and who decided, and the exact agent configuration it ran under. | `logs/models.py`, `logs/revisions.py` |
+
+### Layer 7 — Accounts, sign-in and addresses (2026-12-12)
+
+| Control | What it does | Code |
+|---|---|---|
+| Sign-out ends the session on the server | `POST /api/auth/logout/` blacklists the refresh token; "Sign out everywhere" (`/api/auth/logout-all/`) bumps the revocation cutoff and blacklists every outstanding refresh token. Web and mobile clear local tokens even when the call fails. | `core/account_views.py`, `core/auth/revocation.py` |
+| API keys outlive sign-out and password reset | Decision of the owner, 2026-12-12. Sign-out and reset do not revoke API keys; a key is revoked one by one. Stated here so it is not mistaken for a gap. | `core/tests/test_sign_out_and_verification.py` |
+| Unproven addresses are held back | Signup emails a signed link (48 h). Until it is opened, the account can sign in and chat, but sending (every channel, Gmail and Calendar, via the one `outbound.check` floor), publishing at link or public, sharing a knowledge base with an organisation and inviting members are refused with "Verify your email address before you …". | `core/email_verification.py`, `core/safety/outbound.py`, `inference/pages.py` |
+| Existing accounts are not locked out | Migration 0020 marks every account that existed before the gate as verified. The S1 proof (`email_verified_at`) is not backfilled, so the Google-link guard still applies to them. | `core/migrations/0020_userprofile_email_verified.py` |
+| A taken address is not revealed | Signup answers a taken address exactly as a free one ("Check your email to continue.", no tokens) and emails the owner of the address that someone tried it. An email change to a taken address answers the same way and notifies its owner. The username clash that the email causes is masked. | `core/views.py` (`UserRegistrationView`, `EmailChangeRequestView`) |
+| Sign-in is limited per account too | After 10 failed sign-ins for one email in 15 minutes, that email is refused for the window, even with the right password, with the same answer a wrong password gets. A cache outage fails open. The known trade-off: anyone can lock a known address for 15 minutes. | `core/auth/login_lock.py`, `core/views.py` (`CustomTokenObtainPairView`) |
+
+Residual risk: a verification link opened by the person it was sent to, for an
+account somebody else created with their address, verifies that account. The
+mail says "if you did not sign up, do not open it"; nothing else stops it.
 
 ## 3. Credential storage
 
@@ -294,6 +309,7 @@ Stated plainly, so nobody reads this as "solved":
 |---|---|
 | Sanitizer | `core/tests/test_sanitizer.py` |
 | Provenance, taint, URLs | `core/tests/test_provenance.py`, `chat/tests/test_injection_defences.py` |
+| Taint sticky through compaction, resume and a new turn | `chat/tests/test_taint_sticky.py` |
 | Model injection check (tool results, seeds, uploads) | `chat/tests/test_injection_model_check.py` |
 | Vision injection check (raw images, the per-turn cap) | `chat/tests/test_image_injection_check.py` |
 | Scanned PDFs read from their pictures; unread pages taint | `inference/tests/test_scanned_pdf_ocr.py`, `chat/tests/test_scanned_uploads.py` |

@@ -2,8 +2,8 @@ import { useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Mail, Lock, ArrowRight, GitGraph } from 'lucide-react';
 import { useAuth } from '../contexts/authState';
-import { googleAuthAvailable, googleAuthorizeUrl } from '../lib/googleAuth';
-import { nextFrom } from '../lib/nextPath';
+import { googleAuthAvailable, googleAuthorizeUrl, rememberGoogleNext } from '../lib/googleAuth';
+import { nextFrom, withNext } from '../lib/nextPath';
 import { Alert } from '../components/ui/Alert';
 import { Button } from '../components/ui/Button';
 import { IconTile } from '../components/ui/IconTile';
@@ -51,6 +51,9 @@ export default function Login() {
   const busy = submitting || isLoading;
 
   const handleGoogleLogin = () => {
+    // Google's round trip drops the query string, so the landing path is kept
+    // in sessionStorage and read back by GoogleCallback.
+    rememberGoogleNext(landing);
     window.location.href = googleAuthorizeUrl();
   };
 
@@ -162,7 +165,7 @@ export default function Login() {
 
         <p className="text-center text-sm text-muted-foreground">
           Don't have an account?{' '}
-          <Link to="/signup" className="font-semibold text-primary transition-colors hover:text-primary/80">
+          <Link to={search ? withNext('/signup', landing) : '/signup'} className="font-semibold text-primary transition-colors hover:text-primary/80">
             Sign up
           </Link>
         </p>

@@ -359,34 +359,17 @@ async def mission_detail(request, mission_id: int):
 @permission_classes([IsAuthenticated])
 async def mission_action(request, mission_id: int, verb: str):
     """pause | resume | cancel one mission. Resuming re-arms `next_wake_at`
-    now; pausing/cancelling leaves the chain stopped with its notebook intact."""
-    from asgiref.sync import sync_to_async
-    from django.utils import timezone
+    now; pausing/cancelling leaves the chain stopped with its notebook intact.
+    The state rules and the stop of a cancelled run are `missions/service.py::act`;
+    a verb that does not apply to the mission's status is 409."""
+    from missions import service
 
-    from missions.models import Mission
-
-    if verb not in ("pause", "resume", "cancel"):
+    if verb not in service.TRANSITIONS:
         return Response({"error": "Unknown action."}, status=404)
-
-    def _load():
-        return Mission.objects.filter(id=mission_id, user=request.user).first()
-
-    row = await sync_to_async(_load)()
+    try:
+        row = await service.act(request.user.id, mission_id, verb)
+    except service.MissionConflict as exc:
+        return Response({"error": str(exc)}, status=409)
     if row is None:
         return Response({"error": "Mission not found"}, status=404)
-    status_map = {"pause": "paused", "resume": "active", "cancel": "cancelled"}
-
-    def _save():
-        row.status = status_map[verb]
-        if verb == "resume":
-            row.next_wake_at = timezone.now()
-            # A person looked and said go on: the stall count starts again,
-            # or a mission paused for no progress re-pauses on its next run.
-            row.no_progress_runs = 0
-            row.save(update_fields=["status", "next_wake_at", "no_progress_runs",
-                                    "updated_at"])
-        else:
-            row.save(update_fields=["status", "updated_at"])
-
-    await sync_to_async(_save)()
     return Response({"mission_id": row.id, "status": row.status})

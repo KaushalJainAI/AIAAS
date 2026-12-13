@@ -14,6 +14,7 @@ import { ChangesSheetContainer } from '@/components/changes';
 import type { ChangeSetSummary } from '@/api/changes';
 import { cn } from '../../lib/utils';
 import { describeCost, formatCost } from '../../lib/cost';
+import { explainRunError } from '../../lib/explainRunError';
 import MarkdownMessage from '@/components/content/MarkdownMessage';
 import PendingSends from '@/components/content/PendingSends';
 import { usePendingSends } from '@/hooks/usePendingSends';
@@ -34,6 +35,7 @@ import { StatusIcon, StatusPill, ms } from './bits';
 /** One tool call. Duration bars are scaled to the slowest call in the run, so
  *  the hot spot is obvious without reading numbers. */
 function Step({ step, slowest }: { step: AgentStep; slowest: number }) {
+  const failure = step.error_message ? explainRunError(step.error_message) : null;
   return (
     <div className="space-y-1">
       <div className="flex items-center gap-3 py-1.5 px-2 rounded-md hover:bg-secondary">
@@ -52,7 +54,16 @@ function Step({ step, slowest }: { step: AgentStep; slowest: number }) {
       </div>
 
       {step.error_message && (
-        <p className="ml-7 text-[12px] text-destructive">{step.error_message}</p>
+        <div className="ml-7 flex flex-wrap items-baseline gap-x-3 text-[12px]">
+          <p className="text-destructive">{step.error_message}</p>
+          {/* The fix for a known failure (e.g. a Google connection that must be
+              reconnected) sits beside the raw text, not only in the run header. */}
+          {failure?.action && (
+            <Link to={failure.action.to} className="font-semibold underline underline-offset-2">
+              {failure.action.label}
+            </Link>
+          )}
+        </div>
       )}
 
       {/* Runs this call delegated. Each is a real run with its own trace, so it

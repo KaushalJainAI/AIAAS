@@ -148,27 +148,16 @@ async def start_goal_mission(*, user, args: dict) -> dict:
 
 
 async def _mission_action(verb: str, mission_id: int, ctx: CommandContext) -> CommandResult:
-    from missions.models import Mission
+    # The same door as the HTTP route: the state rules and the run stop live in
+    # `missions/service.py::act`, so `/goal cancel` cannot skip what the button checks.
+    from missions import service
 
-    def _load():
-        return Mission.objects.filter(id=mission_id, user_id=ctx.user_id).first()
-
-    row = await sync_to_async(_load)()
+    try:
+        row = await service.act(ctx.user_id, mission_id, verb)
+    except service.MissionConflict as exc:
+        return CommandResult(status="error", message=str(exc))
     if row is None:
         return CommandResult(status="error", message=f"No mission #{mission_id} is yours.")
-
-    def _save(status: str):
-        row.status = status
-        row.save(update_fields=["status", "updated_at"])
-
-    if verb == "pause":
-        await sync_to_async(_save)("paused")
-    elif verb == "cancel":
-        await sync_to_async(_save)("cancelled")
-    else:
-        await sync_to_async(_save)("active")
-        await sync_to_async(lambda: Mission.objects.filter(id=row.id).update(
-            next_wake_at=timezone.now()))()
     card = await _mission_card(row.id, ctx)
     return CommandResult(
         status="ok", args={"mission_id": row.id, "verb": verb}, card=card,

@@ -405,6 +405,63 @@ rule names.
   never by sleeping. Outbound HTTP goes through `workflow_backend.httpclient.shared_client`,
   the seam both kits use. CI is `.github/workflows/` at the repo root (H-174).
 - **Paid runs** (benchmarks, calibration, eval proof runs) need the user's go-ahead.
+- **No credential ever reaches git or GitHub.** Real keys, tokens, passwords, client
+  secrets, cookies and private keys live only in git-ignored files (`Backend/.env.local`,
+  `Backend/.env.connectors`, any `Backend/.env.*`) or in the app's encrypted credential
+  store, never in code, tests, fixtures, docs, commit messages, PR text or issue comments.
+  Tests use obviously fake values (`sk-or-v1-0123…`). Before every commit, check the
+  staged diff: `git diff --cached --name-only` must show no `.env*` (other than
+  `.env.example`), `*.pem`, `*.key` or credential JSON, and
+  `git diff --cached | grep -E 'xox[abpr]-|ghp_|github_pat_|sk-or-v1-|AKIA|AIza|-----BEGIN'`
+  must find nothing real. CI backs this up: `.github/workflows/secrets.yml` runs gitleaks
+  (rules + fake-value allowlist in `.gitleaks.toml`) over every push's and PR's new
+  commits; widen the allowlist only for values that are visibly fake, never by path.
+  Never `git add -A` / `git add .` while such a file is untracked
+  and not ignored; add a new secrets file to `.gitignore` before writing it. Scripts and
+  logs print a token's presence or prefix, never its value. If a secret is ever committed
+  or pushed, stop and tell the user: rotate it at the vendor first, since deleting the
+  commit does not un-leak it.
+- **No schema change without the user's explicit approval of that exact change**
+  (tables, columns, indexes, keys, checks, types, defaults, nullability — a
+  migration that alters model state). Explain the exact fields and their effect on
+  existing rows, then wait; a plan approval does not cover it. Data-only migrations
+  are not schema changes but are still named in the plan. See
+  `ENGINEERING_STANDARDS.md`.
+
+---
+
+## Engineering standards and codebase graph
+
+`ENGINEERING_STANDARDS.md` (repo root) states the principles behind the Core
+rules above — clarity and naming first, deliberate architecture, production-grade
+handling, dependency and testing discipline — plus the project rules that follow
+from them (scoped access as two checks, the schema-approval hard rule, one
+feature at a time with its plan doc, atomic commits). Read it before writing or
+reviewing code; the Core rules here remain the binding specifics.
+
+### graphify
+
+Each sub-project carries a graphify knowledge graph in its own `graphify-out/`
+(`Backend/`, `better-n8n-frontend/`, `mobile-native/`). This section applies only
+where `graphify-out/graph.json` exists on this machine; if it does not, ignore it
+and search the code directly.
+
+- For codebase questions, run `graphify query "<question>"` first, from the
+  sub-project folder. Use `graphify path "<A>" "<B>"` for relationships and
+  `graphify explain "<concept>"` for a single concept.
+- If `graphify-out/wiki/index.md` exists, use it for broad navigation. Read
+  `graphify-out/GRAPH_REPORT.md` only for architecture-level review.
+- After modifying code, run `graphify update .` from the sub-project folder
+  (AST-only, no API cost) and commit the refreshed shared outputs
+  (`graph.json`, `GRAPH_REPORT.md`, `graph.html`, `.graphify_labels.json`) with
+  the change. The machine-local files (`cache/`, `manifest.json`,
+  `.graphify_root`, `.graphify_python`, cost/temp files) are gitignored — never
+  force-add them.
+- The first graphs are AST-built from code (doc coverage is shallow — headings
+  and explicit references, not semantic extraction), so for docs and design
+  history keep using `CLAUDE.md`, `Backend/docs/` and a targeted search of
+  `DESIGN_HISTORY.md` as above. Run the `/graphify` skill for a semantic rebuild
+  over a sub-project's docs when that is worth its cost.
 
 ---
 
@@ -454,6 +511,9 @@ RECYCLE_SWEEP_SECONDS=3600         # Beat interval for the recycle-bin purge
 STORAGE_QUOTA_FREE_MB=1024         # Storage per free account (files + trash + versions + attachments); 0 = no quota. Read in `workflow_backend/thresholds.py`
 STORAGE_QUOTA_PRO_MB=10240         # Same, pro tier (STORAGE_QUOTA_ENTERPRISE_MB for enterprise; `thresholds.py`)
 MAX_DOCUMENTS_PER_USER=10000       # Files per account, trash included (`inference/quota.py`)
+PLATFORM_SPEND_DAILY_FREE_RUPEES=20    # Rupees per account per UTC day on the platform's key, free tier (`llm/platform_budget.py`, read in `thresholds.py`); past it chat is refused, safety checks refuse or taint, convenience calls are skipped
+PLATFORM_SPEND_DAILY_PRO_RUPEES=200    # Same, pro tier; 0 stops platform-key calls for that tier
+PLATFORM_SPEND_DAILY_ENTERPRISE_RUPEES=  # Same, enterprise; blank = no limit (spend still counted)
 INDEXING_CONCURRENCY=2             # Documents extracted + embedded at once (inference/indexing.py)
 NOTIFICATIONS_EMAIL_ENABLED=False  # Digest email only; nudges are always device-only
 VAPID_PUBLIC_KEY=                  # Web Push public key (GET /api/notifications/push/vapid-key/); blank = closed-browser push off
@@ -469,6 +529,7 @@ CONTEXT_SUMMARY_PROVIDER=nvidia     # Provider for the context fold (platform ke
 CONTEXT_SUMMARY_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b  # Agent's summaryModel overrides
 EVAL_JUDGE_PROVIDER=openrouter      # Default provider for the llm_judge grader
 EVAL_JUDGE_MODEL=meta/muse-spark-1.3-contributor  # Judge for llm_judge; see "Model IDs" below
+EVAL_SWEEP_DEFAULT_MAX_RUPEES=200  # Cost ceiling a new eval suite starts with (agent + judge); a suite set to null is unlimited (eval/models.py)
 AUTO_REVIEWER_PROVIDER=openrouter   # Chat `auto` judge; must be fast + non-reasoning
 AUTO_REVIEWER_MODEL=meta-llama/llama-4-scout  # Blank = the chat's own model
 AUTO_REVIEWER_TIMEOUT_S=3           # Over this, the call asks
@@ -506,6 +567,11 @@ ESIGN_EXPIRY_DAYS=30               # Days an e-sign envelope stays valid before 
 ESIGN_SWEEP_SECONDS=86400        # Beat interval for the e-sign expiry sweep
 CHANGE_HISTORY_DAYS=               # Days a change set is kept for undo; blank = RECYCLE_BIN_RETENTION_DAYS
 CHANGE_SET_SWEEP_SECONDS=86400     # Beat interval for the purge of old change sets (logs/changes.py)
+IMAGINE_DAILY_IMAGES=50            # Images per account per day (Imagine and the chat image tool); blank or -1 = unlimited, 0 = none. Checked before the call (imagine/spend.py)
+IMAGINE_DAILY_VIDEOS=5             # Videos per account per day; same rules as IMAGINE_DAILY_IMAGES
+IMAGINE_DAILY_AUDIO=30             # Audio clips per account per day; same rules
+IMAGINE_DAILY_RUPEES=500           # Rupees of Imagine + chat-image spend per account per day, the next call's estimate included; same rules
+VIDEO_MAX_RENDER_MINUTES=120       # A video still rendering this long after submission is given up; before that the sweep keeps collecting it (imagine/services/video_poll.py)
 OUTBOUND_AI_DISCLOSURE=unattended  # AI line on sent messages: unattended | always | never (evals always)
 EVAL_SEND_ALLOWLIST=               # Recipients (or @domain) an eval may really message; empty = none (core/safety/outbound.py)
 CONTENT_MODERATION_MODEL=openai/gpt-oss-safeguard-20b  # Model check on image prompts + pages; blank = off
@@ -610,6 +676,7 @@ Detailed technical docs live in `Backend/docs/`:
 - `INJECTION_GAPS_PLAN.md` — Closes gaps 9 and 10 in `SAFETY_AND_GUARDRAILS.md` §5 (H-176, H-178, H-181): the envelope tag kept across a resume, raw PDFs and office files scanned, raw images vision-checked (`INJECTION_IMAGE_*`), and a partly read upload taints the turn. Scanned PDFs with no text layer stay open (the page-1 render is not built)
 - `CONNECTOR_CATALOGUE_PLAN.md` — Retires user-made MCP servers (`MCP_CUSTOM_SERVERS_ENABLED`, H-175) and grows the curated catalogue with vendor-hosted MCP servers and API cards. Built: Phases 0, 9a, 9b and 10 (2026-11-24..25, undeployed); the API cards stay "Coming soon" until `connector_check` passes. Phases 1–8 and 11–13 are not started. Vendor research is §6. The connector list and setup steps are in `CONNECTOR_CATALOGUE.md`
 - `IMPROVEMENT_SPRINT_2026_12.md` — The parallel sprint of 2026-12-09 (H-192..H-195, undeployed, not checked by hand): safety review fixes, scanned-PDF reading, edit-before-approve + live cost + queued runs, prompt-cache and speculative reads. Why, how it was split and merged, what each branch changed and what is still open
+- `BUZZ_LEARNINGS_PLAN.md` — Proposed 2026-12-13, nothing built. What to borrow from Block's Buzz (a Nostr-relay team workspace): B0 docs-only design rules (stored/ephemeral/audited labelling, tenant-from-connection, extension stability tiers, CLI parity), B1 hash-chained audit for runs (hashes payload *hashes* so `logs/retention.py` redaction at 180 days doesn't break verification), B2 derived agent presence / "agents in this room", B3 unified incident-memory search behind the existing per-source doors, B4 mission room as a read-model. §9 lists what not to copy (key-as-account, local-shell agents, event-sourced roster); §10 is the schema-approval gate B1/B3 cannot pass without the owner naming exact fields
 - **Next round (proposed 2026-12-09, nothing built):** `FLOW_TESTS_PLAN.md` (filmed Playwright flow tests in CI), `DEPLOY_PIPELINE_PLAN.md` (off-server backups, migrate-then-start, health gate), `DEV_SETUP_PLAN.md` (one-command local world, `check_env`), `PROOF_RUNS_PLAN.md` (feature status table + the paid runs, each needing the owner's go-ahead), `SPRINT_FOLLOWUPS_PLAN.md`, `GAP_REGISTER_TRIAGE_PLAN.md` (the ~140 open app-flow gaps, 26 High; the register is partly stale). `NEXT_WORK_PROMPT.md` is the prompt that starts them
 - `CHATGPT_PLAN_PROVIDER_PLAN.md` — The plan (built 2026-10-11; **not yet run against a real ChatGPT account** — `scripts/chatgpt_plan_spike.py` is Phase 0 and §10 is still empty) that removed OpenCode Zen and added a `chatgpt` provider through OpenAI's official Sign in with ChatGPT flow (Responses API, loopback redirect, rotating refresh tokens). Self-hosted installs only until OpenAI approves the hosted site
 

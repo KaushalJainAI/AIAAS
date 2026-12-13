@@ -464,15 +464,16 @@ async def document_share(request, document_id: int):
             'error': 'Un-sharing documents is not allowed once they are part of the platform knowledge base.',
         }, status=403)
 
-    doc.sharing_mode = 'shared_read'
-    doc.is_shared = True
-    doc.shared_at = timezone.now()
+    if doc.status in ('pending', 'processing'):
+        # Its text is not extracted yet: a copy made now would be empty (T3).
+        return Response(
+            {'error': 'This document is still being read. Share it once it is ready.'},
+            status=409,
+        )
 
-    # Commit *before* the worker starts. The thread re-reads the row to copy
-    # `sharing_mode` into the platform KB's metadata, so starting it first was
-    # a race it could lose — recording the document as still private.
-    await sync_to_async(doc.save)()
-
+    # Not marked shared here. The copy into the platform library runs first and
+    # the row flips only once that copy is saved (`tasks.share_document`), so a
+    # failed copy leaves the file private and sharing it again is allowed (T3).
     # Inline background thread — no Celery worker on this box (see upload).
     from .tasks import share_document
     threading.Thread(
@@ -480,7 +481,10 @@ async def document_share(request, document_id: int):
     ).start()
 
     data = await sync_to_async(lambda: DocumentSerializer(doc, context={'request': request}).data)()
-    return Response({**data, 'message': f'Document set to {doc.sharing_mode}'})
+    return Response({
+        **data,
+        'message': 'Sharing to the platform library. It shows as shared once the copy is saved.',
+    })
 
 
 # =============================================================================

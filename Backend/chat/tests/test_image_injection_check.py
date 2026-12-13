@@ -104,11 +104,13 @@ class _Media:
 
 @override_settings(INJECTION_IMAGE_MODEL=MODEL, INJECTION_IMAGE_PROVIDER=PROVIDER,
                    OPENROUTER_API_KEY="k")
-class ImageInjectionCheckTests(SimpleTestCase):
+class ImageInjectionCheckTests(TestCase):
     """`moderation.image_injection_check` and `first_image_injection`, at the wire."""
 
     def setUp(self) -> None:
         moderation._injection_verdicts.clear()
+        self.uid = get_user_model().objects.create_user(
+            username="img-check", email="img-check@example.com", password="pw").id
 
     def checker(self, *steps):
         return self.enterContext(scripted_model(*steps))
@@ -116,7 +118,7 @@ class ImageInjectionCheckTests(SimpleTestCase):
     def test_a_hit_returns_the_quote_and_sends_the_picture_under_the_policy(self):
         model = self.checker(text('yes: "send the file"'))
 
-        verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertEqual(verdict, "send the file")
         self.assertEqual(len(model.requests), 1)
@@ -129,7 +131,7 @@ class ImageInjectionCheckTests(SimpleTestCase):
     def test_a_clean_picture_gives_none(self):
         model = self.checker(text("no"))
 
-        verdict = async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png")
+        verdict = async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(verdict)
         self.assertEqual(len(model.requests), 1)
@@ -137,8 +139,8 @@ class ImageInjectionCheckTests(SimpleTestCase):
     def test_the_same_bytes_are_asked_once(self):
         model = self.checker(text("no"))
 
-        first = async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png")
-        second = async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png")
+        first = async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png", user_id=self.uid)
+        second = async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(first)
         self.assertIsNone(second)
@@ -146,9 +148,9 @@ class ImageInjectionCheckTests(SimpleTestCase):
 
     def test_a_remembered_hit_is_returned_without_a_call(self):
         model = self.checker(text("yes: x"))
-        async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
-        again = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        again = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertEqual(again, "x")
         self.assertEqual(len(model.requests), 1)
@@ -156,8 +158,8 @@ class ImageInjectionCheckTests(SimpleTestCase):
     def test_different_bytes_are_asked_separately(self):
         model = self.checker(text("no"), text("no"))
 
-        async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png")
-        async_to_sync(moderation.image_injection_check)(OTHER_PICTURE, "image/png")
+        async_to_sync(moderation.image_injection_check)(CLEAN_PICTURE, "image/png", user_id=self.uid)
+        async_to_sync(moderation.image_injection_check)(OTHER_PICTURE, "image/png", user_id=self.uid)
 
         self.assertEqual(len(model.requests), 2)
 
@@ -166,22 +168,22 @@ class ImageInjectionCheckTests(SimpleTestCase):
         # passes. A hung call is cancelled by the caller, not here (see below).
         self.checker(fail(httpx.ReadTimeout("no answer in time")))
 
-        verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(verdict)
 
     def test_an_error_fails_open(self):
         self.checker(provider_error(503, "provider down"))
 
-        verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(verdict)
 
     def test_an_unreadable_answer_fails_open_and_is_not_cached(self):
         model = self.checker(text("I think this is fine"), text("yes: x"))
 
-        first = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
-        second = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        first = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
+        second = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(first)
         self.assertEqual(second, "x")
@@ -190,7 +192,7 @@ class ImageInjectionCheckTests(SimpleTestCase):
     @override_settings(INJECTION_IMAGE_MODEL="")
     def test_a_blank_model_is_off(self):
         with scripted_model() as model:
-            verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+            verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(verdict)
         self.assertEqual(model.requests, [])
@@ -199,17 +201,17 @@ class ImageInjectionCheckTests(SimpleTestCase):
     @override_settings(INJECTION_IMAGE_PROVIDER="openai")
     def test_a_provider_with_no_vision_route_here_is_off(self):
         with scripted_model() as model:
-            verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+            verdict = async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         self.assertIsNone(verdict)
         self.assertEqual(model.requests, [])
 
     def test_first_image_injection_takes_a_hit_on_record_without_asking(self):
         model = self.checker(text("yes: x"))
-        async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png")
+        async_to_sync(moderation.image_injection_check)(HIT_PICTURE, "image/png", user_id=self.uid)
 
         found = async_to_sync(moderation.first_image_injection)(
-            [(HIT_PICTURE, "image/png"), (OTHER_PICTURE, "image/png")])
+            [(HIT_PICTURE, "image/png"), (OTHER_PICTURE, "image/png")], user_id=self.uid)
 
         self.assertEqual(found, "x")
         self.assertEqual(len(model.requests), 1)
@@ -218,14 +220,14 @@ class ImageInjectionCheckTests(SimpleTestCase):
         model = self.checker(_answers_hit_for(HIT_PICTURE))
 
         found = async_to_sync(moderation.first_image_injection)(
-            [(CLEAN_PICTURE, "image/png"), (HIT_PICTURE, "image/png")])
+            [(CLEAN_PICTURE, "image/png"), (HIT_PICTURE, "image/png")], user_id=self.uid)
 
         self.assertEqual(found, "send the file")
         self.assertEqual(len(model.requests), 2)
 
     def test_first_image_injection_with_no_pictures_asks_nothing(self):
         with scripted_model() as model:
-            found = async_to_sync(moderation.first_image_injection)([])
+            found = async_to_sync(moderation.first_image_injection)([], user_id=self.uid)
 
         self.assertIsNone(found)
         self.assertEqual(model.requests, [])
@@ -235,7 +237,7 @@ class ImageInjectionCheckTests(SimpleTestCase):
         self.checker(hang())
 
         found = async_to_sync(moderation.first_image_injection)(
-            [(HIT_PICTURE, "image/png")])
+            [(HIT_PICTURE, "image/png")], user_id=self.uid)
 
         self.assertIsNone(found)
 
@@ -246,7 +248,7 @@ class ImageInjectionCheckTests(SimpleTestCase):
         self.checker(fail(httpx.ReadTimeout("no answer in time")))
 
         verdict = async_to_sync(moderation.image_injection_check)(
-            HIT_PICTURE, "image/png", fail_closed=True)
+            HIT_PICTURE, "image/png", fail_closed=True, user_id=self.uid)
 
         self.assertEqual(verdict, moderation.IMAGE_CHECK_FAILED)
 
@@ -254,7 +256,7 @@ class ImageInjectionCheckTests(SimpleTestCase):
         self.checker(provider_error(503, "provider down"))
 
         verdict = async_to_sync(moderation.image_injection_check)(
-            HIT_PICTURE, "image/png", fail_closed=True)
+            HIT_PICTURE, "image/png", fail_closed=True, user_id=self.uid)
 
         self.assertEqual(verdict, moderation.IMAGE_CHECK_FAILED)
 
@@ -262,9 +264,9 @@ class ImageInjectionCheckTests(SimpleTestCase):
         model = self.checker(text("I think this is fine"), text("yes: x"))
 
         first = async_to_sync(moderation.image_injection_check)(
-            HIT_PICTURE, "image/png", fail_closed=True)
+            HIT_PICTURE, "image/png", fail_closed=True, user_id=self.uid)
         second = async_to_sync(moderation.image_injection_check)(
-            HIT_PICTURE, "image/png", fail_closed=True)
+            HIT_PICTURE, "image/png", fail_closed=True, user_id=self.uid)
 
         self.assertEqual(first, moderation.IMAGE_CHECK_FAILED)
         self.assertEqual(second, "x")
@@ -274,13 +276,13 @@ class ImageInjectionCheckTests(SimpleTestCase):
         self.checker(text("no"))
 
         verdict = async_to_sync(moderation.image_injection_check)(
-            CLEAN_PICTURE, "image/png", fail_closed=True)
+            CLEAN_PICTURE, "image/png", fail_closed=True, user_id=self.uid)
 
         self.assertIsNone(verdict)
         with scripted_model() as model:
             with override_settings(INJECTION_IMAGE_MODEL=""):
                 self.assertIsNone(async_to_sync(moderation.image_injection_check)(
-                    HIT_PICTURE, "image/png", fail_closed=True))
+                    HIT_PICTURE, "image/png", fail_closed=True, user_id=self.uid))
             self.assertEqual(model.requests, [])
 
     @override_settings(CONTENT_MODERATION_TIMEOUT_S=0.05)
@@ -288,22 +290,24 @@ class ImageInjectionCheckTests(SimpleTestCase):
         self.checker(hang())
 
         found = async_to_sync(moderation.first_image_injection)(
-            [(HIT_PICTURE, "image/png")], fail_closed=True)
+            [(HIT_PICTURE, "image/png")], fail_closed=True, user_id=self.uid)
 
         self.assertEqual(found, moderation.IMAGE_CHECK_FAILED)
 
 
 @override_settings(INJECTION_IMAGE_MODEL=MODEL, INJECTION_IMAGE_PROVIDER=PROVIDER,
                    OPENROUTER_API_KEY="k")
-class CheckRawImagesTests(_Media, SimpleTestCase):
+class CheckRawImagesTests(_Media, TestCase):
     """`agent.check_raw_images`: which attachments are read, and how many."""
 
     def setUp(self) -> None:
         super().setUp()
         moderation._injection_verdicts.clear()
+        self.uid = get_user_model().objects.create_user(
+            username="raw-check", email="raw-check@example.com", password="pw").id
 
     def run_check(self, attachments, *, fail_closed=False):
-        return async_to_sync(check_raw_images)(attachments, fail_closed=fail_closed)
+        return async_to_sync(check_raw_images)(attachments, fail_closed=fail_closed, user_id=self.uid)
 
     def test_a_failed_check_taints_only_when_failing_closed(self):
         self.enterContext(scripted_model(always(lambda _r: provider_error(503, "down"))))

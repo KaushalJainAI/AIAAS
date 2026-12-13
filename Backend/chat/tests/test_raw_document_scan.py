@@ -162,7 +162,7 @@ class PipelineRawDocumentScanTests(TestCase):
         captured = self._run((_pdf(PROSE_INJECTION),), PROSE_INJECTION)
 
         self.assertEqual(captured["turn"].initial_taint, "upload")
-        self.check.assert_awaited_once_with(PROSE_INJECTION)
+        self.check.assert_awaited_once_with(PROSE_INJECTION, user_id=self.user.id)
 
     def test_auto_with_a_clean_model_verdict_stays_untainted(self):
         self._set_autonomy("auto")
@@ -171,7 +171,7 @@ class PipelineRawDocumentScanTests(TestCase):
         captured = self._run((_pdf(CLEAN),), CLEAN)
 
         self.assertIsNone(captured["turn"].initial_taint)
-        self.check.assert_awaited_once_with(CLEAN)
+        self.check.assert_awaited_once_with(CLEAN, user_id=self.user.id)
 
     def test_the_raw_files_notice_is_in_the_question_once(self):
         self._set_autonomy("ask")

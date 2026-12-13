@@ -58,7 +58,9 @@ async def render_dashboard(args: Dict, context: Dict) -> str:
         'description': (
             'Save a live dashboard: tiles bound to sources (a stored query, '
             'a Sheet range, a saved GET call) refreshed on a schedule with no '
-            'LLM call. Reads like render_dashboard plus sources and refresh.'
+            'LLM call. Reads like render_dashboard plus sources and refresh. '
+            'visibility public (readable with no account) needs a person to '
+            'approve it; a run nobody is watching can only save link or platform.'
         ),
         'parameters': {
             'type': 'object',
@@ -87,6 +89,24 @@ async def save_dashboard(args: Dict, context: Dict) -> str:
     visibility = str(args.get('visibility') or 'platform').strip().lower()
     if visibility not in ('link', 'platform', 'public'):
         return json.dumps({'error': '`visibility` must be link, platform or public.'})
+    # Public is readable with no account, so a person must say yes to it. An
+    # attended call gets that from the approval policy (`needs_person_for_args`);
+    # a run nobody is watching never gets to ask, so it may only save link or
+    # platform and is told to hand the decision to a person.
+    from agents.grants import UNATTENDED_CALLERS
+
+    if visibility == 'public' and context.get('caller') in UNATTENDED_CALLERS:
+        return json.dumps({
+            'error': 'Making a dashboard public needs a person to approve it, and '
+                     'no one is watching this run. Save it as link or platform, '
+                     'and tell the person that making it public needs their approval.',
+        })
+
+    from core.email_verification import outside_refusal
+
+    refused = await sync_to_async(outside_refusal)(user_id, visibility)
+    if refused is not None:
+        return json.dumps({'error': refused})
 
     def _create():
         from inference.models import Dashboard

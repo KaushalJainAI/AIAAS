@@ -29,7 +29,14 @@ from .views import (
     UsageInsightsView,
     UserMemoryView,
 )
-from .account_views import AccountDeleteView, AccountExportView
+from .account_views import (
+    AccountDeleteView,
+    AccountExportView,
+    EmailVerifyResendView,
+    EmailVerifyView,
+    LogoutAllView,
+    LogoutView,
+)
 from .org_views import (
     ActiveOrgView,
     OrgDetailView,
@@ -77,6 +84,12 @@ urlpatterns = [
     # Account export + deletion (U2, DPDP/GDPR).
     path('auth/account/export/', AccountExportView.as_view(), name='account_export'),
     path('auth/account/', AccountDeleteView.as_view(), name='account_delete'),
+    # Sign-out (U3): this session, or every session this account has.
+    path('auth/logout/', LogoutView.as_view(), name='logout'),
+    path('auth/logout-all/', LogoutAllView.as_view(), name='logout_all'),
+    # Email verification (U5): the link's door, and sending it again.
+    path('auth/email/verify/', EmailVerifyView.as_view(), name='email_verify'),
+    path('auth/email/verify/resend/', EmailVerifyResendView.as_view(), name='email_verify_resend'),
     path('auth/profile/avatar/', AvatarUploadView.as_view(), name='avatar-upload'),
     path('auth/change-password/request-otp/', PasswordChangeOTPRequestView.as_view(), name='change-password-request-otp'),
     path('auth/change-password/verify-otp/', PasswordChangeOTPVerifyView.as_view(), name='change-password-verify-otp'),

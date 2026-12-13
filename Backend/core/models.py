@@ -221,6 +221,17 @@ class UserProfile(models.Model):
     #: sign-in tell "the owner added a password" from "someone registered this
     #: address before its owner did" (S1).
     email_verified_at = models.DateTimeField(null=True, blank=True)
+    #: U5 (2026-12-12): the gate for outbound messages, publishing above link,
+    #: sharing to an organisation and inviting members. Signup sets it False
+    #: and the link in the verification email sets it True; Google sign-in and
+    #: every inbox-proving path set it True too. Existing accounts were set True
+    #: by migration 0020 so nobody is locked out. It is deliberately separate
+    #: from `email_verified_at`: that timestamp is the S1 proof, and backfilling
+    #: it would reopen the Google-link takeover for accounts never proven.
+    email_verified = models.BooleanField(
+        default=False,
+        help_text='Owner has proven the address; gates outbound sends, public publishing, org sharing and invites',
+    )
     #: Every JWT issued before this instant is refused (`core/auth/revocation.py`).
     #: Set on password change/reset, email change and S1 linking, so a stolen
     #: token does not outlive the password it was stolen under.
@@ -652,3 +663,24 @@ class OrgInvite(models.Model):
 
     def __str__(self):
         return f'{self.email} invited to {self.org_id} as {self.role}'
+
+
+class OutboundSlot(models.Model):
+    """One message an account's agents were allowed to send, counted for the daily cap.
+
+    Written before the send, inside the transaction that counts the day's slots
+    (`core/safety/outbound.py::reserve`), so two runs at once cannot both see
+    room for the last one. Deleted again when the send fails at once. A slot
+    older than the window no longer counts.
+    """
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name='+')
+    tool = models.CharField(max_length=32, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', 'created_at'])]
+
+    def __str__(self):
+        return f'{self.tool or "send"} slot for user {self.user_id}'

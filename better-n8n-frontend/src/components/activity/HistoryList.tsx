@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { usePersistedState } from '../../hooks/usePersistedState';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { GitBranch, Loader2, RotateCcw, Target, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -189,24 +189,33 @@ export default function HistoryList({ pendingCount }: { pendingCount: number }) 
   const effectiveFilter = (FILTERS as readonly string[]).includes(urlStatus ?? '')
     ? (urlStatus as (typeof FILTERS)[number])
     : filter;
-  const { data, isLoading } = useQuery({
+  // Paged on the server's cursor, 50 at a time. The first page used to be the
+  // whole history: anything older than the newest 50 had no way onto the screen.
+  const {
+    data, isLoading, hasNextPage, fetchNextPage, isFetchingNextPage,
+  } = useInfiniteQuery({
     queryKey: ['runs', effectiveFilter, agentFilter, urlFailure, showEval],
-    queryFn: () => logsService.listExecutions({
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => logsService.listExecutions({
       limit: 50,
+      cursor: pageParam,
       ...(effectiveFilter === 'all' ? {} : { status: effectiveFilter }),
       ...(agentFilter ? { workflow_id: agentFilter } : {}),
       ...(urlFailure ? { failure_category: urlFailure } : {}),
       ...(showEval ? { caller: 'eval' } : {}),
     }),
+    getNextPageParam: (last) => (last.has_more ? last.next_cursor ?? undefined : undefined),
     // Only poll while something can still change. A finished list is finished:
     // new runs arrive from a user action or a schedule, and window focus
     // revalidates on return, so an idle tab does not need a timer at all.
     refetchInterval: (q) =>
-      (q.state.data?.results ?? []).some((r) => r.status === 'running' || r.status === 'pending')
+      (q.state.data?.pages.flatMap((page) => page.results) ?? []).some(
+        (r) => r.status === 'running' || r.status === 'pending',
+      )
         ? 10_000
         : false,
   });
-  const runs: ExecutionLog[] = data?.results ?? [];
+  const runs: ExecutionLog[] = data?.pages.flatMap((page) => page.results) ?? [];
 
   const { data: detail, isLoading: detailLoading } = useQuery({
     queryKey: ['run', openId],
@@ -565,6 +574,18 @@ export default function HistoryList({ pendingCount }: { pendingCount: number }) 
               </div>
             );
           })}
+          {hasNextPage && (
+            <div className="flex justify-center py-3 border-t border-border">
+              <button
+                type="button"
+                onClick={() => void fetchNextPage()}
+                disabled={isFetchingNextPage}
+                className="min-h-11 md:min-h-0 px-3 py-1.5 rounded-md border border-border text-[13px] hover:bg-secondary disabled:opacity-60"
+              >
+                {isFetchingNextPage ? 'Loading…' : 'Load more'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

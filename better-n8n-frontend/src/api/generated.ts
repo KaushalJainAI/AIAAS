@@ -279,6 +279,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/email/verify/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description The link's door. GET checks a token without changing anything; POST verifies.
+         *
+         *     Anonymous, because the token is the credential: the link may be opened on a
+         *     phone with no session. The GET exists so a page can say "expired" before
+         *     the person presses anything; only the POST writes.
+         */
+        get: operations["api_auth_email_verify_retrieve"];
+        put?: never;
+        /**
+         * @description The link's door. GET checks a token without changing anything; POST verifies.
+         *
+         *     Anonymous, because the token is the credential: the link may be opened on a
+         *     phone with no session. The GET exists so a page can say "expired" before
+         *     the person presses anything; only the POST writes.
+         */
+        post: operations["api_auth_email_verify_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/email/verify/resend/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description POST: send the verification link again to the signed-in account's address. */
+        post: operations["api_auth_email_verify_resend_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/google/": {
         parameters: {
             query?: never;
@@ -315,6 +362,54 @@ export interface paths {
          *     Returns access token, refresh token, and user tier.
          */
         post: operations["api_auth_login_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/logout/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description POST {refresh}: end this session on the server (U3).
+         *
+         *     Anonymous on purpose: the client calls it when its access token has already
+         *     expired. The presented refresh token is blacklisted; a token that is bad or
+         *     already gone is not an error, so sign-out always succeeds on the client.
+         *     API keys are not touched (a decision of 2026-12-12: keys outlive sign-out
+         *     and password reset, and are revoked one by one).
+         */
+        post: operations["api_auth_logout_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/logout-all/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description POST: sign out everywhere (U3). Every session this account has ends.
+         *
+         *     `revoke` refuses every access token issued before now (the same cutoff a
+         *     password change sets), and every outstanding refresh token is blacklisted,
+         *     so no session can mint a new access token either.
+         */
+        post: operations["api_auth_logout_all_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -637,6 +732,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/guest/models/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description The free OpenRouter models a guest may pick, preferred first.
+         *
+         *     Public on purpose — the picker is unauthenticated — and deliberately not
+         *     under the guest chat throttles: reading the list must not spend any of a
+         *     visitor's message budget. On an unseeded registry the preferred router
+         *     is listed alone, matching what `resolve_guest_model` allows there.
+         */
+        get: operations["api_chat_guest_models_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/guest/sessions/": {
         parameters: {
             query?: never;
@@ -727,6 +846,28 @@ export interface paths {
         head?: never;
         /** @description CRUD for standalone chat sessions. */
         patch: operations["api_chat_sessions_partial_update"];
+        trace?: never;
+    };
+    "/api/chat/sessions/{id}/live/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description How many things are running in this chat: the live turn and every run it started.
+         *
+         *     The delete confirm reads this to warn the person first, because deleting
+         *     the chat stops all of them (`perform_destroy`).
+         */
+        get: operations["api_chat_sessions_live_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/chat/sessions/{session_id}/context/": {
@@ -3296,6 +3437,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/logs/usage/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Model usage and spend, by model and by day (`/api/logs/usage/?days=30`).
+         *
+         *     Read live, not cached: the table is what a person checks after a run, and
+         *     the per-model rows are capped in the query (`queries.USAGE_MODEL_ROWS`).
+         */
+        get: operations["api_logs_usage_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp/servers/": {
         parameters: {
             query?: never;
@@ -3841,6 +4004,8 @@ export interface paths {
         /**
          * @description pause | resume | cancel one mission. Resuming re-arms `next_wake_at`
          *     now; pausing/cancelling leaves the chain stopped with its notebook intact.
+         *     The state rules and the stop of a cancelled run are `missions/service.py::act`;
+         *     a verb that does not apply to the mission's status is 409.
          */
         post: operations["api_missions_create_2"];
         delete?: never;
@@ -5511,7 +5676,7 @@ export interface components {
             /** @default true */
             notifyOnHitl: boolean;
             /** @default 500 */
-            spendCapRupees: number;
+            spendCapRupees: number | null;
             /** @default 3600 */
             maxRunSeconds: number;
             /** @default 36 */
@@ -5628,7 +5793,7 @@ export interface components {
             /** @default true */
             notifyOnHitl: boolean;
             /** @default 500 */
-            spendCapRupees: number;
+            spendCapRupees: number | null;
             /** @default 3600 */
             maxRunSeconds: number;
             /** @default 36 */
@@ -5763,6 +5928,9 @@ export interface components {
             file_type?: components["schemas"]["ChatAttachmentFileTypeEnum"];
             /** Format: int64 */
             file_size?: number;
+        };
+        ChatLiveRuns: {
+            live_runs: number;
         };
         ChatMessage: {
             readonly id: number;
@@ -6273,11 +6441,12 @@ export interface components {
         /**
          * @description * `pending` - Pending
          *     * `processing` - Processing
+         *     * `rendering` - Still rendering
          *     * `completed` - Completed
          *     * `failed` - Failed
          * @enum {string}
          */
-        GenerationStatusEnum: "pending" | "processing" | "completed" | "failed";
+        GenerationStatusEnum: "pending" | "processing" | "rendering" | "completed" | "failed";
         /**
          * @description * `image` - Image
          *     * `video` - Video
@@ -6973,7 +7142,7 @@ export interface components {
             /** @default true */
             notifyOnHitl: boolean;
             /** @default 500 */
-            spendCapRupees: number;
+            spendCapRupees: number | null;
             /** @default 3600 */
             maxRunSeconds: number;
             /** @default 36 */
@@ -7528,6 +7697,60 @@ export interface components {
             /** Format: date-time */
             ends_at?: string | null;
         };
+        /** @description The figures every usage row carries. Money is a string, never a float. */
+        UsageDayRow: {
+            calls: number;
+            input_tokens: number;
+            output_tokens: number;
+            images: number;
+            videos: number;
+            audio: number;
+            cost_usd: string;
+            cost_inr: string;
+            cost_source: string;
+            failed_attempts: number;
+            failed_cost_usd: string;
+            failed_cost_inr: string;
+            date: string;
+        };
+        /** @description The figures every usage row carries. Money is a string, never a float. */
+        UsageModelRow: {
+            calls: number;
+            input_tokens: number;
+            output_tokens: number;
+            images: number;
+            videos: number;
+            audio: number;
+            cost_usd: string;
+            cost_inr: string;
+            cost_source: string;
+            failed_attempts: number;
+            failed_cost_usd: string;
+            failed_cost_inr: string;
+            model: string;
+        };
+        UsageSummary: {
+            period_days: number;
+            totals: components["schemas"]["UsageTotals"];
+            by_model: components["schemas"]["UsageModelRow"][];
+            by_model_truncated: boolean;
+            by_day: components["schemas"]["UsageDayRow"][];
+        };
+        /** @description The figures every usage row carries. Money is a string, never a float. */
+        UsageTotals: {
+            calls: number;
+            input_tokens: number;
+            output_tokens: number;
+            images: number;
+            videos: number;
+            audio: number;
+            cost_usd: string;
+            cost_inr: string;
+            cost_source: string;
+            failed_attempts: number;
+            failed_cost_usd: string;
+            failed_cost_inr: string;
+        };
         /** @description Usage metrics for a day */
         UsageTracking: {
             /**
@@ -7635,6 +7858,8 @@ export interface components {
             default_autonomy?: string;
             /** Format: date-time */
             paused_until?: string | null;
+            /** @description Owner has proven the address; gates outbound sends, public publishing, org sharing and invites */
+            readonly email_verified: boolean;
             /** Format: int64 */
             chat_max_steps?: number;
             /** Format: int64 */
@@ -8123,6 +8348,60 @@ export interface operations {
             };
         };
     };
+    api_auth_email_verify_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_auth_email_verify_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_auth_email_verify_resend_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     api_auth_google_create: {
         parameters: {
             query?: never;
@@ -8163,6 +8442,42 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CustomTokenObtainPair"];
                 };
+            };
+        };
+    };
+    api_auth_logout_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_auth_logout_all_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -8503,6 +8818,24 @@ export interface operations {
             };
         };
     };
+    api_chat_guest_models_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     api_chat_guest_sessions_create: {
         parameters: {
             query?: never;
@@ -8697,6 +9030,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatSession"];
+                };
+            };
+        };
+    };
+    api_chat_sessions_live_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatLiveRuns"];
                 };
             };
         };
@@ -12610,6 +12964,25 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    api_logs_usage_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageSummary"];
                 };
             };
         };

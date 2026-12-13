@@ -15,13 +15,20 @@ row's deletion then cascades to everything they own. Organisations they
 created survive (`Organization.created_by` is SET_NULL): an ownerless org
 is an admin problem, not a reason to refuse erasure. Stored file bytes
 (documents, chat attachments) are removed best-effort before the rows go.
+
+Also here (2026-12-12): sign-out (U3) — `LogoutView` blacklists the presented
+refresh token, `LogoutAllView` ends every session — and the email verification
+door (U5) — `EmailVerifyView` (GET checks a link, POST verifies it) and
+`EmailVerifyResendView`. The rules live in `core/auth/revocation.py` and
+`core/email_verification.py`.
 """
 import logging
 
 from django.http import HttpResponse
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
 logger = logging.getLogger(__name__)
@@ -128,11 +135,9 @@ def _purge_stored_files(user) -> None:
 
 def delete_account(user) -> None:
     """Blacklist refresh tokens, purge file bytes, delete the user (cascade)."""
-    from rest_framework_simplejwt.token_blacklist.models import (
-        BlacklistedToken, OutstandingToken)
+    from core.auth.revocation import blacklist_outstanding
 
-    for token in OutstandingToken.objects.filter(user=user):
-        BlacklistedToken.objects.get_or_create(token=token)
+    blacklist_outstanding(user)
     _purge_stored_files(user)
     user.delete()
 
@@ -171,3 +176,105 @@ class AccountDeleteView(APIView):
 
         delete_account(user)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# ----------------------------------------------------------------- sign-out (U3)
+
+
+class LogoutView(APIView):
+    """POST {refresh}: end this session on the server (U3).
+
+    Anonymous on purpose: the client calls it when its access token has already
+    expired. The presented refresh token is blacklisted; a token that is bad or
+    already gone is not an error, so sign-out always succeeds on the client.
+    API keys are not touched (a decision of 2026-12-12: keys outlive sign-out
+    and password reset, and are revoked one by one).
+    """
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        from core.auth.revocation import blacklist_refresh
+
+        refresh = str(request.data.get('refresh') or '')
+        if refresh:
+            blacklist_refresh(refresh)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class LogoutAllView(APIView):
+    """POST: sign out everywhere (U3). Every session this account has ends.
+
+    `revoke` refuses every access token issued before now (the same cutoff a
+    password change sets), and every outstanding refresh token is blacklisted,
+    so no session can mint a new access token either.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        from core.auth.revocation import blacklist_outstanding, revoke
+
+        revoke(request.user)
+        blacklist_outstanding(request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# ------------------------------------------------------- email verification (U5)
+
+
+class EmailVerifyResendThrottle(UserRateThrottle):
+    """Resends per account per hour: a resend is an email, so it is rationed."""
+
+    scope = 'email_verify_resend'
+
+
+class EmailVerifyView(APIView):
+    """The link's door. GET checks a token without changing anything; POST verifies.
+
+    Anonymous, because the token is the credential: the link may be opened on a
+    phone with no session. The GET exists so a page can say "expired" before
+    the person presses anything; only the POST writes.
+    """
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        from core.email_verification import (
+            InvalidVerificationToken, is_verified, read_token)
+
+        try:
+            user = read_token(str(request.query_params.get('token') or ''))
+        except InvalidVerificationToken as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'valid': True, 'already_verified': is_verified(user.pk)})
+
+    def post(self, request):
+        from core.email_verification import InvalidVerificationToken, confirm, read_token
+
+        try:
+            user = read_token(str(request.data.get('token') or ''))
+        except InvalidVerificationToken as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        changed = confirm(user)
+        return Response({'verified': True, 'changed': changed})
+
+
+class EmailVerifyResendView(APIView):
+    """POST: send the verification link again to the signed-in account's address."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [EmailVerifyResendThrottle]
+
+    def post(self, request):
+        from core.email_verification import is_verified, send_verification
+
+        if is_verified(request.user.pk):
+            return Response({'verified': True, 'sent': False})
+        if not send_verification(request.user):
+            return Response(
+                {'detail': 'The verification email could not be sent. Try again in a few minutes.'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response({'verified': False, 'sent': True})

@@ -466,12 +466,14 @@ class SpendCapTests(TestCase):
     def test_at_the_cap_is_refused_before_the_model_is_called(self):
         self._log(100)
         with self.assertRaises(AgentRunRefused):
-            async_to_sync(check_guardrails)(self.agent, self.user)
+            async_to_sync(check_guardrails)(self.agent, self.user, caller='trigger')
 
     def test_no_cap_means_no_check(self):
-        self.agent.guardrails = {'spendCapRupees': 0}
+        # `null` is unlimited. `0` used to mean that and now means no spend at
+        # all (agents/tests/test_spend_caps.py pins it).
+        self.agent.guardrails = {'spendCapRupees': None}
         self._log(9999)
-        async_to_sync(check_guardrails)(self.agent, self.user)
+        async_to_sync(check_guardrails)(self.agent, self.user, caller='trigger')
 
 
 class ExecuteEndpointTests(APITestCase):

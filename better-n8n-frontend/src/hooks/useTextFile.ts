@@ -7,12 +7,14 @@
  * only `updated_at`, the stale-write guard the save sends back.
  *
  * A 412 keeps the user's text on screen and flags `stale`; `reload()` fetches
- * the newer version and throws the edit away, `overwrite()` saves over it.
+ * the newer version and throws the edit away, `keepCopy()` saves the edit as a
+ * copy first, then loads the newer version. Nothing is overwritten.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { documentsService, type Document } from '../api/documents';
+import { saveAsCopy, useEditorSafety } from '../components/apps/useEditorSafety';
 import { useRegisterSave } from '../components/apps/useSave';
 import { apiErrorMessage } from '../lib/apiError';
 import { useHistory } from '../lib/history';
@@ -28,7 +30,7 @@ export interface TextFile {
   saving: boolean;
   stale: boolean;
   save: () => Promise<boolean>;
-  overwrite: () => Promise<boolean>;
+  keepCopy: () => Promise<void>;
   reload: () => void;
   undo: () => void;
   redo: () => void;
@@ -99,12 +101,14 @@ export function useTextFile(docId: number, { autosaveMs }: { autosaveMs?: number
   }, [redoHistory]);
 
   const write = useCallback(
-    async (guard: boolean) => {
+    async (guard: boolean, keepalive = false) => {
       if (saving) return false;
       setSaving(true);
       try {
         const snapshot = text;
-        const saved = await documentsService.updateContent(docId, snapshot, guard ? etag.current : undefined);
+        const saved = await documentsService.updateContent(
+          docId, snapshot, guard ? etag.current : undefined, { keepalive },
+        );
         etag.current = saved.updated_at;
         setDoc(saved);
         setBase(snapshot);
@@ -125,13 +129,25 @@ export function useTextFile(docId: number, { autosaveMs }: { autosaveMs?: number
   );
 
   const save = useCallback(async () => (dirty ? write(true) : true), [dirty, write]);
-  const overwrite = useCallback(() => write(false), [write]);
   const reload = useCallback(() => {
     setLoading(true);
     setError(null);
     setStale(false);
     setNonce((n) => n + 1);
   }, []);
+
+  // "Keep mine as a copy": the editor's text goes into a copy, then the
+  // saved file is loaded, so nothing typed is lost and nothing is overwritten.
+  const keepCopy = useCallback(async () => {
+    if (!doc) return;
+    try {
+      const snapshot = text;
+      await saveAsCopy(doc, (copyId) => documentsService.updateContent(copyId, snapshot));
+      reload();
+    } catch (err) {
+      toast.error('Could not save a copy', apiErrorMessage(err, 'Please try again.'));
+    }
+  }, [doc, reload, text]);
 
   // Autosave after a pause in typing.
   useEffect(() => {
@@ -140,34 +156,24 @@ export function useTextFile(docId: number, { autosaveMs }: { autosaveMs?: number
     return () => window.clearTimeout(t);
   }, [autosaveMs, dirty, stale, loading, text, write]);
 
-  // Flush when the tab is hidden or closed: the pause timer above may never
-  // fire there, and an autosave that only runs while visible is not one.
-  // Best-effort on close — the draft/render still runs server-side on quiet.
-  const flushRef = useRef(() => {});
-  useEffect(() => {
-    flushRef.current = () => {
-      if (dirty && !stale && !loading && !saving) void write(true);
-    };
+  // Leaving or returning: the pause timer above may never fire when the tab
+  // is hidden, so the pending edit goes now, keepalive (see useEditorSafety).
+  useEditorSafety({
+    docId,
+    pending: dirty || saving,
+    etag,
+    onNewer: reload,
+    flush: () => {
+      if (dirty && !stale && !loading && !saving) void write(true, true);
+    },
   });
-  useEffect(() => {
-    const onHidden = () => {
-      if (document.visibilityState === 'hidden') flushRef.current();
-    };
-    const onHide = () => flushRef.current();
-    document.addEventListener('visibilitychange', onHidden);
-    window.addEventListener('pagehide', onHide);
-    return () => {
-      document.removeEventListener('visibilitychange', onHidden);
-      window.removeEventListener('pagehide', onHide);
-    };
-  }, []);
 
   // The app bar and the unsaved-changes dialog save through this.
   useRegisterSave(save, dirty, saving);
 
   return {
     doc, text, setText, loading, error, dirty, saving, stale,
-    save, overwrite, reload, undo, redo, canUndo, canRedo,
+    save, keepCopy, reload, undo, redo, canUndo, canRedo,
   };
 }
 

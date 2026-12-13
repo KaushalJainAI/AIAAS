@@ -44,7 +44,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
             'tts_model', 'tts_voice',
             'decision_provider', 'decision_model',
             'default_temperature', 'default_max_tokens',
-            'default_autonomy', 'paused_until',
+            'default_autonomy', 'paused_until', 'email_verified',
             'chat_max_steps', 'chat_time_limit_seconds',
             'chat_spend_cap_rupees', 'chat_summarise_long_turns',
             'theme_preference', 'accent_color',
@@ -58,6 +58,8 @@ class UserProfileSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'tier', 'compile_limit', 'execute_limit', 'stream_connections',
             'credits_remaining', 'credits_used_total', 'llm_credential_id',
+            # U5: set by the verification link, Google sign-in and the OTP paths only.
+            'email_verified',
             # Stored, never read, and dangerous if it were: a small output cap
             # makes a reasoning model spend it all thinking and answer with an
             # empty string. Kept on the wire so an older client still parses.
@@ -251,17 +253,11 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
         fields = ['username', 'email', 'password', 'password2', 'first_name', 'last_name']
     
     def validate_email(self, value):
-        """One account per address.
-
-        Sign-in (`username_field = 'email'`) and password reset both look an
-        account up by email, and nothing stopped a second account registering
-        an address the first already held — after which neither lookup can say
-        which account is meant.
+        """Normalised only. One account per address is still the rule, but it is
+        enforced by the signup view, which answers a taken address the same way as a
+        free one (U4): an error here would reveal which addresses have accounts.
         """
-        email = (value or '').strip()
-        if email and User.objects.filter(email__iexact=email).exists():
-            raise serializers.ValidationError('An account with this email already exists.')
-        return email
+        return (value or '').strip()
 
     def validate(self, attrs):
         if attrs['password'] != attrs['password2']:

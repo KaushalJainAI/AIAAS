@@ -547,6 +547,8 @@ REST_FRAMEWORK = {
         'browser_preview': '20/hour',
         'password_reset': '10/hour',
         'password_change': '10/hour',
+        # Resending the verification email (U5): each send is an email.
+        'email_verify_resend': '5/hour',
         'guest_chat_min': '3/minute',
         'guest_chat_hour': '15/hour',
         'guest_chat_day': '50/day',
@@ -567,11 +569,13 @@ REST_FRAMEWORK['NUM_PROXIES'] = int(_TRUSTED_PROXY_COUNT) if _TRUSTED_PROXY_COUN
 # authenticated users with no credential of their own (PLATFORM_ENV_KEYS in
 # credentials/resolution.py). Guest chat no longer uses it.
 NVIDIA_API_KEY = os.environ.get('NVIDIA_API_KEY', '')
-# Which model guests get is NOT configurable here: it is pinned to OpenRouter's
-# free-models router in chat/guest/runtime.py (GUEST_PROVIDER/GUEST_MODEL), and
-# its key comes from OPENROUTER_API_KEY via platform_api_key(). An env override
-# of the *model* would let a deploy quietly serve anonymous visitors on a model
-# nobody chose to pay for, which is the opposite of what the pin is for.
+# Which models guests get is NOT configurable here: chat/guest/runtime.py
+# resolves every guest turn against the AIModel registry's free OpenRouter
+# rows (`is_free`), pre-selecting the free-models router when a guest has not
+# chosen one, and its key comes from OPENROUTER_API_KEY via
+# platform_api_key(). An env override of the *model* would let a deploy
+# quietly serve anonymous visitors on a model nobody chose to pay for, which
+# is the opposite of what the free-only validation is for.
 GUEST_CHAT_MAX_TOKENS = int(os.environ.get('GUEST_CHAT_MAX_TOKENS', '200000'))
 # OpenRouter's limits on `:free` model ids, kept per key by `llm/free_tier.py`
 # (docs, "Limits", read 2026-12-12): 20 requests a minute, and 50 a day, or
@@ -744,6 +748,8 @@ VIDEO_POLL_SWEEP_SECONDS = int(os.environ.get('VIDEO_POLL_SWEEP_SECONDS', '30'))
 # Re-queue documents stuck pending/processing after a restart (F6).
 INDEXING_STALL_SWEEP_SECONDS = int(
     os.environ.get('INDEXING_STALL_SWEEP_SECONDS', '300'))
+# Office drafts whose render was lost to a restart are rendered by this sweep (F8).
+DRAFT_SWEEP_SECONDS = int(os.environ.get('DRAFT_SWEEP_SECONDS', '300'))
 # E-sign: public base URL the provider calls back to (T2), how long a sent
 # request may circulate before it expires, and how often that sweep runs.
 ESIGN_CALLBACK_BASE_URL = os.environ.get('ESIGN_CALLBACK_BASE_URL', '')
@@ -843,6 +849,11 @@ CELERY_BEAT_SCHEDULE = {
     'sweep-stalled-documents': {
         'task': 'inference.sweep_stalled_documents',
         'schedule': INDEXING_STALL_SWEEP_SECONDS,
+    },
+    # Office drafts a restart left unrendered (F8).
+    'sweep-pending-drafts': {
+        'task': 'inference.sweep_pending_drafts',
+        'schedule': DRAFT_SWEEP_SECONDS,
     },
     # Chat turns cut by a deploy: an unanswered user message past the
     # staleness window gets an interrupted marker (C4). Same cadence as
@@ -1052,6 +1063,34 @@ IMAGINE_AGENT_MODEL = os.environ.get('IMAGINE_AGENT_MODEL', 'openrouter/openai/g
 IMAGINE_HITL_COST_THRESHOLD = float(os.environ.get('IMAGINE_HITL_COST_THRESHOLD', '0.10'))
 
 
+def _daily_cap(name, default):
+    """A per-account daily limit read from the environment.
+
+    Unset → `default`. Blank or negative → None, which means unlimited. Zero
+    is a real limit: nothing of that kind may be made (`imagine/spend.py`).
+    """
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    if raw.strip() == '':
+        return None
+    value = int(raw)
+    return None if value < 0 else value
+
+
+# Imagine and the chat image tool: most generations per account per day, by
+# kind, and the most rupees of Imagine spend per account per day. Checked
+# before the provider is called (`imagine/spend.py::check_caps`). Blank or -1
+# = unlimited; 0 = none allowed.
+IMAGINE_DAILY_IMAGES = _daily_cap('IMAGINE_DAILY_IMAGES', 50)
+IMAGINE_DAILY_VIDEOS = _daily_cap('IMAGINE_DAILY_VIDEOS', 5)
+IMAGINE_DAILY_AUDIO = _daily_cap('IMAGINE_DAILY_AUDIO', 30)
+IMAGINE_DAILY_RUPEES = _daily_cap('IMAGINE_DAILY_RUPEES', 500)
+# A video still rendering after the fast poll budget is collected until this
+# many minutes after it was submitted, then declared failed (`video_poll.py`).
+VIDEO_MAX_RENDER_MINUTES = int(os.environ.get('VIDEO_MAX_RENDER_MINUTES', '120'))
+
+
 # ==================== Evaluation ====================
 # Default provider/model for the `llm_judge` grader when a case does not name
 # one. Pinned to Meta Muse Spark 1.3 Contributor
@@ -1062,6 +1101,10 @@ IMAGINE_HITL_COST_THRESHOLD = float(os.environ.get('IMAGINE_HITL_COST_THRESHOLD'
 # from an agent failure. It is a reasoning model: see `JUDGE_MAX_TOKENS`.
 EVAL_JUDGE_PROVIDER = os.environ.get('EVAL_JUDGE_PROVIDER', 'openrouter')
 EVAL_JUDGE_MODEL = os.environ.get('EVAL_JUDGE_MODEL', 'meta/muse-spark-1.3-contributor')
+# Cost ceiling, in rupees, a new eval suite starts with (agent + judge spend in
+# one sweep). A suite's own value can be set to null to mean unlimited, which
+# is an explicit choice, never the default (`eval/models.py`).
+EVAL_SWEEP_DEFAULT_MAX_RUPEES = int(os.environ.get('EVAL_SWEEP_DEFAULT_MAX_RUPEES', '200'))
 
 
 # ==================== Auto-mode reviewer ====================

@@ -37,16 +37,17 @@ from core.models import Membership, Organization
 from inference import kb_access
 from inference.backends.fulltext import FullTextBackend
 from inference.models import HIDDEN_KB_PREFIX, Document, KnowledgeBase
+from core.tests.verified_users import verified_user
 
 User = get_user_model()
 
 
 def _orgs_and_people():
     """Org A (owner + member) and org B (one member), plus an outsider."""
-    owner = User.objects.create_user('alice', 'alice@example.test', 'pw-alice-1')
-    member = User.objects.create_user('bob', 'bob@example.test', 'pw-bob-1')
-    outsider = User.objects.create_user('carol', 'carol@example.test', 'pw-carol-1')
-    other_org_member = User.objects.create_user('dan', 'dan@example.test', 'pw-dan-1')
+    owner = verified_user('alice', 'alice@example.test', 'pw-alice-1')
+    member = verified_user('bob', 'bob@example.test', 'pw-bob-1')
+    outsider = verified_user('carol', 'carol@example.test', 'pw-carol-1')
+    other_org_member = verified_user('dan', 'dan@example.test', 'pw-dan-1')
     org_a = Organization.objects.create(name='Acme', created_by=owner)
     org_b = Organization.objects.create(name='Other Co', created_by=other_org_member)
     Membership.objects.create(org=org_a, user=owner, role='owner')
@@ -388,7 +389,7 @@ class ShareEndpointTests(SharingFixture):
         self.assertEqual(unknown.data, foreign.data)
 
     def test_a_curator_can_only_switch_the_sharing_off(self):
-        curator = User.objects.create_user('cora', 'cora@example.test', 'pw-cora-1')
+        curator = verified_user('cora', 'cora@example.test', 'pw-cora-1')
         Membership.objects.create(org=self.org_a, user=curator, role='curator')
 
         turn_on = self._patch(curator, self.private, {'shared_with_org': True})

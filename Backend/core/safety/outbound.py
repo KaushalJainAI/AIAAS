@@ -13,7 +13,9 @@ run by the send tools after the user's approval and before the provider call:
 * **Content** — the platform's content floor (`content_policy.check_text`)
   applies to what leaves as much as to what comes in.
 * **A daily cap per account** across all send tools (`OUTBOUND_DAILY_CAP`,
-  counted from the run record, so it survives restarts and spans channels).
+  counted from `OutboundSlot` rows, so it survives restarts and spans
+  channels). A slot is reserved before the send in one transaction
+  (`reserve`), so concurrent runs cannot all pass the cap (T6).
 * **Disclosure** — a message no person reviewed says it was sent by an AI
   assistant (`OUTBOUND_AI_DISCLOSURE`: `unattended` by default, `always`, or
   `never`). EU AI Act Art. 50 requires people to be told when they are dealing
@@ -50,31 +52,98 @@ def _daily_cap() -> int:
         return DEFAULT_DAILY_CAP
 
 
-def sent_last_24h(user_id: Any) -> int:
-    """Messages this account's agents delivered in the last 24 hours."""
+def _window_start():
     from django.utils import timezone
 
-    from logs.models import AgentStep
+    return timezone.now() - timedelta(hours=24)
 
-    return AgentStep.objects.filter(
-        execution__user_id=user_id, tool__in=SEND_TOOLS, status='completed',
-        started_at__gte=timezone.now() - timedelta(hours=24),
-    ).count()
+
+def sent_last_24h(user_id: Any) -> int:
+    """Message slots this account's agents took in the last 24 hours.
+
+    A slot is taken before the send and kept once it is queued or delivered
+    (`reserve`), so this is the count the cap compares against.
+    """
+    from core.models import OutboundSlot
+
+    return OutboundSlot.objects.filter(user_id=user_id, created_at__gte=_window_start()).count()
+
+
+def _cap_refusal(cap: int) -> str:
+    return (f'This account has sent {cap} messages in the last 24 hours, the '
+            f'daily limit. The message was not sent; tell the user, and do not '
+            f'retry on another channel.')
 
 
 def check(user_id: Any, body: str) -> str | None:
-    """Why this message may not be sent, or None. Sync: call via sync_to_async."""
+    """Why this message may not be sent, or None. A read: it takes no slot.
+
+    Callers that send a message use `reserve`, which checks and takes the slot
+    in one step. This stays for the calendar floor, which reads the cap only.
+    Sync: call via sync_to_async.
+    """
+    from core.email_verification import refusal as unverified_refusal
     from core.safety.content_policy import check_text
 
+    # U5: an account whose address was never proven does not send to channels.
+    refused = unverified_refusal(user_id, 'send messages')
+    if refused is not None:
+        return f'{refused} The message was not sent.'
     refused = check_text(body or '', where='outbound message')
     if refused is not None:
         return f'{refused.message} The message was not sent.'
     cap = _daily_cap()
     if cap and user_id and sent_last_24h(user_id) >= cap:
-        return (f'This account has sent {cap} messages in the last 24 hours, the '
-                f'daily limit. The message was not sent; tell the user, and do not '
-                f'retry on another channel.')
+        return _cap_refusal(cap)
     return None
+
+
+def reserve(user_id: Any, body: str, tool: str = '') -> tuple[int | None, str | None]:
+    """Check the content floor and take one slot of the daily cap, atomically.
+
+    Returns `(slot_id, None)` when the message may go, `(None, why)` when it
+    may not. `slot_id` is None when the cap is off or there is no account, so
+    there is nothing to give back. Sync: call via sync_to_async.
+
+    The count and the insert run in one transaction after a row lock on the
+    account (`select_for_update`), so reservations for one account are
+    serialised: with one slot left, two runs at once get one slot and one
+    refusal. SQLite ignores the lock, but its writers are serialised too, so
+    the cap still holds there (a second writer fails rather than over-spends).
+    """
+    from django.contrib.auth import get_user_model
+    from django.db import transaction
+
+    from core.models import OutboundSlot
+    from core.safety.content_policy import check_text
+
+    from core.email_verification import refusal as unverified_refusal
+
+    # U5: an account whose address was never proven does not send to channels.
+    refused = unverified_refusal(user_id, 'send messages')
+    if refused is not None:
+        return None, f'{refused} The message was not sent.'
+    refused = check_text(body or '', where='outbound message')
+    if refused is not None:
+        return None, f'{refused.message} The message was not sent.'
+    cap = _daily_cap()
+    if not cap or not user_id:
+        return None, None
+    with transaction.atomic():
+        list(get_user_model().objects.select_for_update()
+             .filter(pk=user_id).values_list('pk', flat=True))
+        if sent_last_24h(user_id) >= cap:
+            return None, _cap_refusal(cap)
+        slot = OutboundSlot.objects.create(user_id=user_id, tool=(tool or '')[:32])
+    return slot.pk, None
+
+
+def release(slot_id: int | None) -> None:
+    """Give a slot back: the send failed before it reached anyone. Sync."""
+    from core.models import OutboundSlot
+
+    if slot_id:
+        OutboundSlot.objects.filter(pk=slot_id).delete()
 
 
 def disclose(body: str, context: dict | None) -> str:

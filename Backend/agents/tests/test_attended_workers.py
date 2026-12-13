@@ -83,6 +83,8 @@ class WorkerTests(TransactionTestCase):
         task_registry.clear()
         self.addCleanup(task_registry.clear)
         self.user = User.objects.create_user('lead', 'lead@example.test', 'pw')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=self.user, defaults={'email_verified': True})  # U5 gate
         provider, _ = AIProvider.objects.get_or_create(
             slug='openrouter', defaults={'name': 'OpenRouter'})
         AIModel.objects.get_or_create(
@@ -244,6 +246,8 @@ class WatchedWorkerSendTests(TransactionTestCase):
     def setUp(self):
         cache.clear()
         self.user = User.objects.create_user('lead2', 'lead2@example.test', 'pw')
+        from core.models import UserProfile
+        UserProfile.objects.update_or_create(user=self.user, defaults={'email_verified': True})  # U5 gate
         MessagingAccount.objects.create(
             user=self.user, channel='slack', label='team', verified=True)
         provider, _ = AIProvider.objects.get_or_create(

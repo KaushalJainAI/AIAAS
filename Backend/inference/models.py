@@ -899,6 +899,11 @@ class PublishedPage(models.Model):
     )
     is_listed = models.BooleanField(default=True)
     withdrawn_at = models.DateTimeField(null=True, blank=True)
+    #: Which source this page publishes (`inference/pages.py::source_key`): a
+    #: file's document, or a report's kind and title. Republishing the same
+    #: source updates the live row with this key in place, so its URL is stable.
+    #: Blank on rows made before this key existed; they keep their own URL.
+    source_key = models.CharField(max_length=220, blank=True, default='')
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -910,6 +915,7 @@ class PublishedPage(models.Model):
         indexes = [
             models.Index(fields=['is_listed', 'visibility', '-updated_at']),
             models.Index(fields=['owner', '-updated_at']),
+            models.Index(fields=['owner', 'source_key']),
         ]
 
     def __str__(self):

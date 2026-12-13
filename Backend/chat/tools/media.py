@@ -36,11 +36,13 @@ import binascii
 import json
 import logging
 import re
+import uuid
 from decimal import Decimal
 from typing import Any, Dict
 
 from asgiref.sync import sync_to_async
 
+from imagine.spend import ESTIMATE_USD
 from workflow_backend.thresholds import AGENT_FILE_BINARY_BYTES
 
 from .registry import tool
@@ -50,7 +52,7 @@ logger = logging.getLogger(__name__)
 #: Charged when OpenRouter returns no price for a generation. Roughly the
 #: middle of the recommended models' per-image prices; a blast-radius figure
 #: for the spend cap, not billing.
-IMAGE_COST_ESTIMATE_USD = Decimal('0.04')
+IMAGE_COST_ESTIMATE_USD = ESTIMATE_USD['image']
 
 ASPECT_RATIOS = ('1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3')
 PROMPT_CHARS = 2000
@@ -62,6 +64,17 @@ _EXT = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg',
 
 class MediaError(ValueError):
     """Written for the model: what went wrong and what to do instead."""
+
+
+class BilledFailure(MediaError):
+    """The provider charged for the generation, and the image still could not be
+    used (decoded, labelled or saved). The charge is real, so it is recorded
+    as a failed attempt; the model is told not to retry (see `generate_image`)."""
+
+    def __init__(self, reason: str, cost: Decimal, cost_source: str) -> None:
+        super().__init__(reason)
+        self.cost = cost
+        self.cost_source = cost_source
 
 
 def _image_bytes(url: str) -> tuple[bytes, str]:
@@ -114,8 +127,6 @@ def _record_cost(user, context: Dict[str, Any], out: dict) -> None:
         from logs.costs import record
 
         cost = _Decimal(str(out.get('cost_usd') or '0'))
-        if cost <= 0:
-            return
         execution = None
         session_id = context.get('session_id')
         if session_id:
@@ -125,6 +136,12 @@ def _record_cost(user, context: Dict[str, Any], out: dict) -> None:
             # carries an indexed copy of it — so this joins without threading
             # an execution id through `TurnContext` and every tool context.
             execution = ExecutionLog.objects.filter(thread_id=session_id).first()
+        # Keyed by the call id where there is one, so a retried write updates
+        # the row instead of charging twice (`logs/costs.py::record`). A zero
+        # cost is still a call for the daily count, so it is written too.
+        # A caller with no call id gets a fresh one, so the row is keyed (and a
+        # zero-priced image still counts) without two calls ever colliding.
+        call_id = context.get('call_id') or uuid.uuid4().hex
         record(
             user=user,
             kind='image',
@@ -133,8 +150,14 @@ def _record_cost(user, context: Dict[str, Any], out: dict) -> None:
             units=1,
             unit='image',
             estimated=(out.get('cost_source') != 'billed'),
-            source=f"generate_image:{context.get('call_id') or ''}",
-            dedupe_key=f"generate_image:{context.get('call_id') or ''}" if execution else '',
+            source=f"generate_image:{call_id}",
+            dedupe_key=f"generate_image:{call_id}",
+            model=str(out.get('model') or ''),
+            amount_usd=cost,
+            # A billed attempt that produced no image: counted, and not in the
+            # run's rolled-up cost (the step returned no cost), so it is not
+            # double-counted by `agents/spend.py`.
+            failed=bool(out.get('failed')),
         )
     except Exception:  # noqa: BLE001
         logger.exception('[Media] Failed to record image cost')
@@ -169,7 +192,7 @@ def _prepare(scope, user, args: Dict[str, Any], prompt_cap: int = PROMPT_CHARS):
         # The model second opinion, only once the patterns passed.
         from core.safety import moderation
 
-        refused = moderation.check(prompt, where='image prompt')
+        refused = moderation.check(prompt, where='image prompt', user_id=user.id)
     if refused is not None:
         raise MediaError(f'{refused.message} Do not retry with different wording.')
 
@@ -180,6 +203,15 @@ def _prepare(scope, user, args: Dict[str, Any], prompt_cap: int = PROMPT_CHARS):
             f'{exc} Image generation uses your own OpenRouter key — add one on the '
             f'Credentials page. Tell the user rather than retrying.'
         ) from exc
+
+    # The same daily allowance Imagine draws on (`imagine/spend.py`), checked
+    # before the provider is called. The sentence goes back to the model as
+    # the tool's error, so it says what happened and does not retry.
+    from imagine.spend import check_caps
+
+    refusal_caps = check_caps(user, 'image')
+    if refusal_caps is not None:
+        raise MediaError(refusal_caps)
 
     caps = capabilities_for(user)
     model_id = str(args.get('model') or '').strip() or default_model_id('image', caps.get('image') or [])
@@ -206,34 +238,46 @@ async def _generate(scope, user, args: Dict[str, Any], prompt_cap: int = PROMPT_
         scope, user, args, prompt_cap)
     result = await sync_to_async(service.generate_image, thread_sensitive=False)(
         prompt, model_id, config)
-    if 'error' in result:
-        raise MediaError(f'The image could not be generated: {result["error"]}')
-
-    data, ext = await sync_to_async(_image_bytes, thread_sensitive=False)(
-        result.get('url') or '')
-    # Marked as synthetic on the picture and in the file (IT Rules 2026, EU AI
-    # Act Art. 50) before it is saved anywhere a person can share it from.
-    from core.safety.labels import label_image
-
-    data = await sync_to_async(label_image, thread_sensitive=False)(data, ext, model=model_id)
-    path = f'{raw_path or "images/" + _slug(prompt)}.{ext}'
-    if not path.startswith('/') and scope.write_prefix:
-        # A relative path lands in the scope's own write folder, the only
-        # place most scopes can write; an absolute one is taken as given.
-        path = '/' + '/'.join(scope.write_prefix) + '/' + path
-
     reported = result.get('cost')
+    if 'error' in result:
+        if reported is None:
+            raise MediaError(f'The image could not be generated: {result["error"]}')
+        # An error that also carries a charge: the provider billed it, and no
+        # image came back. Recorded, not retried, like any billed failure.
+        raise BilledFailure(f'the provider reported an error: {result["error"]}',
+                            Decimal(str(reported)), 'billed')
+
+    # From here the provider has answered, so the call is billed: a reported
+    # charge when it gave one, our estimate when it did not. A failure below
+    # is therefore a billed failure, and its cost still reaches the ledger.
     cost = Decimal(str(reported)) if reported is not None else IMAGE_COST_ESTIMATE_USD
-    out = await sync_to_async(write_binary)(
-        scope, path, data, text=f'Generated image: {prompt}',
-        spec={'kind': 'image', 'prompt': prompt, 'model': model_id,
-              'ai_generated': True},
-    )
+    cost_source = 'billed' if reported is not None else 'estimated'
+    try:
+        data, ext = await sync_to_async(_image_bytes, thread_sensitive=False)(
+            result.get('url') or '')
+        # Marked as synthetic on the picture and in the file (IT Rules 2026, EU AI
+        # Act Art. 50) before it is saved anywhere a person can share it from.
+        from core.safety.labels import label_image
+
+        data = await sync_to_async(label_image, thread_sensitive=False)(data, ext, model=model_id)
+        path = f'{raw_path or "images/" + _slug(prompt)}.{ext}'
+        if not path.startswith('/') and scope.write_prefix:
+            # A relative path lands in the scope's own write folder, the only
+            # place most scopes can write; an absolute one is taken as given.
+            path = '/' + '/'.join(scope.write_prefix) + '/' + path
+
+        out = await sync_to_async(write_binary)(
+            scope, path, data, text=f'Generated image: {prompt}',
+            spec={'kind': 'image', 'prompt': prompt, 'model': model_id,
+                  'ai_generated': True},
+        )
+    except Exception as exc:  # noqa: BLE001 — re-raised as a billed failure
+        raise BilledFailure(str(exc) or type(exc).__name__, cost, cost_source) from exc
     out.update({
         'model': model_id,
         'applied': config,
         'cost_usd': str(cost),
-        'cost_source': 'billed' if reported is not None else 'estimated',
+        'cost_source': cost_source,
         'rendered': (
             f'Saved the image to {out["path"]}. The user sees it as a file card. '
             f'To put it on a slide, pass this path as a slide\'s `image`.'
@@ -287,6 +331,18 @@ async def generate_image(args: Dict, context: Dict) -> str:
 
         prompt_cap = await alimit(context, "generate_image", "promptChars")
         out = await _generate(scope, user, args, prompt_cap)
+    except BilledFailure as exc:
+        # The money is gone whether or not the picture is. Filed as a failed
+        # attempt so the spend cap sees it, and the model is told not to make
+        # the call again: a retry would be a second charge for the same image.
+        await sync_to_async(_record_cost)(
+            user, context,
+            {'cost_usd': str(exc.cost), 'cost_source': exc.cost_source, 'failed': True},
+        )
+        return json.dumps({'error': (
+            f'The image was generated and billed but could not be saved: {exc}. '
+            f'Do not retry automatically; tell the user.'
+        )})
     except (MediaError, VfsError) as exc:
         return json.dumps({'error': str(exc)})
     except Exception:

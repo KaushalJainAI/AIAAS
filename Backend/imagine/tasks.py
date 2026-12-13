@@ -5,7 +5,8 @@ from .models import Generation
 from .services.dispatcher import run_image_generation
 from .services.events import broadcast_generation
 from .services.openrouter import MissingOpenRouterCredentialError, OpenRouterService
-from .services.video_poll import poll_video_once, sweep_pending_videos
+from .services.video_poll import MAX_SWEEP_POLLS, keep_waiting, poll_video_once, sweep_pending_videos
+from .spend import record_generation
 
 logger = logging.getLogger(__name__)
 
@@ -24,9 +25,10 @@ def poll_video_generation(self, generation_id):
     A poll whose HTTP call itself failed is retried, not treated as terminal —
     `poll_video_status` returns `{"status": "error"}` on a transport failure,
     which used to fall through every status branch and strand the row in
-    `pending` forever. When the retry budget (20 × 30 s) runs out the row is
-    marked failed, so a job still running past it is told apart from a live one
-    instead of spinning forever.
+    `pending` forever. When the retry budget (20 × 30 s) runs out the job is
+    NOT failed (T8): the provider is still rendering and billing it, so it
+    moves to `rendering` and the in-process sweep collects it, with the same
+    hard limit (`video_poll.keep_waiting`).
     """
     gen = None
     try:
@@ -46,12 +48,7 @@ def poll_video_generation(self, generation_id):
             try:
                 raise self.retry(countdown=30)
             except MaxRetriesExceededError:
-                gen.status = "failed"
-                gen.error_message = (
-                    "Video generation still in progress after the polling limit"
-                )
-                gen.save()
-                broadcast_generation(gen, "generation.failed")
+                keep_waiting(gen, MAX_SWEEP_POLLS)
 
     except Retry:
         raise
@@ -64,10 +61,7 @@ def poll_video_generation(self, generation_id):
         try:
             raise self.retry(countdown=60)
         except MaxRetriesExceededError:
-            gen.status = "failed"
-            gen.error_message = str(e) or "Video generation polling failed"
-            gen.save()
-            broadcast_generation(gen, "generation.failed")
+            keep_waiting(gen, MAX_SWEEP_POLLS)
 
 
 @shared_task(bind=True)
@@ -91,6 +85,7 @@ def generate_image_task(self, generation_id):
         gen.status = "failed"
         gen.error_message = str(e)
         gen.save()
+        record_generation(gen, failed=True)
         broadcast_generation(gen, "generation.failed")
         return
 
@@ -101,6 +96,8 @@ def generate_image_task(self, generation_id):
         gen.status = "failed"
         gen.error_message = str(e)
         gen.save()
+        # The call was reserved in the ledger at dispatch; settle it as failed.
+        record_generation(gen, failed=True)
 
     broadcast_generation(
         gen,

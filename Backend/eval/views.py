@@ -351,12 +351,20 @@ def run_cancel(request, run_id: str):
     run, _, _ = queries.run_with_results(request.user, run_id)
     if run is None:
         return Response({'error': 'Run not found'}, status=status.HTTP_404_NOT_FOUND)
-    if run.is_complete:
+    # Conditional on the row still being open: a sweep that finished between
+    # the read above and this write must not be overwritten as cancelled (E6).
+    from django.utils import timezone
+
+    from .models import EvalRun
+
+    moved = EvalRun.objects.filter(pk=run.pk).exclude(
+        status__in=('completed', 'failed', 'cancelled')).update(
+        status='cancelled', updated_at=timezone.now())
+    if not moved:
+        run.refresh_from_db()
         return Response({'error': f'This run already {run.status}.'},
                         status=status.HTTP_400_BAD_REQUEST)
-
-    run.status = 'cancelled'
-    run.save(update_fields=['status', 'updated_at'])
+    run.refresh_from_db()
     return Response({'run_id': str(run.run_id), 'status': run.status})
 
 

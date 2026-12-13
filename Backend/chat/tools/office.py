@@ -655,20 +655,19 @@ async def edit_workbook(args: Dict, context: Dict) -> str:
         return json.dumps({'error': str(exc)})
 
     async def run(scope):
-        from inference.vfs import VfsError, read_binary, write_binary
+        from inference.vfs import read_binary_versioned, write_binary
 
         path = str(args.get('path') or '').strip()
         if not path.lower().endswith('.xlsx'):
             raise SpecError('edit_workbook changes .xlsx files; give the path of one.')
-        try:
-            data = await sync_to_async(read_binary)(scope, path)
-        except VfsError:
-            raise
+        # The version the bytes came from goes back with the write, so a
+        # workbook another writer saved meanwhile is refused, not overwritten (F7).
+        data, version = await sync_to_async(read_binary_versioned)(scope, path)
         updated, report = await sync_to_async(edit.apply, thread_sensitive=False)(
             data, change)
         text = await sync_to_async(_workbook_text, thread_sensitive=False)(updated)
         result = await sync_to_async(write_binary)(
-            scope, path, updated, text=text, overwrite=True)
+            scope, path, updated, text=text, overwrite=True, expected_version=version)
         result.update(report)
         return result
 

@@ -222,6 +222,9 @@ class AgentRunStream:
         digest. Both are needed — a run that pauses at 02:00 has no watcher, and
         one whose tab is open should not have to wait for a sweep.
         """
+        if payload.get('kind') == 'spend_cap':
+            await self._spend_cap_requested(payload)
+            return
         call_id = payload.get('call_id', '')
         tool = payload.get('tool', 'this tool')
         args = payload.get('args') or {}
@@ -252,6 +255,38 @@ class AgentRunStream:
             message=message,
             options=[{'label': 'Approve', 'value': 'approve'},
                      {'label': 'Reject', 'value': 'reject'}],
+            detail=detail,
+        )
+
+    async def _spend_cap_requested(self, payload: dict[str, Any]) -> None:
+        """A run paused at its spend cap: the same queue row an approval makes,
+        asking whether to raise the cap and carry on.
+
+        Answered by `agents/agent/spend_cap.py::decide` (through the Inbox or the
+        run page), which raises the agent's cap and then resumes the run, or
+        rejects, which stops it. Same row, same reminder ladder, same queue.
+        """
+        from chat.turn.agent import SPEND_CAP_TOOL
+
+        from .hitl import open_request
+
+        call_id = payload.get('call_id', '')
+        detail = dict(payload.get('detail') or {})
+        message = str(detail.get('sentence') or 'This agent has reached its spend cap.')
+        title = str(detail.get('title') or 'Raise the spend cap?')
+        options = [{'label': 'Raise the cap', 'value': 'approve'},
+                   {'label': 'Stop the run', 'value': 'reject'}]
+        await open_request(
+            self._log, call_id=call_id, tool=SPEND_CAP_TOOL, message=message,
+            title=title, detail=detail, args={}, options=options,
+        )
+        await self._broadcaster.hitl_request(
+            self.execution_id,
+            request_id=call_id,
+            request_type='tool_approval',
+            title=title,
+            message=message,
+            options=options,
             detail=detail,
         )
 

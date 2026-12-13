@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import re
 import logging
+from decimal import Decimal
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Iterable
 
@@ -28,6 +29,7 @@ from .citations import merge_sources
 from .providers import PROVIDER_LABELS, SUPPORTED_PROVIDERS
 from .usage import DEFAULT_CONVENTION, EMPTY_USAGE, TokenUsage
 from .usage import normalize as normalize_usage
+from . import platform_budget
 from credentials.resolution import (
     KEYLESS_PROVIDERS,
     platform_api_key as _platform_api_key,
@@ -769,6 +771,11 @@ async def preflight(*, provider: str, model: str, user_id: int) -> None:
                 f"own {PROVIDER_LABELS.get(provider, provider).split(' (')[0]} "
                 "key in Credentials to keep going."
             )
+        # The same call also draws on the day's platform-spend budget
+        # (`llm/platform_budget.py`). Free models draw on nothing.
+        if (not await credits.is_free_model(model)
+                and not await platform_budget.ahas_room(user_id)):
+            raise LLMQuotaExhausted(platform_budget.SPEND_EXHAUSTED_MESSAGE)
         return
 
     label = PROVIDER_LABELS.get(provider, provider).split(" (")[0]
@@ -807,6 +814,49 @@ async def payer(*, provider: str, model: str, user_id: int) -> str:
         logger.warning('[Access] Could not tell who pays for %s/%s', provider,
                        model, exc_info=True)
     return ''
+
+
+def _estimate_spend_rupees(config: dict[str, Any]) -> Decimal:
+    """What a platform-key call may cost at most, reserved before it is sent.
+
+    Characters are counted at three to a token, every attachment is given a
+    flat allowance rather than its bytes, and the output is the whole `max_tokens`
+    cap. The reservation is settled to the real usage afterwards, so this only
+    has to be an honest upper-ish figure, not a price.
+    """
+    chars = len(config.get("prompt") or "") + len(config.get("system_message") or "")
+    tokens = 0
+    for message in config.get("history") or []:
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, str):
+            chars += len(content)
+        elif isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "text":
+                    chars += len(part.get("text") or "")
+                else:
+                    tokens += 1_500  # a picture: a flat allowance, not its bytes
+    tokens += chars // 3
+    tokens += 1_500 * len(config.get("attachments") or [])
+    tokens += budget.tools_tokens(config.get("tools"))
+    tokens += int(config.get("max_tokens") or 0)
+    return platform_budget.rupees_for_tokens(tokens)
+
+
+async def _platform_hold(*, user_id: int, model: str,
+                         config: dict[str, Any]) -> platform_budget.Hold | None:
+    """Reserve a platform-key call against the day's budget, or refuse it.
+
+    Called only for a call made on the platform's key. A free model returns None
+    and draws on nothing, so there is nothing to settle either. A refused call
+    raises `LLMQuotaExhausted` before anything is sent.
+    """
+    if await credits.is_free_model(model):
+        return None
+    hold = await platform_budget.areserve(user_id, _estimate_spend_rupees(config))
+    if hold is None:
+        raise LLMQuotaExhausted(platform_budget.SPEND_EXHAUSTED_MESSAGE)
+    return hold
 
 
 def _execution_context(user_id: int):
@@ -901,6 +951,11 @@ async def complete(
         attachments=attachments, tool_choice=tool_choice, cache_key=cache_key,
     )
     await _pace_free_tier(provider, model, request)
+    # Reserved before the call, settled to its usage after it. A call that
+    # raises keeps its reservation: the provider may have billed it.
+    hold = None
+    if request.config.get("api_key_override"):
+        hold = await _platform_hold(user_id=user_id, model=model, config=request.config)
     handler = get_registry().get_handler(request.node_type)
     result = await handler.execute({}, request.config, _execution_context(user_id))
 
@@ -931,6 +986,8 @@ async def complete(
 
     if request.config.get("api_key_override"):
         await credits.charge(user_id=user_id, model=model, tokens=usage.total)
+    if hold is not None:
+        await platform_budget.asettle(user_id, model, hold, usage)
 
     return Completion(
         content=data.get("content") or "",
@@ -982,13 +1039,23 @@ async def stream(
     await _pace_free_tier(provider, model, request)
     handler = get_registry().get_handler(request.node_type)
     metered = bool(request.config.get("api_key_override"))
+    hold = await _platform_hold(user_id=user_id, model=model, config=request.config) if metered else None
     usage = EMPTY_USAGE
-    async for chunk in handler.stream_execute({}, request.config, _execution_context(user_id)):
-        if metered and chunk.get("type") == "metadata" and chunk.get("usage"):
-            usage += normalize_usage(
-                chunk["usage"], chunk.get("usage_convention") or DEFAULT_CONVENTION,
+    try:
+        async for chunk in handler.stream_execute({}, request.config, _execution_context(user_id)):
+            if metered and chunk.get("type") == "metadata" and chunk.get("usage"):
+                usage += normalize_usage(
+                    chunk["usage"], chunk.get("usage_convention") or DEFAULT_CONVENTION,
+                )
+            yield chunk
+    finally:
+        # Settled even when the consumer stops early or the stream fails: whatever
+        # usage the provider reported is what the call cost. None reported keeps
+        # the reservation, so a failed call that was billed still counts.
+        if hold is not None:
+            await platform_budget.asettle(
+                user_id, model, hold, None if usage.is_empty else usage,
             )
-        yield chunk
     # Charged once the stream is exhausted. A consumer that stops early never
     # reaches this line — providers report usage in the final frame, so there
     # would usually be nothing to charge anyway.

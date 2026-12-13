@@ -15,6 +15,8 @@ deploy.
 """
 from decimal import Decimal
 
+from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.db import models
 
 
@@ -222,3 +224,30 @@ class ModelFallbackNotice(models.Model):
 
     def __str__(self):
         return f'{self.subagent_id}: {self.old_value}'
+
+
+class PlatformSpendDay(models.Model):
+    """What one account has spent on the platform's key on one UTC day, in paise.
+
+    One row per (user, day), changed only by `llm/platform_budget.py`, which
+    updates it with a single conditional UPDATE so two concurrent calls cannot
+    both pass a limit that only one of them fits. Paise rather than rupees: a
+    single moderation check costs a fraction of a rupee, and whole-rupee
+    counting would refuse the twentieth check of a 20-rupee day as if it were
+    the first.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name='platform_spend_days',
+    )
+    day = models.DateField()
+    spent_paise = models.BigIntegerField(default=0, validators=[MinValueValidator(0)])
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'day'], name='llm_platform_spend_one_per_day'),
+        ]
+
+    def __str__(self):
+        return f'{self.user_id} {self.day}: {self.spent_paise} paise'

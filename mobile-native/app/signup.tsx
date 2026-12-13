@@ -23,6 +23,8 @@ export default function SignupScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  /** U4: set once the server has answered; the same for a free or a taken address. */
+  const [sentMessage, setSentMessage] = useState<string | null>(null);
 
   const canSubmit = email.trim().length > 0 && password.length > 0 && confirmPassword.length > 0 && !busy;
 
@@ -40,7 +42,8 @@ export default function SignupScreen() {
     setBusy(true);
     setError(null);
     try {
-      await signUp({ name, email: email.trim(), password });
+      setSentMessage(await signUp({ name, email: email.trim(), password }));
+      setBusy(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not create your account. Please try again.');
       setBusy(false);
@@ -58,6 +61,22 @@ export default function SignupScreen() {
     } finally {
       setGoogleBusy(false);
     }
+  }
+
+  if (sentMessage) {
+    return (
+      <Screen>
+        <View style={{ gap: spacing.lg }}>
+          <Text style={[typography.title, { color: colors.text }]} accessibilityRole="header">
+            {sentMessage}
+          </Text>
+          <Text style={[typography.body, { color: colors.mutedText }]}>
+            We sent a link to {email.trim()}. Open it to verify your address, then sign in. The link works for 48 hours.
+          </Text>
+          <Button title="Go to sign in" onPress={() => router.replace('/login')} />
+        </View>
+      </Screen>
+    );
   }
 
   return (

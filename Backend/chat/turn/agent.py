@@ -412,6 +412,14 @@ class TurnContext:
     #: the workers they start, so a worker of a watched chat is watched too.
     attended: bool | None = None
 
+    #: Asked before every model call whether the run is still under its spend
+    #: cap: an object with `async check() -> SpendCapHit | None`, the hit
+    #: carrying `ask`/`stop` sentences, and a `pausable` flag (a person is
+    #: watching, so the run may pause and ask; otherwise it stops). None (chat,
+    #: and any caller with no cap) means no check. Built by
+    #: `agents/agent/runtime.py::run_agent`; see `agents/spend.py::AgentSpendGuard`.
+    spend_guard: Any = None
+
     #: The organisation this conversation belongs to (`ChatSession.org`), or
     #: None for a personal chat. An agent run carries the org of the chat that
     #: started it (`runtime._remember_org`), re-checked against live
@@ -514,6 +522,12 @@ class AgentState(TypedDict):
     #: Whether the latest `await_reports` visit heard nothing for its whole
     #: window, so the router waits again rather than waking the model.
     await_idle: bool
+    #: Every source that has made this turn untrusted (a tool name, `upload`,
+    #: `delegated task`), first seen first. It only grows: a poisoned result
+    #: that curation later compacts away still taints the turn, and so does
+    #: the autonomy check that reads it. `run_turn` starts it empty for each
+    #: new turn; a resume keeps the checkpoint's list.
+    taint: list[str]
 
 
 def _context(config: RunnableConfig | None) -> TurnContext:
@@ -810,7 +824,8 @@ def _image_bytes(path: str) -> bytes:
 UNCHECKED_IMAGES = "more raw images than the injection check reads"
 
 
-async def check_raw_images(attachments: Sequence[Any], *, fail_closed: bool = False) -> str | None:
+async def check_raw_images(attachments: Sequence[Any], *, user_id: int,
+                           fail_closed: bool = False) -> str | None:
     """Why this turn's raw images taint it, or None.
 
     The answer is the quote from an image that addresses an AI, or
@@ -860,7 +875,8 @@ async def check_raw_images(attachments: Sequence[Any], *, fail_closed: bool = Fa
                 return moderation.IMAGE_CHECK_FAILED
             continue
         inputs.append((data, image_mime_for(getattr(att, "filename", "") or path)))
-    return await moderation.first_image_injection(inputs, fail_closed=fail_closed)
+    return await moderation.first_image_injection(inputs, user_id=user_id,
+                                                 fail_closed=fail_closed)
 
 
 def _seat_attachments(
@@ -1188,10 +1204,64 @@ def iteration_effort(base: str | None, iteration: int, *, at_limit: bool) -> str
     return LADDER[max(0, rank - 1)]
 
 
+#: Metadata key a run's graph writes when it stops at its spend cap. Read by
+#: `agents/agent/runtime.py::run_agent`, which closes the run as failed.
+SPEND_STOP_KEY = "spend_stop"
+#: The call id a spend-cap pause is filed under (`spend-cap:<model turn>`). The
+#: Inbox row and the approve/reject calls are keyed on it, as on a tool call.
+SPEND_CAP_CALL = "spend-cap"
+#: The tool name the pause is shown under. Not a real tool: nothing dispatches it.
+SPEND_CAP_TOOL = "spend_cap"
+
+
+async def _spend_gate(turn: TurnContext, state: AgentState, iteration: int) -> dict[str, Any] | None:
+    """Before a model call: is the run still under its spend cap?
+
+    None when it is, or has no cap: the model is called. Otherwise the run either
+    pauses for a person to raise the cap (watched), or stops (nobody is there to
+    be asked, or the person already said no). Checked before the model is called
+    rather than after, for the reason the guardrail is: money spent is not
+    returned by a later check.
+    """
+    hit = await turn.spend_guard.check()
+    if hit is None:
+        return None
+    meta = dict(state.get("metadata") or {})
+    call_id = f"{SPEND_CAP_CALL}:{iteration}"
+    rejected = call_id in (meta.get("rejected_tool_calls") or {})
+    if rejected or not turn.spend_guard.pausable:
+        # Stopped: `provider_error` ends the graph at once (`_next_step`), and
+        # `run_agent` reads the metadata key before it reads the error.
+        return {
+            "messages": [AIMessage(content=hit.stop)],
+            "provider_error": hit.stop,
+            "metadata": {**meta, SPEND_STOP_KEY: hit.stop},
+        }
+    logger.info("[Agent] Pausing: spend cap %s reached on thread %s",
+                hit.cap, turn.session_id)
+    # The same stop an approval makes, with a different frame: the run's
+    # observer files it as an approval row in the Inbox (`agents/agent/stream.py`),
+    # answered by raising the cap or by rejecting (`agents/agent/spend_cap.py`).
+    await turn.sink(Event.ASK_PERMISSION, {
+        "tool": SPEND_CAP_TOOL, "call_id": call_id, "args": {},
+        "kind": "spend_cap",
+        "detail": {
+            "title": "Raise the spend cap?", "sentence": hit.ask,
+            "spent": hit.spent, "cap": hit.cap, "suggested": hit.suggested,
+        },
+    })
+    interrupt(f"Spend cap reached ({call_id})")
+    return None  # unreachable: `interrupt` raises until the run is resumed
+
+
 async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     """One model turn: answer, or ask for tools."""
     turn = _context(config)
     iteration = _turn_number(state["messages"])
+    if turn.spend_guard is not None:
+        stopped = await _spend_gate(turn, state, iteration)
+        if stopped is not None:
+            return stopped
     # Two ways to reach the last pass, one mechanism. Running out of *steps* and
     # running out of *time* both mean "answer now with what you have", and both
     # are served by withholding tools below — a run stopped any other way has
@@ -2461,30 +2531,59 @@ def _tool_context(turn: TurnContext, state: AgentState) -> dict[str, Any]:
            if isinstance(entry, dict)]
         + [text for _, text in tool_texts]
     ))
-    tool_context["tainted_by"] = next(
-        (name for name, text in tool_texts if provenance.instruction_shaped(text)),
-        None,
-    ) or turn.initial_taint
+    sources = _taint_sources(turn, state, tool_texts)
+    tool_context["taint"] = list(sources)
+    tool_context["tainted_by"] = sources[0] if sources else None
     return tool_context
 
 
-async def _model_taint(state: AgentState) -> str | None:
+def _taint_sources(
+    turn: TurnContext, state: AgentState,
+    tool_texts: Sequence[tuple[str, str]] | None = None,
+) -> list[str]:
+    """Every source that has made this turn untrusted, first seen first.
+
+    Sticky, so the list only grows within a turn. `state["taint"]` is what an
+    earlier batch recorded; the scan adds the results still in the transcript
+    (`tool_texts`, or read here); `turn.initial_taint` is the seed the pipeline
+    scanned before the first model call. Curation can drop a result from the
+    transcript, but not from here, and `tainted_by` is the first source, so it
+    never changes once set.
+    """
+    if tool_texts is None:
+        tool_texts = [
+            (message.name or "tool", provenance.unwrap_untrusted(
+                message.content if isinstance(message.content, str)
+                else str(message.content)))
+            for message in state["messages"] if isinstance(message, ToolMessage)
+        ]
+    sources = list(state.get("taint") or [])
+    sources += [
+        name for name, text in tool_texts if provenance.instruction_shaped(text)
+    ]
+    if turn.initial_taint:
+        sources.append(turn.initial_taint)
+    return list(dict.fromkeys(sources))
+
+
+async def _model_taint(messages: Sequence[BaseMessage], user_id: int | None = None) -> str | None:
     """The newest untrusted tool result a model reads as orders to an AI, or None.
 
     Only results inside an envelope are asked: that is third-party text. The
-    user's own message and our refusals are never sent. Fails open
+    user's own message and our refusals are never sent. Fails open on a
+    provider failure; a spent daily budget taints instead
     (`core/safety/moderation.py::first_injection`).
     """
     from core.safety import moderation
 
     results: list[tuple[str, str]] = []
-    for message in reversed(state["messages"]):
+    for message in reversed(messages):
         if not isinstance(message, ToolMessage) or not isinstance(message.content, str):
             continue
         parsed = provenance.parse_untrusted(message.content)
         if parsed is not None:
             results.append((message.name or "tool", parsed[2]))
-    return await moderation.first_injection(results)
+    return await moderation.first_injection(results, user_id=user_id)
 
 
 def _live_autonomy(turn: TurnContext) -> str:
@@ -2606,11 +2705,15 @@ async def tools_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
     sensitive, policy = _approval_rules(turn)
     tool_context = _tool_context(turn, state)
     # The model second opinion on tool results, only where it can change a
-    # decision: no pattern hit yet, and an `auto`/`full` turn. `ask` and `review`
+    # decision: no source yet, and an `auto`/`full` turn. `ask` and `review`
     # already stop before anything irreversible, so a verdict would buy nothing.
-    # A hit taints the turn exactly as a pattern hit does.
+    # A hit taints the turn exactly as a pattern hit does. Results from earlier
+    # batches were already asked at the end of their batch (below), so this
+    # only catches what that check could not reach (a verdict that timed out).
     if tool_context["tainted_by"] is None and tool_context["autonomy"] in ("auto", "full"):
-        tool_context["tainted_by"] = await _model_taint(state)
+        if (hit := await _model_taint(state["messages"], turn.user_id)) is not None:
+            tool_context["taint"] = [hit]
+            tool_context["tainted_by"] = hit
     approved = set(meta.get("approved_tool_calls", []) or [])
     calls, edited = _calls_with_edits(last.tool_calls, meta, approved)
     batch = _Batch(
@@ -2654,7 +2757,22 @@ async def tools_node(state: AgentState, config: RunnableConfig) -> dict[str, Any
         logger.info("[Pace] %s promoted by %s at step %d",
                     pace.summary(batch.meta),
                     batch.meta["pace"]["promoted_by"], batch.iteration)
-    return {"messages": results, "metadata": batch.meta, "tool_trace": batch.trace}
+    # Read the results this batch just produced, and record what they taint
+    # before `curate_node` runs: compaction may drop them from the transcript
+    # on this very step, and the taint must outlive them.
+    # `tool_context["taint"]` carries a model hit found at the start of this
+    # batch, which the transcript scan below cannot see (it is not a pattern).
+    sources = list(dict.fromkeys([
+        *tool_context["taint"],
+        *_taint_sources(turn, {**state, "messages": [*state["messages"], *results]}),
+    ]))
+    if not sources and tool_context["autonomy"] in ("auto", "full"):
+        if (hit := await _model_taint(results, turn.user_id)) is not None:
+            sources = [hit]
+    return {
+        "messages": results, "metadata": batch.meta, "tool_trace": batch.trace,
+        "taint": sources,
+    }
 
 
 async def _settle_gates(batch: _Batch) -> None:
@@ -4144,6 +4262,9 @@ async def run_turn(
         "empty_reason": "",
         "await_rounds": 0,
         "await_idle": False,
+        # A new turn starts clean. A resume does not pass `initial` at all, so
+        # the checkpoint's list carries through the pause.
+        "taint": [],
     }
     # The envelope tag rides in graph state, so a run resumed after a pause can
     # read back the tag it started under (`_restore_untrusted_tag`).

@@ -205,6 +205,12 @@ def invite(actor, org_id, email: str, role: str = 'member') -> dict:
     get_for_member(actor, org_id)
     if not is_manager(actor.id, org_id):
         raise OrgError('Only an owner or admin can invite people.', 403)
+    # U5: an unproven address does not get to bring people in.
+    from core.email_verification import refusal
+
+    refused = refusal(actor.id, 'invite people to an organisation')
+    if refused is not None:
+        raise OrgError(refused, 403)
     if role not in INVITABLE_ROLES:
         raise OrgError('Role must be admin, curator or member.')
     email = (email or '').strip().lower()

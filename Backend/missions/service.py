@@ -142,3 +142,118 @@ def _notify(mission, title: str, message: str) -> None:
 
     create_notification(mission.user, 'mission_update', title, message,
                         data={'mission_id': mission.id}, send_email=False)
+
+
+#: What the owner may ask for, by verb: the statuses it applies from, and the
+#: status it leaves. Finished missions (done, failed, cancelled) take no
+#: action at all: cancelled is final, so a resume cannot re-arm a chain the
+#: owner stopped (R4), and a finished mission is not paused.
+TRANSITIONS = {
+    'pause': (('active', 'waiting'), 'paused'),
+    'resume': (('paused',), 'active'),
+    'cancel': (('active', 'waiting', 'paused'), 'cancelled'),
+}
+
+
+class MissionConflict(Exception):
+    """The mission is not in a state this action can apply to. The message says so."""
+
+
+def _conflict(verb: str, status: str) -> MissionConflict:
+    if status in ('done', 'failed', 'cancelled'):
+        return MissionConflict(
+            f'Cannot {verb} a mission that is {status}. Finished missions cannot be changed.')
+    return MissionConflict(f'Cannot {verb} a mission that is {status}.')
+
+
+async def stop_run(execution_id: str) -> str:
+    """Stop a mission's run and withdraw the approvals it left pending (R17).
+
+    Through the same door the Run view uses (`cancel_agent_run`). A run this
+    process cannot reach (another worker, or one inside a parent run) is
+    logged and left to recovery; its pending approvals are withdrawn either
+    way, so nobody is asked to approve a step that no longer happens.
+    Returns the status the run ends in, or '' when there was no run.
+    """
+    import logging as _logging
+
+    from agents.agent.runtime import LIVE_RUN_STATUSES, CannotCancel, cancel_agent_run
+    from agents.models import HITLRequest
+    from logs.models import ExecutionLog
+    from django.utils import timezone
+
+    log = await ExecutionLog.objects.filter(execution_id=execution_id).afirst()
+    status = ''
+    if log is not None:
+        status = log.status
+        if log.status in LIVE_RUN_STATUSES:
+            try:
+                status = await cancel_agent_run(log)
+            except CannotCancel as exc:
+                _logging.getLogger(__name__).warning(
+                    '[Missions] run %s could not be stopped here: %s', execution_id, exc)
+            except Exception:  # noqa: BLE001 — the mission is cancelled either way
+                _logging.getLogger(__name__).exception(
+                    '[Missions] stopping run %s failed', execution_id)
+    await HITLRequest.objects.filter(
+        execution__execution_id=execution_id, status='pending',
+    ).aupdate(status='cancelled', responded_at=timezone.now())
+    return status
+
+
+async def act(user_id, mission_id: int, verb: str):
+    """Apply an owner's pause, resume or cancel to one mission.
+
+    Returns the mission after the action, or None when it is not this user's.
+    Raises `MissionConflict` when the verb does not apply to the mission's
+    current status. Each status change is one conditional UPDATE, so two
+    requests (or the sweep) cannot both win. A cancel clears the mission's
+    run id before stopping the run, so the sweep never settles a cancelled
+    mission as if its run had finished.
+    """
+    from asgiref.sync import sync_to_async
+    from django.utils import timezone
+
+    from missions.models import Mission
+    from missions.sweep import STARTING
+
+    allowed_from, to = TRANSITIONS[verb]
+    now = timezone.now()
+
+    for _ in range(3):
+        row = await Mission.objects.filter(id=mission_id, user_id=user_id).afirst()
+        if row is None:
+            return None
+        if row.status not in allowed_from:
+            raise _conflict(verb, row.status)
+
+        execution_id = row.current_execution_id
+        fields: dict = {'status': to, 'updated_at': now}
+        if verb == 'resume':
+            fields['next_wake_at'] = now
+            # A person looked and said go on: the stall count starts again.
+            fields['no_progress_runs'] = 0
+            if execution_id and execution_id != STARTING:
+                from logs.models import ExecutionLog
+                from agents.agent.runtime import LIVE_RUN_STATUSES
+
+                log = await ExecutionLog.objects.filter(execution_id=execution_id).afirst()
+                if log is None or log.status not in LIVE_RUN_STATUSES:
+                    # The run it waits on has already ended: forget it, or the
+                    # resumed mission would be settled against a dead run.
+                    fields['current_execution_id'] = ''
+        elif verb == 'cancel':
+            fields['next_wake_at'] = None
+            fields['current_execution_id'] = ''
+
+        changed = await Mission.objects.filter(
+            id=mission_id, user_id=user_id, status__in=allowed_from,
+            current_execution_id=row.current_execution_id,
+        ).aupdate(**fields)
+        if not changed:
+            continue  # moved under us: read it again and judge the new status
+        if verb == 'cancel' and execution_id and execution_id != STARTING:
+            await stop_run(execution_id)
+        return await Mission.objects.filter(id=mission_id).afirst()
+
+    raise MissionConflict('The mission changed while it was being updated. Try again.')

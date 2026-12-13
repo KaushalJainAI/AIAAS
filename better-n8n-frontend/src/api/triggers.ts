@@ -157,15 +157,36 @@ export interface SchedulerHealth {
   last_tick_at: string | null;
 }
 
+export interface TriggerListPage {
+  triggers: Trigger[];
+  /** The server stopped at its cap, so there are more schedules than listed. */
+  truncated: boolean;
+  limit: number | null;
+}
+
 const triggersService = {
   /** Every trigger the caller owns, or one agent's when `agentId` is given. */
   list: async (agentId?: number): Promise<Trigger[]> => {
-    const { data } = await apiClient.get<Trigger[]>('/orchestrator/triggers/', {
+    const { triggers } = await triggersService.listPage(agentId);
+    return triggers;
+  },
+
+  /**
+   * The list, and whether the server cut it short. A capped list answers an
+   * object with `results`, `truncated` and `limit`; a complete one answers a
+   * bare array. Callers that show the list must say when it is partial.
+   */
+  listPage: async (agentId?: number): Promise<TriggerListPage> => {
+    const { data } = await apiClient.get<
+      Trigger[] | { results?: Trigger[]; truncated?: boolean; limit?: number }
+    >('/orchestrator/triggers/', {
       params: agentId ? { agent: agentId } : undefined,
     });
     // `asArray` because the list answers a bare array normally and an object
     // with `results` when it hits its cap.
-    return asArray<Trigger>(data);
+    const truncated = !Array.isArray(data) && data?.truncated === true;
+    const limit = !Array.isArray(data) && typeof data?.limit === 'number' ? data.limit : null;
+    return { triggers: asArray<Trigger>(data), truncated, limit };
   },
 
   /**
