@@ -573,6 +573,13 @@ NVIDIA_API_KEY = os.environ.get('NVIDIA_API_KEY', '')
 # of the *model* would let a deploy quietly serve anonymous visitors on a model
 # nobody chose to pay for, which is the opposite of what the pin is for.
 GUEST_CHAT_MAX_TOKENS = int(os.environ.get('GUEST_CHAT_MAX_TOKENS', '200000'))
+# OpenRouter's limits on `:free` model ids, kept per key by `llm/free_tier.py`
+# (docs, "Limits", read 2026-12-12): 20 requests a minute, and 50 a day, or
+# 1,000 once the account has ever bought $10 of credits. The owner's account
+# is on the 1,000 tier. A call past the minute cap waits for a slot; past the
+# day cap it is refused until 00:00 UTC. 0 turns a cap off.
+OPENROUTER_FREE_REQUESTS_PER_MINUTE = int(os.environ.get('OPENROUTER_FREE_REQUESTS_PER_MINUTE', '20'))
+OPENROUTER_FREE_REQUESTS_PER_DAY = int(os.environ.get('OPENROUTER_FREE_REQUESTS_PER_DAY', '1000'))
 GUEST_USER_EMAIL = os.environ.get('GUEST_USER_EMAIL', 'guest@aiaas.local')
 
 SPECTACULAR_SETTINGS = {
@@ -1089,8 +1096,10 @@ CHATGPT_REDIRECT_URI = os.environ.get('CHATGPT_REDIRECT_URI', '')
 #: from SECRET_KEY, so it survives restarts without a table of its own.
 CHATGPT_HOST_ID = os.environ.get('CHATGPT_HOST_ID', '')
 
-#: Where external benchmark datasets are cached (git-ignored, never committed).
-EVAL_DATA_DIR = os.environ.get('EVAL_DATA_DIR', 'Backend/.eval_data/')
+#: Where public benchmark datasets are downloaded (never committed). Blank =
+#: `Backend/.eval_data/`, which Backend/.gitignore ignores; a relative path is
+#: under Backend/. The raw files are ~500 MB, so point it at a roomy disk.
+EVAL_DATA_DIR = os.environ.get('EVAL_DATA_DIR', '')
 
 
 # ==================== Context curation ====================

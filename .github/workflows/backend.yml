@@ -47,8 +47,10 @@ jobs:
 
       # requirements.txt pins Windows-only wheels (pywin32, python-magic-bin);
       # requirements-linux.txt is the set the Docker image installs.
+      # requirements-eval.txt adds the official public-benchmark scorers'
+      # dependencies (IFEval's checker); the Docker image does not need them.
       - name: Install dependencies
-        run: pip install -r requirements-linux.txt
+        run: pip install -r requirements-linux.txt -r requirements-eval.txt
 
       # settings/test.py supplies throwaway keys and the in-memory checkpointer,
       # so the suite needs no Redis, no database server and no network.
