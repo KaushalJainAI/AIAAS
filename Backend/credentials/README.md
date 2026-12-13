@@ -29,6 +29,8 @@ Security rules: [`docs/SAFETY_AND_GUARDRAILS.md`](../docs/SAFETY_AND_GUARDRAILS.
 | `browser_utils.py` | Logs into a site with a headless browser and collects its auth tokens |
 | `views.py`, `urls.py`, `serializers.py` | `/api/credentials/`. Its `balance` action (`GET /api/credentials/<id>/balance/`) shows what is left on an OpenRouter key |
 | `../llm/balance.py` | Asks OpenRouter what a key has left (`/api/v1/key`, optionally `/api/v1/credits`). Called by the `balance` action; lives in `llm/` because it is a provider call |
+| `models.py` `ServiceApiLimit` | What each connector's API allows on the free plan and the cheapest paid plan: per minute, per day, per month, what the limit counts against, the price, and the vendor page it came from. One row per service and plan. Null means the vendor does not state it, never unlimited. Seeded by migration `0014`. Nothing enforces these numbers yet |
+| `../scripts/load_connector_tokens.py` | Stores the tokens in `Backend/.env.connectors` as encrypted credentials for one account (`--email`, `--apply`), through `CredentialSerializer`. Re-running updates, never duplicates |
 | `management/commands/seed_connector_credentials.py` | Creates the credential types the connectors need. The migration calls the same code |
 | `admin.py`, `apps.py` | Django admin and app config |
 
