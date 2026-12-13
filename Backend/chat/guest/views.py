@@ -3,9 +3,10 @@ Guest (unauthenticated) chat endpoints.
 
 Keeps the heavy authenticated chat pipeline untouched. Guests get:
   - One owner: the shared guest Django user (see chat/guest.py).
-  - One provider and one model: NVIDIA NIM serving GUEST_MODEL (Nemotron 3.5
-    Lightning), with the platform NVIDIA key. Guests get no model picker, and
-    no request field can move them off it.
+  - One provider — OpenRouter — and only its free models (the registry's
+    `is_free` rows, via `runtime.guest_free_models`). Guests pick among them
+    (`GET guest/models/`); a paid model named in any request is refused
+    before the platform key is spent, because that key is who pays.
   - Plain chat only — no file uploads, workflow suggestions, KB / RAG, MCP,
     or canvas-agent routing. Web search and code execution are out of scope
     for the guest agentic loop; visitors must log in to use those.
@@ -39,10 +40,12 @@ from core.http.throttling import (
 )
 
 from .runtime import (
-    GUEST_MODEL,
+    GUEST_PREFERRED_MODEL,
     GUEST_PROVIDER,
     fits_token_budget,
     get_guest_user,
+    guest_free_models,
+    resolve_guest_model,
     stream_guest_chat,
 )
 from chat.models import ChatMessage, ChatSession
@@ -52,14 +55,57 @@ logger = logging.getLogger(__name__)
 
 GUEST_THROTTLES = [GuestChatMinuteThrottle, GuestChatHourThrottle, GuestChatDayThrottle]
 GUEST_SYSTEM_PROMPT = (
-    "You are AIAAS Guest Chat, a helpful AI assistant powered by NVIDIA NIM "
-    "running Nemotron 3.5 Lightning. "
+    "You are AIAAS Guest Chat, a helpful AI assistant running on a free "
+    "OpenRouter model. "
     "Answer concisely. Use Markdown when helpful. "
     "If the user asks about features that require a login (file uploads, workflows, "
     "knowledge base, integrations, canvas help-agent), explain that they need to log "
     "in to access those, but still answer plain questions directly."
 )
+
+#: Refusal for a guest naming anything but a free OpenRouter model. One
+#: sentence, reused by create and stream so the two doors agree.
+NOT_FREE_DETAIL = (
+    "Guest chat can only use free OpenRouter models. Pick a free model, or log in."
+)
 HISTORY_TURNS_FOR_GUEST = 10  # last N messages included in the context
+
+
+@sync_api_view(["GET"])
+@permission_classes([AllowAny])
+def list_guest_models(request):
+    """The free OpenRouter models a guest may pick, preferred first.
+
+    Public on purpose — the picker is unauthenticated — and deliberately not
+    under the guest chat throttles: reading the list must not spend any of a
+    visitor's message budget. On an unseeded registry the preferred router
+    is listed alone, matching what `resolve_guest_model` allows there.
+    """
+    models = [
+        {
+            "name": m.name,
+            "value": m.value,
+            "description": m.description,
+            "is_free": True,
+            "context_window": m.context_window,
+            "supports_image_input": m.supports_image_input,
+        }
+        for m in guest_free_models()
+    ]
+    if not models:
+        models = [{
+            "name": "Free Models Router",
+            "value": GUEST_PREFERRED_MODEL,
+            "description": "",
+            "is_free": True,
+            "context_window": 0,
+            "supports_image_input": False,
+        }]
+    return Response({
+        "provider": GUEST_PROVIDER,
+        "preferred": models[0]["value"],
+        "models": models,
+    })
 
 
 @sync_api_view(["POST"])
@@ -72,11 +118,20 @@ def create_guest_session(request):
     title = (request.data.get("title") or "New Chat").strip()[:255] or "New Chat"
     guest = get_guest_user_sync()
 
+    # A guest may name a free model to start on; naming anything else is
+    # refused, never silently replaced — the session must not claim a model
+    # the stream door would then refuse (or worse, honour on the platform key).
+    requested_provider = (request.data.get("llm_provider") or "").strip()
+    requested_model = (request.data.get("llm_model") or request.data.get("model") or "").strip()
+    model = resolve_guest_model(requested_model)
+    if (requested_model and model is None) or (requested_provider and requested_provider != GUEST_PROVIDER):
+        return Response({"detail": NOT_FREE_DETAIL}, status=status.HTTP_400_BAD_REQUEST)
+
     session = ChatSession.objects.create(
         user=guest,
         title=title,
         llm_provider=GUEST_PROVIDER,
-        llm_model=GUEST_MODEL,
+        llm_model=model,
         intent="chat",
         system_prompt=GUEST_SYSTEM_PROMPT,
         memory_enabled=False,
@@ -138,12 +193,24 @@ async def guest_send_message_stream(request, session_id: str):
     if not session:
         return _error_response("Chat session not found", http_status=404)
 
-    # A session row that names anything else — one created before the pin, or
-    # one that took the ChatSession column default — is corrected rather than
-    # honoured, so the model the row claims is the model that actually answers.
-    if session.llm_provider != GUEST_PROVIDER or session.llm_model != GUEST_MODEL:
+    # Which free model this turn runs on, resolved per request:
+    #   - a model named in the body wins, but only if guest-free — a paid one
+    #     is refused here, before any upstream call on the platform key;
+    #   - otherwise the session's own model, if it is still guest-free (an
+    #     ongoing conversation keeps its model, and old clients that send no
+    #     model keep working);
+    #   - otherwise the preferred free router / first free model, and the
+    #     session row is corrected to match, so the row never claims a model
+    #     that is not the one answering (a pre-free-model row named the old
+    #     NVIDIA pin; it lands on the router, not on a new pin).
+    requested_model = (req_data.get("llm_model") or req_data.get("model") or "").strip()
+    session_model = session.llm_model if session.llm_provider == GUEST_PROVIDER else ""
+    resolved_model = await sync_to_async(resolve_guest_model)(requested_model, fallback=session_model)
+    if requested_model and resolved_model is None:
+        return _error_response(NOT_FREE_DETAIL, http_status=400)
+    if session.llm_provider != GUEST_PROVIDER or session.llm_model != resolved_model:
         session.llm_provider = GUEST_PROVIDER
-        session.llm_model = GUEST_MODEL
+        session.llm_model = resolved_model
         await session.asave(update_fields=["llm_provider", "llm_model"])
     # Memory is only for logged-in users – guests always run with memory off.
     # Correct stale rows that were created before this pin.
@@ -181,7 +248,7 @@ async def guest_send_message_stream(request, session_id: str):
             )
             yield _sse({
                 "type": "status", "phase": "thinking",
-                "message": "Talking to NVIDIA NIM...",
+                "message": f"Talking to {resolved_model}...",
                 "user_message_id": user_msg.id,
             })
 
@@ -191,6 +258,7 @@ async def guest_send_message_stream(request, session_id: str):
             had_error = False
             async for chunk in stream_guest_chat(
                 messages,
+                model=resolved_model,
                 max_tokens=max_output_tokens,
             ):
                 ctype = chunk.get("type")
@@ -206,7 +274,7 @@ async def guest_send_message_stream(request, session_id: str):
                         yield _sse({"type": "thinking_chunk", "content": text})
                 elif ctype == "error":
                     had_error = True
-                    yield _sse({"type": "error", "message": chunk.get("message") or "NVIDIA error"})
+                    yield _sse({"type": "error", "message": chunk.get("message") or "Provider error"})
                     break
                 elif ctype == "done":
                     break
@@ -220,7 +288,7 @@ async def guest_send_message_stream(request, session_id: str):
                 role="assistant",
                 content=final_text,
                 message_type="chat",
-                metadata={"provider": GUEST_PROVIDER, "model": GUEST_MODEL, "guest": True},
+                metadata={"provider": GUEST_PROVIDER, "model": resolved_model, "guest": True},
             )
 
             user_payload = await sync_to_async(lambda: ChatMessageSerializer(user_msg).data)()

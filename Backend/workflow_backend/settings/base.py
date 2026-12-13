@@ -569,11 +569,13 @@ REST_FRAMEWORK['NUM_PROXIES'] = int(_TRUSTED_PROXY_COUNT) if _TRUSTED_PROXY_COUN
 # authenticated users with no credential of their own (PLATFORM_ENV_KEYS in
 # credentials/resolution.py). Guest chat no longer uses it.
 NVIDIA_API_KEY = os.environ.get('NVIDIA_API_KEY', '')
-# Which model guests get is NOT configurable here: it is pinned to OpenRouter's
-# free-models router in chat/guest/runtime.py (GUEST_PROVIDER/GUEST_MODEL), and
-# its key comes from OPENROUTER_API_KEY via platform_api_key(). An env override
-# of the *model* would let a deploy quietly serve anonymous visitors on a model
-# nobody chose to pay for, which is the opposite of what the pin is for.
+# Which models guests get is NOT configurable here: chat/guest/runtime.py
+# resolves every guest turn against the AIModel registry's free OpenRouter
+# rows (`is_free`), pre-selecting the free-models router when a guest has not
+# chosen one, and its key comes from OPENROUTER_API_KEY via
+# platform_api_key(). An env override of the *model* would let a deploy
+# quietly serve anonymous visitors on a model nobody chose to pay for, which
+# is the opposite of what the free-only validation is for.
 GUEST_CHAT_MAX_TOKENS = int(os.environ.get('GUEST_CHAT_MAX_TOKENS', '200000'))
 GUEST_USER_EMAIL = os.environ.get('GUEST_USER_EMAIL', 'guest@aiaas.local')
 

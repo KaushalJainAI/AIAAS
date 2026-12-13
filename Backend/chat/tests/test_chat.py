@@ -24,15 +24,41 @@ from rest_framework.test import APIClient
 
 from chat.guest import runtime as guest_mod
 from chat.guest.runtime import (
-    GUEST_MODEL,
+    GUEST_PREFERRED_MODEL,
     GUEST_PROVIDER,
     fits_token_budget,
     get_guest_user_sync,
 )
 from chat.models import ChatSession
+from llm.models import AIModel, AIProvider
 
 
 User = get_user_model()
+
+#: The registry rows guest mode reads. Two free models (the preferred router
+#: and one named free model) and one paid OpenRouter model that a guest must
+#: never be able to run on the platform key.
+FREE_ROUTER = "openrouter/free"
+FREE_NAMED = "nvidia/nemotron-3.5-lightning:free"
+PAID_MODEL = "openai/gpt-4o"
+
+
+def _seed_guest_models():
+    provider, _ = AIProvider.objects.update_or_create(
+        slug=GUEST_PROVIDER, defaults={"name": "OpenRouter"})
+    for name, value, is_free in (
+        ("Free Models Router", FREE_ROUTER, True),
+        ("NVIDIA Nemotron 3.5 Lightning Free", FREE_NAMED, True),
+        ("GPT-4o", PAID_MODEL, False),
+    ):
+        AIModel.objects.update_or_create(
+            value=value,
+            defaults={
+                "provider": provider, "name": name, "is_free": is_free,
+                "is_active": True, "supports_text_generation": True,
+            },
+        )
+    return provider
 
 
 class GuestUserHelperTests(TestCase):
@@ -91,6 +117,7 @@ class GuestThrottleConfigTests(TestCase):
 class GuestSessionEndpointTests(TestCase):
     def setUp(self):
         guest_mod._guest_user_cache.clear()
+        _seed_guest_models()
         self.client = APIClient()
 
     def test_create_guest_session_no_auth_required(self):
@@ -99,23 +126,46 @@ class GuestSessionEndpointTests(TestCase):
         body = resp.json()
         self.assertEqual(body["title"], "Hello")
         self.assertEqual(body["llm_provider"], GUEST_PROVIDER)
-        # Guest mode is one provider and one model; nothing may vary it.
-        self.assertEqual(body["llm_model"], GUEST_MODEL)
+        # No model named: the generally-available free router is pre-selected.
+        self.assertEqual(body["llm_model"], GUEST_PREFERRED_MODEL)
         # The session is bound to the shared guest user.
         session = ChatSession.objects.get(id=body["id"])
         self.assertEqual(session.user, get_guest_user_sync())
 
-    def test_create_guest_session_ignores_requested_model(self):
-        """A model named in the request body does not move a guest off the pin."""
+    def test_create_guest_session_honours_a_requested_free_model(self):
         resp = self.client.post(
             "/api/chat/guest/sessions/",
-            {"title": "Hi", "llm_provider": "openrouter", "llm_model": "openai/gpt-4o"},
+            {"title": "Hi", "llm_provider": "openrouter", "llm_model": FREE_NAMED},
             format="json",
         )
         self.assertEqual(resp.status_code, 201, resp.content)
         session = ChatSession.objects.get(id=resp.json()["id"])
         self.assertEqual(session.llm_provider, GUEST_PROVIDER)
-        self.assertEqual(session.llm_model, GUEST_MODEL)
+        self.assertEqual(session.llm_model, FREE_NAMED)
+
+    def test_create_guest_session_rejects_a_paid_model(self):
+        """Naming a paid model is refused, not swapped — the platform key pays."""
+        resp = self.client.post(
+            "/api/chat/guest/sessions/",
+            {"title": "Hi", "llm_provider": "openrouter", "llm_model": PAID_MODEL},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertIn("free OpenRouter models", resp.json()["detail"])
+        self.assertFalse(ChatSession.objects.filter(llm_model=PAID_MODEL).exists())
+
+    def test_list_guest_models_returns_free_openrouter_models_only(self):
+        resp = self.client.get("/api/chat/guest/models/")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        body = resp.json()
+        values = [m["value"] for m in body["models"]]
+        self.assertEqual(body["provider"], GUEST_PROVIDER)
+        # Preferred (generally available) first; the paid model is absent.
+        self.assertEqual(values[0], GUEST_PREFERRED_MODEL)
+        self.assertEqual(body["preferred"], GUEST_PREFERRED_MODEL)
+        self.assertIn(FREE_NAMED, values)
+        self.assertNotIn(PAID_MODEL, values)
+        self.assertTrue(all(m["is_free"] for m in body["models"]))
 
     def test_get_guest_session_returns_only_guest_owned(self):
         # A session owned by a real user must NOT leak through the guest endpoint.
@@ -143,6 +193,7 @@ class GuestStreamViewTests(TransactionTestCase):
 
     def setUp(self):
         guest_mod._guest_user_cache.clear()
+        _seed_guest_models()
         self.async_client = AsyncClient()
         # Create the session via the sync DRF client — the async view only needs it to exist.
         api = APIClient()
@@ -238,16 +289,16 @@ class GuestStreamViewTests(TransactionTestCase):
         self.assertEqual(msgs[0].content, "hi")
         self.assertEqual(msgs[1].content, "Hello, world!")
         self.assertTrue(msgs[1].metadata.get("guest"))
-        self.assertEqual(msgs[1].metadata.get("model"), GUEST_MODEL)
+        self.assertEqual(msgs[1].metadata.get("model"), GUEST_PREFERRED_MODEL)
 
-    async def test_stream_repins_a_session_row_naming_another_model(self):
-        """A drifted row is corrected, not honoured — the pin is per-request."""
+    async def test_stream_repins_a_session_row_naming_a_paid_model(self):
+        """A drifted row is corrected, not honoured — resolution is per-request."""
         from asgiref.sync import sync_to_async
 
         @sync_to_async
         def drift():
             ChatSession.objects.filter(id=self.session_id).update(
-                llm_provider="openrouter", llm_model="openai/gpt-4o",
+                llm_provider="openrouter", llm_model=PAID_MODEL,
             )
 
         @sync_to_async
@@ -271,11 +322,47 @@ class GuestStreamViewTests(TransactionTestCase):
             )
             await self._consume(resp)
 
-        # The view never names a model — stream_guest_chat has no such argument.
-        self.assertNotIn("model", seen)
+        # No model in the body and a paid model on the row: the turn runs on
+        # the preferred free router, and the row is corrected to say so.
+        self.assertEqual(seen.get("model"), GUEST_PREFERRED_MODEL)
         session = await reload_session()
         self.assertEqual(session.llm_provider, GUEST_PROVIDER)
-        self.assertEqual(session.llm_model, GUEST_MODEL)
+        self.assertEqual(session.llm_model, GUEST_PREFERRED_MODEL)
+
+    async def test_stream_honours_a_free_model_named_in_the_body(self):
+        seen = {}
+
+        async def fake_stream(messages, *, temperature=0.6, max_tokens=4096, **kwargs):
+            seen.update(kwargs)
+            yield {"type": "content", "content": "ok"}
+            yield {"type": "done"}
+
+        with mock.patch("chat.guest.views.stream_guest_chat", side_effect=fake_stream):
+            resp = await self.async_client.post(
+                self.url,
+                data=json.dumps({"content": "hi", "llm_model": FREE_NAMED}),
+                content_type="application/json",
+            )
+            await self._consume(resp)
+
+        self.assertEqual(seen.get("model"), FREE_NAMED)
+
+    async def test_stream_rejects_a_paid_model_named_in_the_body(self):
+        """A paid model is refused before the provider is called at all."""
+        async def fake_stream(messages, **kwargs):  # pragma: no cover - must not run
+            yield {"type": "content", "content": "should not happen"}
+            yield {"type": "done"}
+
+        with mock.patch("chat.guest.views.stream_guest_chat", side_effect=fake_stream) as mocked:
+            resp = await self.async_client.post(
+                self.url,
+                data=json.dumps({"content": "hi", "llm_model": PAID_MODEL}),
+                content_type="application/json",
+            )
+            body = await self._consume(resp)
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("free OpenRouter models", body)
+        mocked.assert_not_called()
 
     @override_settings(GUEST_CHAT_MAX_TOKENS=10)
     async def test_stream_rejects_when_token_budget_exceeded(self):
@@ -293,6 +380,7 @@ class GuestUrlRoutingTests(TestCase):
     def test_guest_urls_are_resolvable(self):
         from django.urls import resolve
         for path in (
+            "/api/chat/guest/models/",
             "/api/chat/guest/sessions/",
             "/api/chat/guest/sessions/abc-123/",
             "/api/chat/guest/sessions/abc-123/message/stream/",

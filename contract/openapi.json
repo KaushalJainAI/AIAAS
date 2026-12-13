@@ -813,6 +813,25 @@ paths:
       responses:
         '200':
           description: No response body
+  /api/chat/guest/models/:
+    get:
+      operationId: api_chat_guest_models_retrieve
+      description: |-
+        The free OpenRouter models a guest may pick, preferred first.
+
+        Public on purpose — the picker is unauthenticated — and deliberately not
+        under the guest chat throttles: reading the list must not spend any of a
+        visitor's message budget. On an unseeded registry the preferred router
+        is listed alone, matching what `resolve_guest_model` allows there.
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      - {}
+      responses:
+        '200':
+          description: No response body
   /api/chat/guest/sessions/:
     post:
       operationId: api_chat_guest_sessions_create

@@ -44,7 +44,8 @@ urlpatterns = [
     path('commands/run/', command_views.command_run, name='command_run'),
     path('commands/confirm/', command_views.command_confirm, name='command_confirm'),
 
-    # Guest (unauthenticated) chat endpoints — NVIDIA NIM only, IP-rate-limited.
+    # Guest (unauthenticated) chat endpoints — free OpenRouter models only, IP-rate-limited.
+    path('guest/models/', guest_views.list_guest_models, name='guest_list_models'),
     path('guest/sessions/', guest_views.create_guest_session, name='guest_create_session'),
     path('guest/sessions/<str:session_id>/', guest_views.get_guest_session, name='guest_get_session'),
     path('guest/sessions/<str:session_id>/message/stream/', guest_views.guest_send_message_stream, name='guest_send_message_stream'),

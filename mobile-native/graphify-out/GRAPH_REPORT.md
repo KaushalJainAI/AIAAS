@@ -1,15 +1,17 @@
-# Graph Report - mobile-native  (2026-12-12)
+# Graph Report - mobile-native  (2026-12-13)
 
 ## Corpus Check
-- cluster-only mode — file stats not available
+- 415 files · ~255,120 words
+- Verdict: corpus is large enough that graph structure adds value.
+- Unclassified: 2 file(s) not represented in the graph (top: (none) 2)
 
 ## Summary
 - 3011 nodes · 13352 edges · 85 communities
 - Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS · INFERRED: 55 edges (avg confidence: 0.86)
-- Token cost: 69,712 input · 1,088 output
+- Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `94a989e8`
+- Built from commit: `54e5fcc0`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -482,11 +484,11 @@ _Questions this graph is uniquely positioned to answer:_
   _2 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `Files API Client` be split into smaller, more focused modules?**
   _Cohesion score 0.04271548436308162 - nodes in this community are weakly interconnected._
-- **Why does `Text()` connect `Markdown Rendering` to `Files API Client`, `Knowledge Base Routes`, `Agent Explore and Install`, `Imagine Agent Chat`, `Inbox Approval Requests`, `Tools and Memory Settings`, `Apps and Recent Screens`, `Tab Stack Layouts`, `Chat Conversation Screen`, `Eval Runs and Cases`, `File Browser List`, `Eval Scorecards`, `Detail Route Wrappers`, `Eval Case Forms`, `Auth and Base Screens`, `API Keys and Orgs`, `Chat Answer Extras`, `Missions`, `Connections Overview`, `Page Sharing`, `Agent Edit Helpers`, `Credentials and Google OAuth`, `Connection Detail Screen`, `Account Security Settings`, `MCP Connection API`, `Agent Run Types`, `Change Sets and Undo`, `Agent Builder Config`, `Run Detail Screen`, `Pending Outbound Sends`, `Messaging Channels and Held Tools`, `More Menu Components`, `File Display Details`, `Team Solutions Page`, `Search and Filter Chips`, `Cron Schedule Wording`, `Cost Charts`, `Connection and Share Forms`, `Dashboards`, `Skills Editor`, `Chat Session List`, `Agents List and Detail`, `Trash and Confirm Dialogs`, `Schedule Formatting`, `Root Layout and Auth Gate`, `Solution Review Mutations`, `Profile and Avatar`, `Run Steering and Formatting`, `Remote Browser View`, `Solution Form Model`, `Push Notifications`, `Form Fields and Missions`, `App Config and Options`, `MCP Server Form`, `New Agent Wizard`, `Model Defaults Settings`, `Run List Filters`, `Schedule Editor Sheet`, `Chart Rendering`, `Solution Edit Form`, `Password Reset`, `Badges and Status Pills`, `Solution Cards`, `Command Palette`?**
-  _High betweenness centrality (0.085) - this node is a cross-community bridge._
+- **Why does `api()` connect `Files API Client` to `Knowledge Base Routes`, `Agent Explore and Install`, `Imagine Agent Chat`, `Inbox Approval Requests`, `Tools and Memory Settings`, `Agent Builder Drafts`, `Eval Scorecards`, `API Keys and Orgs`, `Run History API`, `Missions`, `Chat Stream Frames`, `Connections Overview`, `Page Sharing`, `Credentials and Google OAuth`, `Connection Detail Screen`, `Account Security Settings`, `MCP Connection API`, `Change Sets and Undo`, `Auth API Client`, `Run Detail Screen`, `Token Refresh and Downloads`, `Account Profile API`, `Pending Outbound Sends`, `Messaging Channels and Held Tools`, `Connection and Share Forms`, `Dashboards`, `Skills Editor`, `Schedules API`, `Chat Session List`, `Agents List and Detail`, `Root Layout and Auth Gate`, `Google Sign-In Flow`, `Run Steering and Formatting`, `Push Notifications`, `MCP Server Form`, `Solutions API Types`, `OAuth Connect Flow`, `Password Reset`?**
+  _High betweenness centrality (0.088) - this node is a cross-community bridge._
 - **Should `Knowledge Base Routes` be split into smaller, more focused modules?**
   _Cohesion score 0.05171717171717172 - nodes in this community are weakly interconnected._
-- **Why does `api()` connect `Files API Client` to `Knowledge Base Routes`, `Agent Explore and Install`, `Imagine Agent Chat`, `Inbox Approval Requests`, `Tools and Memory Settings`, `Agent Builder Drafts`, `Eval Scorecards`, `API Keys and Orgs`, `Run History API`, `Missions`, `Chat Stream Frames`, `Connections Overview`, `Page Sharing`, `Credentials and Google OAuth`, `Connection Detail Screen`, `Account Security Settings`, `MCP Connection API`, `Change Sets and Undo`, `Auth API Client`, `Run Detail Screen`, `Token Refresh and Downloads`, `Account Profile API`, `Pending Outbound Sends`, `Messaging Channels and Held Tools`, `Connection and Share Forms`, `Dashboards`, `Skills Editor`, `Schedules API`, `Chat Session List`, `Agents List and Detail`, `Root Layout and Auth Gate`, `Google Sign-In Flow`, `Run Steering and Formatting`, `Push Notifications`, `MCP Server Form`, `Solutions API Types`, `OAuth Connect Flow`, `Password Reset`?**
-  _High betweenness centrality (0.082) - this node is a cross-community bridge._
+- **Why does `Text()` connect `Markdown Rendering` to `Files API Client`, `Knowledge Base Routes`, `Agent Explore and Install`, `Imagine Agent Chat`, `Inbox Approval Requests`, `Tools and Memory Settings`, `Apps and Recent Screens`, `Tab Stack Layouts`, `Chat Conversation Screen`, `Eval Runs and Cases`, `File Browser List`, `Eval Scorecards`, `Detail Route Wrappers`, `Eval Case Forms`, `Auth and Base Screens`, `API Keys and Orgs`, `Chat Answer Extras`, `Missions`, `Connections Overview`, `Page Sharing`, `Agent Edit Helpers`, `Credentials and Google OAuth`, `Connection Detail Screen`, `Account Security Settings`, `MCP Connection API`, `Agent Run Types`, `Change Sets and Undo`, `Agent Builder Config`, `Run Detail Screen`, `Pending Outbound Sends`, `Messaging Channels and Held Tools`, `More Menu Components`, `File Display Details`, `Team Solutions Page`, `Search and Filter Chips`, `Cron Schedule Wording`, `Cost Charts`, `Connection and Share Forms`, `Dashboards`, `Skills Editor`, `Chat Session List`, `Agents List and Detail`, `Trash and Confirm Dialogs`, `Schedule Formatting`, `Root Layout and Auth Gate`, `Solution Review Mutations`, `Profile and Avatar`, `Run Steering and Formatting`, `Remote Browser View`, `Solution Form Model`, `Push Notifications`, `Form Fields and Missions`, `App Config and Options`, `MCP Server Form`, `New Agent Wizard`, `Model Defaults Settings`, `Run List Filters`, `Schedule Editor Sheet`, `Chart Rendering`, `Solution Edit Form`, `Password Reset`, `Badges and Status Pills`, `Solution Cards`, `Command Palette`?**
+  _High betweenness centrality (0.084) - this node is a cross-community bridge._
 - **Should `Agent Explore and Install` be split into smaller, more focused modules?**
   _Cohesion score 0.0485958485958486 - nodes in this community are weakly interconnected._

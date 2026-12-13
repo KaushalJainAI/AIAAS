@@ -17,6 +17,9 @@ import type { AIProvider } from '../api/nodeService';
 
 const PROVIDER_KEY = 'standalone_chat_llm_provider';
 const MODEL_KEY = 'standalone_chat_llm_model';
+/** A guest's own pick, kept apart from the signed-in keys above: choosing a
+ *  free model as a guest must not change the model a later sign-in starts on. */
+const GUEST_MODEL_KEY = 'guest_chat_llm_model';
 
 /**
  * Where a new chat starts, mirroring the `ChatSession` column defaults.
@@ -35,24 +38,30 @@ export const DEFAULT_PROVIDER = 'openrouter';
 export const DEFAULT_MODEL = 'openrouter/free';
 
 /**
- * What guest mode runs on, mirroring GUEST_PROVIDER / GUEST_MODEL in
- * `Backend/chat/guest/runtime.py`. The backend pins it per request and ignores
- * anything a client asks for, so these exist only so the UI can name the model
- * that is actually answering — never to choose one.
+ * What guest mode runs on, mirroring `Backend/chat/guest/runtime.py`: the
+ * OpenRouter provider, and `GUEST_MODEL` is the generally-available free
+ * router pre-selected until a guest picks another free model or the guest
+ * list names a different preferred pick. Unlike the old pin, the guest's
+ * choice is real — it is sent on the turn and the backend honours it after
+ * checking it is one of the free models.
  */
-export const GUEST_PROVIDER = 'nvidia';
-export const GUEST_MODEL = 'nvidia/nemotron-3.5-lightning-30b-a3b';
+export const GUEST_PROVIDER = 'openrouter';
+export const GUEST_MODEL = 'openrouter/free';
 
 interface Options {
-  /** Guests are pinned to the one served model; no choice is offered them. */
+  /** Guests pick only among `guestModels` (free OpenRouter models). */
   isGuest?: boolean;
   /** Provider list from `useAIModels`; used to validate the stored model. */
   providers: AIProvider[];
   /** Platform fallback model value; preferred when the stored id is gone. */
   fallbackModel?: string;
+  /** Free models a guest may pick, from `useGuestFreeModels`. */
+  guestModels?: { value: string }[];
+  /** The generally-available pick («preferred» on the guest list). */
+  guestPreferred?: string;
 }
 
-export function useChatModelSelection({ isGuest = false, providers, fallbackModel }: Options) {
+export function useChatModelSelection({ isGuest = false, providers, fallbackModel, guestModels, guestPreferred }: Options) {
   /**
    * Restore the user's last chosen model.
    *
@@ -83,7 +92,7 @@ export function useChatModelSelection({ isGuest = false, providers, fallbackMode
     () => (isGuest ? GUEST_PROVIDER : stored(PROVIDER_KEY, DEFAULT_PROVIDER)),
   );
   const [model, setModel] = useState(
-    () => (isGuest ? GUEST_MODEL : stored(MODEL_KEY, DEFAULT_MODEL)),
+    () => (isGuest ? stored(GUEST_MODEL_KEY, GUEST_MODEL) : stored(MODEL_KEY, DEFAULT_MODEL)),
   );
   const [isDropdownOpen, setDropdownOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -97,7 +106,7 @@ export function useChatModelSelection({ isGuest = false, providers, fallbackMode
   if (wasGuest !== isGuest) {
     setWasGuest(isGuest);
     setProvider(isGuest ? GUEST_PROVIDER : stored(PROVIDER_KEY, DEFAULT_PROVIDER));
-    setModel(isGuest ? GUEST_MODEL : stored(MODEL_KEY, DEFAULT_MODEL));
+    setModel(isGuest ? stored(GUEST_MODEL_KEY, GUEST_MODEL) : stored(MODEL_KEY, DEFAULT_MODEL));
   }
 
   // Close the dropdown on any click outside it.
@@ -143,25 +152,57 @@ export function useChatModelSelection({ isGuest = false, providers, fallbackMode
     localStorage.setItem(MODEL_KEY, fallback);
   }, [isGuest, providers, provider, model, fallbackModel]);
 
+  // The guest counterpart of the reconciliation above: once the free list
+  // arrives, a stored pick it no longer offers (retired upstream, or a
+  // pre-free-model session naming the old NVIDIA pin) is replaced with the
+  // preferred generally-available model, and persisted as the guest pick.
+  useEffect(() => {
+    if (!isGuest || !guestModels?.length) return;
+    if (guestModels.some((m) => m.value === model)) return;
+    const next = guestPreferred && guestModels.some((m) => m.value === guestPreferred)
+      ? guestPreferred
+      : guestModels[0].value;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setModel(next);
+    localStorage.setItem(GUEST_MODEL_KEY, next);
+  }, [isGuest, guestModels, guestPreferred, model]);
+
   /** Persists the choice locally; the caller syncs it to the session. */
   const select = useCallback((nextProvider: string, nextModel: string) => {
-    if (isGuest) return;
+    if (isGuest) {
+      // Only a listed free model may be picked; the provider is always
+      // OpenRouter for guests, whatever the caller passed.
+      if (guestModels?.length && !guestModels.some((m) => m.value === nextModel)) return;
+      localStorage.setItem(GUEST_MODEL_KEY, nextModel);
+      setProvider(GUEST_PROVIDER);
+      setModel(nextModel);
+      setDropdownOpen(false);
+      return;
+    }
     localStorage.setItem(PROVIDER_KEY, nextProvider);
     localStorage.setItem(MODEL_KEY, nextModel);
     setProvider(nextProvider);
     setModel(nextModel);
     setDropdownOpen(false);
-  }, [isGuest]);
+  }, [isGuest, guestModels]);
 
   /**
    * Adopts the pair stored on a loaded session. Deliberately does not write
    * localStorage: opening an old chat should not change the user's default.
+   * For a guest session the provider is always OpenRouter and a model that
+   * is not (or no longer) guest-free is ignored — the validation effect
+   * above lands the picker on the preferred free model instead.
    */
   const adopt = useCallback((nextProvider: string, nextModel: string) => {
-    if (isGuest) return;
+    if (isGuest) {
+      if (guestModels?.length && !guestModels.some((m) => m.value === nextModel)) return;
+      setProvider(GUEST_PROVIDER);
+      setModel(nextModel);
+      return;
+    }
     setProvider(nextProvider);
     setModel(nextModel);
-  }, [isGuest]);
+  }, [isGuest, guestModels]);
 
   return {
     provider,

@@ -52,6 +52,9 @@ export interface RunMeta {
   /** Client-side id of the optimistic user message this turn answers. */
   optimisticId?: number;
   intent?: string;
+  /** The turn ran on the unauthenticated guest endpoint, so a 429 is the
+   *  free limit — described as log-in/upgrade, not as throttling. */
+  guest?: boolean;
   /**
    * The conversation was created for this message. If the server refuses the
    * message, the conversation is empty and titled after it, so it goes too.
@@ -178,6 +181,7 @@ export function startChatRun(
         describeStreamFailure(
           err instanceof StreamRequestError ? err.status : undefined,
           err instanceof Error ? err.message : undefined,
+          { guest: run.meta.guest },
         ),
         err instanceof StreamRequestError ? err.code : undefined,
       );

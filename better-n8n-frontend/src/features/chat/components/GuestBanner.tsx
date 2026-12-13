@@ -1,7 +1,7 @@
 /**
  * Guest-mode bar.
  *
- * Guests get a real, working assistant — the server ships an NVIDIA key — so the
+ * Guests get a real, working assistant — the server ships an OpenRouter key — so the
  * tone here is "you are already using it", not "you are locked out". The bar
  * stays slim and states what is running; the specifics of what an account adds
  * are one click away rather than crammed into a sentence nobody finishes.
