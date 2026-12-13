@@ -71,3 +71,7 @@ Thumbs.db
 
 # External benchmark datasets
 .eval_data/
+
+# graphify knowledge graph (~26 MB): for people and agents reading the code,
+# never needed at runtime
+graphify-out/
