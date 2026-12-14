@@ -39,6 +39,9 @@ os.environ.setdefault('PUBLIC_URL', 'http://localhost:8000')
 # Continue with ChatGPT works on a machine the user runs themselves; see
 # CHATGPT_PLAN_ENABLED in base.py.
 os.environ.setdefault('CHATGPT_PLAN_ENABLED', 'True')
+# Free OpenCode models likewise: the server you run yourself is the client
+# they require. Point OPENCODE_SERVER_URL at a local `opencode serve`.
+os.environ.setdefault('OPENCODE_FREE_ENABLED', 'True')
 os.environ.setdefault('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:3000/auth/google/callback')
 
 from .base import *  # noqa: F401, F403, E402

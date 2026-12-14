@@ -49,8 +49,11 @@ PLATFORM_ENV_KEYS: dict[str, tuple[str, ...]] = {
     'openai': ('OPENAI_API_KEY',),
 }
 
-#: Runs locally, needs no key.
-KEYLESS_PROVIDERS = frozenset({'ollama'})
+#: Runs locally, needs no key. `opencode` is keyless because the install's own
+#: OpenCode server holds the identity — there is no per-user credential to
+#: resolve (see `llm/opencode_free.py`); its shared free bucket is metered by
+#: that module's per-user daily cap instead of by credits.
+KEYLESS_PROVIDERS = frozenset({'ollama', 'opencode'})
 
 #: Field names an API key may be stored under. The seeded schemas use `apiKey`;
 #: the others are accepted because credentials written by earlier revisions of

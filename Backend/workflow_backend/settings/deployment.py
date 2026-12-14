@@ -28,6 +28,9 @@ os.environ.setdefault('CORS_ALLOW_ALL_ORIGINS', 'False')
 os.environ.setdefault('MCP_ALLOW_STDIO', 'False')
 # Not until OpenAI approves the hosted site: see CHATGPT_PLAN_ENABLED in base.py.
 os.environ.setdefault('CHATGPT_PLAN_ENABLED', 'False')
+# One free bucket shared by every account on a hosted install: off unless the
+# owner turns it on in the server .env (see OPENCODE_FREE_ENABLED in base.py).
+os.environ.setdefault('OPENCODE_FREE_ENABLED', 'False')
 # Caddy (edge) -> frontend nginx -> daphne: two proxies we run. See base.py.
 os.environ.setdefault('TRUSTED_PROXY_COUNT', '2')
 os.environ.setdefault('GOOGLE_OAUTH_REDIRECT_URI', 'https://aiaas.kaushaljain.com/auth/google/callback')

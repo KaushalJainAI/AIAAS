@@ -514,6 +514,12 @@ MAX_DOCUMENTS_PER_USER=10000       # Files per account, trash included (`inferen
 PLATFORM_SPEND_DAILY_FREE_RUPEES=20    # Rupees per account per UTC day on the platform's key, free tier (`llm/platform_budget.py`, read in `thresholds.py`); past it chat is refused, safety checks refuse or taint, convenience calls are skipped
 PLATFORM_SPEND_DAILY_PRO_RUPEES=200    # Same, pro tier; 0 stops platform-key calls for that tier
 PLATFORM_SPEND_DAILY_ENTERPRISE_RUPEES=  # Same, enterprise; blank = no limit (spend still counted)
+OPENCODE_FREE_ENABLED=False        # `opencode` provider (free models via this install's `opencode serve` sidecar); on in settings/local.py, off in deployment (`llm/opencode_free.py`)
+OPENCODE_SERVER_URL=http://opencode:4096  # the sidecar; local dev points at a local `opencode serve`
+OPENCODE_SERVER_PASSWORD=          # basic-auth password for our own sidecar; same value both sides, env only
+OPENCODE_FREE_WORKSPACE=/workspace  # directory inside the sidecar sessions are created in
+OPENCODE_FREE_DAILY_PER_USER=50    # free-model requests per account per day; 0 = unlimited
+OPENCODE_FREE_TIMEOUT_S=600        # turn timeout / longest silence between server events
 INDEXING_CONCURRENCY=2             # Documents extracted + embedded at once (inference/indexing.py)
 NOTIFICATIONS_EMAIL_ENABLED=False  # Digest email only; nudges are always device-only
 VAPID_PUBLIC_KEY=                  # Web Push public key (GET /api/notifications/push/vapid-key/); blank = closed-browser push off
@@ -679,6 +685,7 @@ Detailed technical docs live in `Backend/docs/`:
 - `BUZZ_LEARNINGS_PLAN.md` — Proposed 2026-12-13, nothing built. What to borrow from Block's Buzz (a Nostr-relay team workspace): B0 docs-only design rules (stored/ephemeral/audited labelling, tenant-from-connection, extension stability tiers, CLI parity), B1 hash-chained audit for runs (hashes payload *hashes* so `logs/retention.py` redaction at 180 days doesn't break verification), B2 derived agent presence / "agents in this room", B3 unified incident-memory search behind the existing per-source doors, B4 mission room as a read-model. §9 lists what not to copy (key-as-account, local-shell agents, event-sourced roster); §10 is the schema-approval gate B1/B3 cannot pass without the owner naming exact fields
 - **Next round (proposed 2026-12-09, nothing built):** `FLOW_TESTS_PLAN.md` (filmed Playwright flow tests in CI), `DEPLOY_PIPELINE_PLAN.md` (off-server backups, migrate-then-start, health gate), `DEV_SETUP_PLAN.md` (one-command local world, `check_env`), `PROOF_RUNS_PLAN.md` (feature status table + the paid runs, each needing the owner's go-ahead), `SPRINT_FOLLOWUPS_PLAN.md`, `GAP_REGISTER_TRIAGE_PLAN.md` (the ~140 open app-flow gaps, 26 High; the register is partly stale). `NEXT_WORK_PROMPT.md` is the prompt that starts them
 - `CHATGPT_PLAN_PROVIDER_PLAN.md` — The plan (built 2026-10-11; **not yet run against a real ChatGPT account** — `scripts/chatgpt_plan_spike.py` is Phase 0 and §10 is still empty) that removed OpenCode Zen and added a `chatgpt` provider through OpenAI's official Sign in with ChatGPT flow (Responses API, loopback redirect, rotating refresh tokens). Self-hosted installs only until OpenAI approves the hosted site
+- `OPENCODE_FREE_PROVIDER_PLAN.md` — Built on `feat/opencode-free-provider` 2026-12-13/14, undeployed: the `opencode` provider serves free-tier models through this install's own pinned `opencode serve` sidecar (`opencode_service/`, compose profile `opencode-free`, off in deployment), translating its session event stream into funnel chunks. Completion-only v1 (server tools denied by ruleset, platform tools ignored), one shared daily free bucket with a per-account daily cap, no pooling/rotation/fingerprinting. Success-path recording is from-docs until re-recorded after a bucket reset
 
 ## Frontend-Specific Docs
 
