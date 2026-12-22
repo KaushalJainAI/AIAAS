@@ -7,8 +7,11 @@ Scoped to the user's workspace and a project root
 change is a change set (`CodeChange`) so the UI shows and reverts per file.
 
 The VM is the safety boundary, not a denylist — but commands touching
-`~/.ssh`, credentials or `git push` go through `sensitive`. GitHub tokens
-are injected per command from the vault, never written to disk.
+`~/.ssh`, credentials or `git push` go through `sensitive`. A GitHub token is
+read from the user's `github` credential and handed to git as the `GH_TOKEN`
+environment variable of that one command (`workspaces/github.py`). It is never
+in the command string, never written to disk, and scrubbed from what is
+returned to the model.
 
 Coding-team rules (C1/C2), enforced here rather than by prompt:
 
@@ -30,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import shlex
 from typing import Dict
 
@@ -41,6 +45,12 @@ logger = logging.getLogger(__name__)
 WS_RUN_CHARS = 20_000
 #: Search hits per call.
 WS_SEARCH_LIMIT = 50
+#: Characters that let a literal command run more than one thing. A
+#: commandScope-restricted run refuses them: its argv-prefix check only sees
+#: the first command, and the engine runs the whole string through `sh -c`.
+_SHELL_OPERATORS = ';&|<>$`\n(){}'
+#: What `git_push` accepts as a branch: no `:` or `+` (refspecs), no leading `-`.
+_BRANCH_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._/-]*$')
 
 
 def _project(context: Dict, name: str = ''):
@@ -499,10 +509,24 @@ async def git_commit(args: Dict, context: Dict) -> str:
     },
 }, requires='workspace', sensitive=True, effect='irreversible')
 async def git_push(args: Dict, context: Dict) -> str:
-    branch = str(args.get('branch') or '').strip() or 'HEAD'
+    branch = str(args.get('branch') or '').strip()
     if branch.startswith('-'):
         return json.dumps({'error': 'A branch name cannot start with "-".'})
-    return await _git(args, context, f'git push origin {shlex.quote(branch)}')
+    project, error = await _project_async(context, str(args.get('project') or ''))
+    if project is None:
+        return json.dumps({'error': error})
+    target, error = await _target_branch(context, project, branch)
+    if error:
+        return json.dumps({'error': error})
+    from workspaces import github
+    from workspaces.github import GitHubError
+
+    try:
+        token = await github.token_for(context.get('user_id'))
+    except GitHubError as exc:
+        return json.dumps({'error': str(exc)})
+    result = await _push(context, project, target, token)
+    return json.dumps(result)
 
 
 @tool({
@@ -523,10 +547,40 @@ async def git_push(args: Dict, context: Dict) -> str:
     },
 }, requires='workspace', sensitive=True, effect='irreversible')
 async def open_pull_request(args: Dict, context: Dict) -> str:
+    from workspaces import github
+    from workspaces.github import GitHubError
+
     title = str(args.get('title') or '').strip()
     if not title:
         return json.dumps({'error': 'Give the PR title.'})
-    return await _git(args, context, 'git push -u origin HEAD && gh pr create')
+    project, error = await _project_async(context, str(args.get('project') or ''))
+    if project is None:
+        return json.dumps({'error': error})
+    try:
+        owner, repo = github.parse_repo(project.repo_url)
+    except GitHubError as exc:
+        return json.dumps({'error': str(exc)})
+    target, error = await _target_branch(context, project, '')
+    if error:
+        return json.dumps({'error': error})
+    try:
+        token = await github.token_for(context.get('user_id'))
+    except GitHubError as exc:
+        return json.dumps({'error': str(exc)})
+    pushed = await _push(context, project, target, token)
+    if 'error' in pushed:
+        return json.dumps(pushed)
+    if pushed.get('exit_code', 0) != 0:
+        reason = (pushed.get('stderr') or pushed.get('output') or '').strip()
+        return json.dumps({'error': f'git push failed. {reason[:500]}'.rstrip()})
+    try:
+        pr = await github.create_pull(
+            token, owner, repo, head=target,
+            base=(project.default_branch or 'main'),
+            title=title[:256], body=str(args.get('body') or '')[:60000])
+    except GitHubError as exc:
+        return json.dumps({'error': str(exc)})
+    return json.dumps({'number': pr['number'], 'url': pr['url']})
 
 
 def _join(project, path: str) -> str:
@@ -558,37 +612,116 @@ async def _project_async(context: Dict, name: str):
 
 
 async def _git(args: Dict, context: Dict, cmd: str) -> str:
-    from workspaces import engine as _engine
-    from workspaces.engine import WorkspaceError
-
     project, error = await _project_async(context, str(args.get('project') or ''))
     if project is None:
         return json.dumps({'error': error})
-    # The integrator takes a project-wide lock while assembling a commit, so
-    # nothing writes halfway through `git add -A && git commit`.
-    guard = await _take_commit_lease(context, project) if _is_commit_cmd(cmd) else ''
-    if guard:
-        return json.dumps({'error': guard})
+    return json.dumps(await _git_with_env(
+        context, project, cmd, lease=_is_commit_cmd(cmd)))
+
+
+async def _git_with_env(context: Dict, project, cmd: str, *, lease: bool,
+                        env: Dict | None = None, secrets=(),
+                        reap: bool = False) -> Dict:
+    """Run one git command in the project and return its result as a dict.
+
+    `lease` takes the project-wide `.git/**` lock, so nothing writes halfway
+    through a commit or a push. `env` carries credentials for this one command
+    only. Every value in `secrets` is scrubbed from what comes back, including
+    error text. `reap` kills leftover processes in the workspace first.
+    """
+    from credentials.refs import redact
+    from workspaces import engine as _engine
+    from workspaces.engine import WorkspaceError
+
+    def scrub(text) -> str:
+        return redact(str(text or ''), list(secrets)) if secrets else str(text or '')
+
+    if lease:
+        guard = await _take_commit_lease(context, project)
+        if guard:
+            return {'error': scrub(guard)}
+    kwargs = {'env': env} if env else {}
     try:
         ws = await _workspace(context)
-        out = await _engine.exec(ws, cmd, cwd=project.workspace_path, timeout=120)
+        if reap:
+            await _engine.reap(ws)
+        out = await _engine.exec(ws, cmd, cwd=project.workspace_path, timeout=120, **kwargs)
     except WorkspaceError as exc:
-        return json.dumps({'error': str(exc)})
-    except Exception:
-        logger.exception('[Code] git command failed')
-        return json.dumps({'error': 'The git command failed.'})
+        return {'error': scrub(exc)}
+    except Exception as exc:  # noqa: BLE001 — the message may carry the env; log the type only
+        logger.warning('[Code] git command failed (%s)', type(exc).__name__)
+        return {'error': 'The git command failed.'}
     finally:
-        if _is_commit_cmd(cmd):
+        if lease:
             await _release_commit_lease(context, project)
-    return json.dumps({
+    return {
         'exit_code': out.get('exit_code', 0),
-        'output': str(out.get('stdout') or '')[:WS_RUN_CHARS],
-    })
+        'output': scrub(out.get('stdout'))[:WS_RUN_CHARS],
+        'stderr': scrub(out.get('stderr'))[:4000],
+    }
+
+
+async def _target_branch(context: Dict, project, branch: str) -> tuple[str, str]:
+    """`(branch, error)`: the branch a push would send.
+
+    HEAD (named, or left unnamed) is resolved to the checked-out branch first.
+    A push that would send HEAD or the project's default branch is refused.
+    """
+    from workspaces import engine as _engine
+    from workspaces.engine import WorkspaceError
+
+    refuse = 'Push a feature branch; the default branch is never pushed directly.'
+    default = (project.default_branch or '').strip() or 'main'
+    name = (branch or '').strip()
+    if name in ('', 'HEAD'):
+        try:
+            ws = await _workspace(context)
+            out = await _engine.exec(
+                ws, 'git rev-parse --abbrev-ref HEAD',
+                cwd=project.workspace_path, timeout=30)
+        except WorkspaceError as exc:
+            return '', str(exc)
+        name = str(out.get('stdout') or '').strip()
+        if not name:
+            return '', 'Could not read the checked-out branch.'
+    if name in ('HEAD', default):
+        return '', refuse
+    # A plain branch name only: `x:main` or `+x` is a refspec, and `x:main`
+    # would push to the default branch past the check above.
+    if not _BRANCH_NAME.match(name) or '..' in name or name.endswith(('/', '.lock')):
+        return '', f'"{name[:80]}" is not a plain branch name.'
+    return name, ''
+
+
+async def _push(context: Dict, project, branch: str, token: str) -> Dict:
+    """Push `branch` to origin with the token in env only, under the commit lock."""
+    from workspaces import github
+
+    # The push reaps the workspace first (a process a repo's tests left behind
+    # must not be alive to read the token), and reaping kills background jobs.
+    if await _job_running(context):
+        return {'error': (
+            'A background job is still running in the workspace. Pushing restarts '
+            'the workspace, which would stop it: wait for it to finish, or cancel it.')}
+    cmd = github.git_auth_command('push --no-verify -u origin ' + shlex.quote(branch))
+    return await _git_with_env(
+        context, project, cmd, lease=True, env={'GH_TOKEN': token},
+        secrets=[token], reap=True)
+
+
+async def _job_running(context: Dict) -> bool:
+    """Whether the user has a background job running in the workspace."""
+    from asgiref.sync import sync_to_async
+
+    from workspaces.models import WorkspaceJob
+
+    return await sync_to_async(
+        WorkspaceJob.objects.filter(
+            user_id=context.get('user_id'), status='running').exists)()
 
 
 def _is_commit_cmd(cmd: str) -> bool:
-    lowered = (cmd or '').lower()
-    return 'git commit' in lowered or 'git push' in lowered or 'gh pr create' in lowered
+    return 'git commit' in (cmd or '').lower()
 
 
 async def _take_commit_lease(context: Dict, project) -> str:
@@ -740,8 +873,9 @@ def _resolve_command(context: Dict, project, cmd: str):
     Returns `(allowed, resolved_cmd, error)`. A bare class name (`test`)
     resolves to the project's configured command for it. A literal must
     prefix-match one of the resolved commands for an allowed class (argv
-    prefix, not a substring), or the class must be `any`. Unrestricted
-    (empty scope) runs anything, as before this field existed.
+    prefix, not a substring), or the class must be `any`. A restricted scope
+    also refuses a literal with a shell operator in it. Unrestricted (None
+    scope) runs anything, as before this field existed.
     """
     from agents.grants import CODE_COMMAND_CLASSES
 
@@ -766,10 +900,17 @@ def _resolve_command(context: Dict, project, cmd: str):
             )
         return True, target, ''
     # A literal: find which configured command it starts as (argv prefix).
-    if scope is None:
+    if scope is None or 'any' in scope:
         return True, cmd, ''
-    if 'any' in scope:
-        return True, cmd, ''
+    # The prefix check below sees only the first command. The engine runs the
+    # whole string, so `pytest -q && curl x` would pass; refuse any operator.
+    # (`any` was granted every command, so operators change nothing there.)
+    if any(ch in cmd for ch in _SHELL_OPERATORS):
+        return False, cmd, (
+            f'`{cmd[:80]}` joins more than one command (shell operators are not '
+            'allowed in a literal). Run one plain command, or a bare class name '
+            'such as "test", which runs the configured command.'
+        )
     for klass in scope:
         target = str(resolved.get(klass) or '').strip()
         if target and _argv_prefix(cmd, target):

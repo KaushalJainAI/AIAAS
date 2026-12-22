@@ -32,9 +32,28 @@ class GitToolQuotingTests(TestCase):
         self.assertEqual(words[-1], HOSTILE)
         self.assertEqual(words[-2], '-m')
 
-    def test_branch_is_one_shell_word(self):
-        cmd = self._capture(code.git_push, {'branch': 'main;id'})
-        self.assertEqual(shlex.split(cmd), ['git', 'push', 'origin', 'main;id'])
+    def test_a_hostile_branch_never_reaches_a_command(self):
+        # git_push no longer goes through `_git` (it needs the token in env).
+        # A branch with shell characters is not a plain branch name, so it is
+        # refused before any command is built; quoting is the second line.
+        seen = {}
+
+        async def fake_git_with_env(_context, _project, cmd, **_kwargs):
+            seen['cmd'] = cmd
+            return {'exit_code': 0, 'output': '', 'stderr': ''}
+
+        async def fake_project(_context, _name):
+            return SimpleNamespace(default_branch='main', workspace_path='/w'), ''
+
+        async def fake_token(_user_id):
+            return 'ghp_FAKE0123456789'
+
+        with mock.patch.object(code, '_git_with_env', fake_git_with_env), \
+                mock.patch.object(code, '_project_async', fake_project), \
+                mock.patch('workspaces.github.token_for', fake_token):
+            out = asyncio.run(code.git_push({'branch': 'feat;id'}, {'user_id': 7}))
+        self.assertIn('not a plain branch name', out)
+        self.assertNotIn('cmd', seen)
 
     def test_branch_cannot_be_a_flag(self):
         async def fail(*_a):
