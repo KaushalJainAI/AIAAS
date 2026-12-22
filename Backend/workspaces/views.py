@@ -114,7 +114,8 @@ async def job_finished(request, secret: str):
 _LIST_CAP = 100
 _PROJECTS_DIR = '/home/user/projects'
 _HOME = '/home/user'
-_CLONE_TIMEOUT_S = 300
+#: Under nginx's 300 s `/api/` read timeout, so a slow clone gets our answer, not a 504.
+_CLONE_TIMEOUT_S = 240
 _DETAIL_CHARS = 300
 _NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}')
 _BRANCH = re.compile(r'[A-Za-z0-9._/-]{1,120}')

@@ -10,7 +10,7 @@ export type CodeProjectList = components['schemas']['CodeProjectList'];
 export type CodeProjectCreate = components['schemas']['CodeProjectCreateRequest'];
 export type WorkspaceCapabilities = components['schemas']['WorkspaceCapabilities'];
 
-/** The server gives the clone 5 minutes and then still has work to do, so wait longer than that. */
+/** The server gives the clone 4 minutes and then still has work to do, so wait longer than that. */
 export const CLONE_REQUEST_TIMEOUT_MS = 6 * 60 * 1000;
 
 const workspacesService = {
