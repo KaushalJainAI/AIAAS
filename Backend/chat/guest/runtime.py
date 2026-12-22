@@ -37,6 +37,12 @@ logger = logging.getLogger(__name__)
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
+# What a visitor sees when something unexpected goes wrong. The exception text
+# goes to the server log only (E3): it can name hosts, paths or values.
+GUEST_FAILURE_MESSAGE = (
+    "Something went wrong on our side while answering. Please try again in a moment."
+)
+
 # The whole of guest mode's model policy: OpenRouter, free models only (the
 # registry's `is_free` rows for that provider — see `guest_free_models`).
 #
@@ -48,11 +54,6 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # NVIDIA NIM's Nemotron, down with a 410) nor queues behind one model's
 # rate limit. It is a preference, not a pin: any other free model above may
 # be picked instead, per session and per request.
-# What a visitor sees when something unexpected goes wrong. The exception text
-# goes to the server log only (E3): it can name hosts, paths or values.
-GUEST_FAILURE_MESSAGE = (
-    "Something went wrong on our side while answering. Please try again in a moment."
-)
 GUEST_PROVIDER = "openrouter"
 GUEST_PREFERRED_MODEL = "openrouter/free"
 
