@@ -42,7 +42,7 @@ def cache_stats(session) -> dict:
     """
     from chat.models import ChatMessage
 
-    rows = list(ChatMessage.objects
+    rows = list(ChatMessage.all_objects
                 .filter(session=session, role='assistant')
                 .order_by('created_at', 'id')
                 .values('id', 'input_tokens', 'cached_read_tokens',

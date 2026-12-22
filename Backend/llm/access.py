@@ -24,7 +24,7 @@ from decimal import Decimal
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Iterable
 
-from . import budget, chatgpt_plan, credits, effort as effort_levels
+from . import budget, chatgpt_plan, credits, effort as effort_levels, free_tier, opencode_free
 from .citations import merge_sources
 from .providers import PROVIDER_LABELS, SUPPORTED_PROVIDERS
 from .usage import DEFAULT_CONVENTION, EMPTY_USAGE, TokenUsage
@@ -104,6 +104,14 @@ class LLMAccessDenied(LLMAccountError):
 
 class LLMQuotaExhausted(LLMAccountError):
     """Out of credits or over the plan's quota."""
+
+
+class LLMFreeTierExhausted(LLMUserActionable):
+    """A free (`:free`) model's daily request limit is used up (`llm/free_tier.py`).
+
+    Not an account error: nothing is owed. The user picks a paid model or
+    waits for 00:00 UTC, and either way it must be said, not retried.
+    """
 
 
 class LLMModelUnavailable(LLMUserActionable):
@@ -322,6 +330,8 @@ def explain_provider_failure(
     """
     if provider == chatgpt_plan.PROVIDER and (sentence := chatgpt_plan.explain(status, body)):
         return sentence
+    if provider == opencode_free.PROVIDER and (sentence := opencode_free.explain(status, body)):
+        return sentence
     texts = _provider_texts(body)
     text = " ".join(texts).lower()
     status = status or _status_in(body)
@@ -400,6 +410,14 @@ def classify_provider_error(
     # a plan. Asked first so its wording wins; None falls through.
     if provider == chatgpt_plan.PROVIDER and (
         problem := chatgpt_plan.classify(status, body)
+    ) is not None:
+        return problem
+    # The free bucket has its own refusal ahead of the generic 429 handling
+    # below (which deliberately returns None for a clearing rate limit): a
+    # daily free-tier ceiling does not clear in a minute, and the sentence
+    # must say when it resets.
+    if provider == opencode_free.PROVIDER and (
+        problem := opencode_free.classify(status, body)
     ) is not None:
         return problem
     text = (body or "").lower()
@@ -635,6 +653,11 @@ async def _build_request(
         # other people): the provider does not exist here, whatever a stored
         # session or agent still names.
         raise LLMUnavailable(chatgpt_plan.DISABLED_MESSAGE)
+    if provider == opencode_free.PROVIDER and not opencode_free.enabled():
+        # Same rule, same reason: the free bucket belongs to the install that
+        # runs the OpenCode server, so a hosted install that has not turned
+        # it on does not offer it at all.
+        raise LLMUnavailable(opencode_free.DISABLED_MESSAGE)
 
     # Applied here rather than at each call site because this is the one funnel
     # every chat LLM call goes through. Clamping per call site would mean
@@ -736,6 +759,21 @@ async def preflight(*, provider: str, model: str, user_id: int) -> None:
         # other people): the provider does not exist here, whatever a stored
         # session or agent still names.
         raise LLMUnavailable(chatgpt_plan.DISABLED_MESSAGE)
+    if provider == opencode_free.PROVIDER:
+        if not opencode_free.enabled():
+            raise LLMUnavailable(opencode_free.DISABLED_MESSAGE)
+        # Fail before looking busy: a sidecar that is down (or answering 401
+        # because nobody configured its password) refuses the turn here,
+        # before a user message is persisted or a status frame sent.
+        if not await opencode_free.healthy():
+            raise LLMUnavailable(opencode_free.DOWN_MESSAGE)
+        if opencode_free.daily_cap() and (
+            await opencode_free.daily_used(user_id) >= opencode_free.daily_cap()
+        ):
+            raise LLMQuotaExhausted(opencode_free.daily_cap_message())
+        await budget.prime(model)
+        await effort_levels.prime(model)
+        return
 
     # Also where the model's context window is fetched and cached, so
     # `_build_request` can size the request without a query of its own. Here
@@ -796,6 +834,10 @@ async def payer(*, provider: str, model: str, user_id: int) -> str:
     already exists, and a lookup failing must not cost the turn anything.
     """
     try:
+        if provider == opencode_free.PROVIDER:
+            # Not the user's hardware and not money: the install's own server
+            # spending its shared free bucket. The cost label says free.
+            return 'free'
         if provider in _KEYLESS_PROVIDERS:
             return 'local'
         if await _resolve_credential(provider, user_id) is not None:
@@ -889,6 +931,23 @@ def to_tool_calls(raw_calls: Iterable[dict]) -> tuple[ToolCall, ...]:
 
 # ── Public API ───────────────────────────────────────────────────────────────
 
+async def _pace_free_tier(provider: str, model: str, request: _Request) -> None:
+    """Keep a `:free` call inside OpenRouter's per-key limits (`llm/free_tier.py`).
+
+    After `_build_request` because the key is only known once credentials are
+    resolved, and before the handler so a refused call costs nothing.
+    """
+    if not free_tier.is_free(provider, model):
+        return
+    try:
+        await free_tier.pace(
+            provider=provider, model=model,
+            credential_id=request.config.get("credential"),
+        )
+    except free_tier.FreeTierExhausted as exc:
+        raise LLMFreeTierExhausted(str(exc)) from exc
+
+
 async def complete(
     *,
     provider: str,
@@ -925,6 +984,7 @@ async def complete(
         max_tokens=max_tokens, effort=effort, tools=tools, history=history,
         attachments=attachments, tool_choice=tool_choice, cache_key=cache_key,
     )
+    await _pace_free_tier(provider, model, request)
     # Reserved before the call, settled to its usage after it. A call that
     # raises keeps its reservation: the provider may have billed it.
     hold = None
@@ -1010,6 +1070,7 @@ async def stream(
         max_tokens=max_tokens, effort=effort, tools=tools, history=history,
         attachments=attachments, tool_choice=tool_choice, cache_key=cache_key,
     )
+    await _pace_free_tier(provider, model, request)
     handler = get_registry().get_handler(request.node_type)
     metered = bool(request.config.get("api_key_override"))
     hold = await _platform_hold(user_id=user_id, model=model, config=request.config) if metered else None

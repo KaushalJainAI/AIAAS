@@ -6,9 +6,9 @@ The registry maps a provider slug to its handler class — the single route from
 the agent hot path: `llm.access` checks `has_handler()` on every LLM call and
 executes the model through the handler `get_handler()` returns.
 
-What is registered here is now only the five LLM providers
-(`llm.providers.SUPPORTED_PROVIDERS`): OpenRouter, NVIDIA, OpenAI, Ollama and
-the ChatGPT plan.
+What is registered here is now only the LLM providers
+(`llm.providers.SUPPORTED_PROVIDERS`): OpenRouter, NVIDIA, OpenAI, Ollama,
+this install's OpenCode free-models server, and the ChatGPT plan.
 The registry used to hold every node in the workflow canvas — structural
 handlers (core Code/Set, logic If/Loop/SplitInBatches/Stop, utility
 notifications, subworkflow, every trigger) and tool-shaped ones (search,
@@ -110,6 +110,7 @@ def get_registry() -> ProviderRegistry:
         OpenAINode,
         OpenRouterNode,
     )
+    from llm.handlers.opencode_server import OpencodeFreeNode
     from llm.handlers.responses_api import ChatGPTPlanNode
 
     if not registry.has_handler('openrouter'):
@@ -117,6 +118,7 @@ def get_registry() -> ProviderRegistry:
         registry.register(NvidiaNode)
         registry.register(OpenAINode)
         registry.register(OllamaNode)
+        registry.register(OpencodeFreeNode)
         registry.register(ChatGPTPlanNode)
 
     return registry

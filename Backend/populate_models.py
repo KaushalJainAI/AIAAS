@@ -918,6 +918,12 @@ def populate():
                 m("Meta Muse Spark 1.3 Contributor", "meta/muse-spark-1.3-contributor", caps={**VISION_CAPS, "video_input": True, "document_input": True}, input_price="0.1000", output_price="0.2000", cached_price="0.0020", context=1048576),
                 m("Meta Muse Wonder", "meta/muse-wonder", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="4.0000", output_price="20.0000", cached_price="0.2000", context=1048576, description="Meta flagship, released 2026-10-12. AA index 44 at about 103 tok/s."),
                 m("Meta Muse Ember", "meta/muse-ember", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="0.1000", output_price="0.5000", cached_price="0.0040", cache_write_price="0.1250", context=1048576, description="Released 2026-11-09. AA index 36 at about 264 tok/s - the fastest cheap row."),
+                # Muse Ember 1.1's free checkpoint (2026-12-12): Ember's
+                # successor at $0, so it wins on cost outright. The paid 1.1
+                # is not on OpenRouter yet, so this is the only 1.1 route.
+                # Free means OpenRouter's free-tier rate limits, not a cheap
+                # bulk route: the benchmark uses it on small samples.
+                m("Meta Muse Ember 1.1 Free", "meta/muse-ember-1.1:free", True, caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="0.0000", output_price="0.0000", context=1048576, description="Released 2026-12-08. Muse Ember's successor; the free checkpoint, under OpenRouter's free-tier rate limits."),
                 m("Meta Llama 4 Scout", "meta-llama/llama-4-scout", caps=VISION_CAPS, input_price="0.1000", output_price="0.3000", context=1310720),
                 # --- minimax: M4 (47 at 77 tok/s, $0.80/$3.10) is on the
                 # frontier and beats Kimi K3.1 Pro; M3.1 Flash retires below.
@@ -1066,6 +1072,39 @@ def populate():
                 # old and scores 8 on the AA index.
                 m("Qwen 3.8 27B", "qwen3.8:27b", True, VISION_CAPS, input_price="0.0000", output_price="0.0000", context=262144, effort=EFFORT_TOGGLEABLE),
                 m("Qwen 3.5 9B", "qwen3.5:9b", True, VISION_CAPS, input_price="0.0000", output_price="0.0000", context=262144, effort=EFFORT_TOGGLEABLE),
+            ],
+        },
+        {
+            # Free-tier models served by this install's own OpenCode server
+            # (llm/opencode_free.py). Ids, context windows and input kinds
+            # verified against a local `opencode serve` /api/model listing on
+            # 2026-12-13 (providerID "opencode", cost 0 input and output);
+            # upstream retires these without notice, so absence from that list
+            # is the retirement signal (the views layer can also hide by
+            # server list later). `tool_calling` stays False on every row:
+            # through this platform the server's own tools are denied and the
+            # platform's tools are not offered to the model (v1 is
+            # completion-only), whatever the model could do natively.
+            # Image input is claimed only where the handler actually sends
+            # images (data-URL file attachments); text-only free models are
+            # not seeded at all (see the note at the end of the list).
+            "name": "OpenCode (free models)",
+            "slug": "opencode",
+            "description": "Free models served by this install's own OpenCode server. Daily upstream limits apply to the whole install; per-model data handling varies (some free models retain or train on requests) — see SAFETY_AND_GUARDRAILS.md.",
+            "icon": "OC",
+            "models": [
+                m("Muse Ember 1.1 Free", "muse-ember-1.1-free", True, {"image_input": True, "document_input": True}, input_price="0.0000", output_price="0.0000", context=1048576, description="Free for a limited time; requests retained 30 days, not used for training."),
+                m("SubQ Savant 1.4 Free", "subq-savant-1.4-free", True, {"image_input": True, "document_input": True}, input_price="0.0000", output_price="0.0000", context=4194304, description="Free for a limited time; not used for training, requests may be reviewed for misuse."),
+                m("DeepSeek V4.1 Flash Free", "deepseek-v4.1-flash-free", True, {"image_input": True}, input_price="0.0000", output_price="0.0000", context=200000, description="Free for a limited time; zero-retention provider, data not used for training."),
+                m("Hy4 Flash Free", "hy4-flash-free", True, {"image_input": True}, input_price="0.0000", output_price="0.0000", context=1048576, description="Free for a limited time; zero-retention provider, data not used for training."),
+                m("Nemotron 3.5 Super VL Free", "nemotron-3.5-super-vl-free", True, {"image_input": True}, input_price="0.0000", output_price="0.0000", context=1048576),
+                m("MiMo-V2.6-Flash Free", "mimo-v2.6-flash-free", True, {"image_input": True}, input_price="0.0000", output_price="0.0000", context=200000, description="Free for a limited time."),
+                # Text-only free models (Flint, Tidepool, Iceman, Big Pickle on
+                # the 2026-12-13 listing) are deliberately not seeded: the
+                # catalogue rule is that every chat row reads images or is
+                # named plumbing, and these are neither. A platform-called
+                # completion can still name one by value; the picker simply
+                # never offers it, which is the rule working as intended.
             ],
         },
     ]

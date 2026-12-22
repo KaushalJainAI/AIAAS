@@ -20,6 +20,10 @@ non-overlapping reasons rather than for breadth:
               user has configured anything
   openai      the API key a user is most likely to already hold
   ollama      local inference, for offline and air-gapped use
+  opencode    this install's own OpenCode server and its free-tier models
+              (the server is the client those models require; gated by
+              `OPENCODE_FREE_ENABLED`, off in deployment — see
+              `llm/opencode_free.py`)
   chatgpt     the user's own ChatGPT plan, by sign-in (Continue with
               ChatGPT) — never a platform key, and offered only where
               `CHATGPT_PLAN_ENABLED` is on (see `llm/chatgpt_plan.py`)
@@ -41,6 +45,7 @@ SUPPORTED_PROVIDERS: tuple[str, ...] = (
     'nvidia',
     'openai',
     'ollama',
+    'opencode',
     # Last on purpose: the first entry is the default, and a sign-in
     # provider can never be a default — a new user has not signed in.
     'chatgpt',
@@ -70,6 +75,7 @@ PROVIDER_LABELS: dict[str, str] = {
     'nvidia': 'NVIDIA NIM',
     'openai': 'OpenAI',
     'ollama': 'Ollama (Local)',
+    'opencode': 'OpenCode (free models)',
     'chatgpt': 'ChatGPT plan (your subscription)',
 }
 

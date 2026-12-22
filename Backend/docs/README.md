@@ -23,6 +23,7 @@ below).** Read it before you pick up a plan.
 | [RAG_STRATEGY.md](RAG_STRATEGY.md) | How knowledge-base search works |
 | [EVALUATION.md](EVALUATION.md) | How agents are tested and scored |
 | [TESTING.md](TESTING.md) | How tests are written: the scripted model, recorded provider HTTP, the frozen clock, what is still fake |
+| [TEST_STRATEGY.md](TEST_STRATEGY.md) | What to test and against what bar: goals as numbers, new eval suites (truthfulness, human effort, context), fair comparison with other tools, credentials from env, and the filmed improvement loop. Proposed 2026-12-12 |
 | [NOTIFICATION_SERVICE.md](NOTIFICATION_SERVICE.md) | Notifications, HITL reminders, device push |
 | [WEBHOOK_TRIGGERS.md](WEBHOOK_TRIGGERS.md) | How a webhook starts an agent run |
 | [IMAGINE.md](IMAGINE.md) | Image, video and audio generation |
@@ -62,6 +63,7 @@ one line, so you do not have to open the file to see where it stands.
 | [RUN_VISIBILITY_AND_REMINDERS_PLAN.md](RUN_VISIBILITY_AND_REMINDERS_PLAN.md) | Run visibility and reminder fixes | Built, undeployed. Phase C manual checks not recorded |
 | [ACTIVITY_PAGE_PLAN.md](ACTIVITY_PAGE_PLAN.md) | The Activity page | Built 2026-09-28. Missions are a section of it |
 | [UNDO_PLAN.md](UNDO_PLAN.md) | Undo a chat message or run, and a short hold on sends | Built 2026-11-25 (gap fixes H-181), undeployed, not checked by hand |
+| [CONVERSATION_VERSIONS_PLAN.md](CONVERSATION_VERSIONS_PLAN.md) | Chat version history: keep every edit and retry, go back to any message, undo what it changed, compare, continue in a new chat | Proposed 2026-12-22. Not built; the schema needs approval |
 | [INJECTION_GAPS_PLAN.md](INJECTION_GAPS_PLAN.md) | Closing the injection gaps: one envelope tag across a pause, scanning raw files and images | Phases 1–3 built 2026-11-24/25; Phase 4, scanned-PDF reading, built 2026-12-09 (H-193). Accuracy unmeasured |
 | [PREVIEW_PANE_AND_BROWSER_PLAN.md](PREVIEW_PANE_AND_BROWSER_PLAN.md) | Tabbed side pane (phone and desktop), and the agent's browser | Built 2026-11-17 (phases 0–10), undeployed. Paid proof run pending |
 | [CONNECTOR_CATALOGUE_PLAN.md](CONNECTOR_CATALOGUE_PLAN.md) | Retire custom MCP servers; one catalogue, a "Get started" panel, a conformance check | Proposed 2026-11-23. Phases 0, 9 and 10 built; the rest not started |
@@ -85,3 +87,4 @@ one line, so you do not have to open the file to see where it stands.
 | [BUZZ_LEARNINGS_PLAN.md](BUZZ_LEARNINGS_PLAN.md) | What to borrow from Block's Buzz (hash-chained audit, agent presence, unified incident search, mission room) — and what not to | Proposed 2026-12-13. Nothing built; B1/B3 blocked on schema approval (§10) |
 | [CODE_FEATURE_PR_PLAN.md](CODE_FEATURE_PR_PLAN.md) | Code window: GitHub repo link → plan → build → PR, then a grouped review with comments, fix rounds and a merge gate | Proposed 2026-12-13 (drafted in OpenCode). Nothing built; schema not approved; under review |
 | [APP_FLOW_GAP_REVIEW.md](APP_FLOW_GAP_REVIEW.md) | The app-flow review, as a gap register | C19 fixed 2026-11-16. The rest open |
+| [OPENCODE_FREE_PROVIDER_PLAN.md](OPENCODE_FREE_PROVIDER_PLAN.md) | Free OpenCode models via this install's own `opencode serve` sidecar: session/event translation, daily bucket + per-user cap, opt-in profile | Built on `feat/opencode-free-provider` 2026-12-13/14, undeployed. Success-path recording is from-docs (bucket exhausted during the spike); re-record after a reset |

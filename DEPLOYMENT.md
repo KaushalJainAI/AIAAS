@@ -41,6 +41,8 @@ SHA=$(git rev-parse --short HEAD)
 docker build -t kaushaljainai/aiaas-backend:latest ./Backend
 docker build -t kaushaljainai/aiaas-sandbox:latest ./Backend/sandbox_service
 docker build -t kaushaljainai/aiaas-frontend:latest ./better-n8n-frontend
+# Optional, only for the OpenCode free-models provider (off by default):
+docker build -t kaushaljainai/aiaas-opencode:latest ./opencode_service
 
 for img in aiaas-backend aiaas-sandbox aiaas-frontend; do
   docker tag kaushaljainai/$img:latest kaushaljainai/$img:$SHA
@@ -49,6 +51,7 @@ for img in aiaas-backend aiaas-sandbox aiaas-frontend; do
 done
 ```
 
+- The optional `aiaas-opencode` image is **not** deployed by `scripts/deploy.sh` (which names only backend/frontend/sandbox). To enable the OpenCode free-models provider on the VM: push the image by hand, set `OPENCODE_FREE_ENABLED=True` and the same `OPENCODE_SERVER_PASSWORD` in the server `.env` and the backend env, then `docker compose --profile opencode-free up -d opencode`. Leave it off unless you mean it — one server is one shared daily free bucket. See `Backend/docs/OPENCODE_FREE_PROVIDER_PLAN.md` §6.
 - The frontend needs no build arguments. It calls `/api` and `/ws` on its own origin, and nginx forwards them.
 - The backend image ships `pg_dump` (the `postgresql-client` package, Backend/Dockerfile) so that step 1 of the deploy script can run `manage.py backup_db` against the production Postgres from inside the backend container. Images built before that line refuse that step; see the transition note in §3.
 - The VM is x86-64. For an ARM machine, use `docker buildx build --platform linux/amd64,linux/arm64 --push`.

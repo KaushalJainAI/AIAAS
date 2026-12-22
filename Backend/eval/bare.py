@@ -21,6 +21,21 @@ from . import graders
 logger = logging.getLogger(__name__)
 
 BARE_SYSTEM = "Answer the question. End with a line 'FINAL ANSWER: <answer>'."
+#: A case may carry its own bare prompt under this key: `{"prompt": ...,
+#: "system": ... | None}`. Public benchmarks need it, because their published
+#: numbers were measured with a specific prompt (IFEval: the prompt alone; a
+#: FINAL ANSWER line would break "no commas" or "all lowercase") or with the
+#: material inline that the agent gets as a file (LongBench, DABench).
+BARE_KEY = '__bare__'
+
+
+def bare_request(case) -> tuple[str, str]:
+    """(prompt, system message) for one bare call. '' system = the handler's
+    default "You are a helpful assistant.", which is what simple-evals sends."""
+    spec = (case.input_data or {}).get(BARE_KEY)
+    if isinstance(spec, dict) and spec.get('prompt'):
+        return str(spec['prompt']).strip(), str(spec.get('system') or '')
+    return (case.goal or '').strip(), BARE_SYSTEM
 
 
 async def _run_bare_case(run, suite, case, agent, user) -> int:
@@ -33,10 +48,11 @@ async def _run_bare_case(run, suite, case, agent, user) -> int:
     started = time.monotonic()
     try:
         provider, model = await resolve_agent_model(agent, user)
+        prompt, system = bare_request(case)
         completion = await llm.complete(
             provider=provider, model=model,
-            prompt=(case.goal or '').strip(),
-            system_message=BARE_SYSTEM,
+            prompt=prompt,
+            system_message=system,
             user_id=user.id, temperature=0.0,
         )
         answer = completion.content or ''

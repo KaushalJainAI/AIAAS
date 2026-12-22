@@ -62,12 +62,13 @@ def _verdict(result) -> str:
     return _mark(result.final_passed)
 
 
-def _failed_checks(result) -> str:
+def _failed_checks(result, redacted: bool = False) -> str:
     if result.status == 'error':
         return 'run errored: ' + (result.error_message or '')
     if result.status == 'skipped':
         return 'skipped: ' + (result.error_message or '')
-    misses = [f"{g['type']}: {g.get('detail') or 'failed'}" for g in (result.grades or []) if not g.get('passed')]
+    misses = [g['type'] if redacted else f"{g['type']}: {g.get('detail') or 'failed'}"
+              for g in (result.grades or []) if not g.get('passed')]
     return '; '.join(misses)
 
 
@@ -189,6 +190,10 @@ def _attention(rows) -> list[str]:
     """Every case that did not pass, grouped by what to do about it."""
     fails, reviews, errors = [], [], []
     for r in rows:
+        if r['group'] == 'external':
+            # Hundreds of public-benchmark misses would bury the cases a person
+            # must act on; their numbers are in the public-benchmark section.
+            continue
         for result in r['results']:
             verdict = _verdict(result)
             item = f"- **{r['suite']} › {result.case_name}**: {_cell(_failed_checks(result), 220) or 'graders could not decide'}"
@@ -232,11 +237,14 @@ def _case_detail(r, result) -> list[str]:
                      + (f" — {_cell(review.comment, 200)}" if review.comment else ''))
     lines += ['', '| Grader | Passed | Detail |', '|---|---|---|']
     for grade in result.grades or []:
-        lines.append(f"| `{grade['type']}` | {'✅' if grade.get('passed') else '❌'} | "
-                     f"{_cell(grade.get('detail') or '', 160)} |")
+        # A public benchmark's grader detail can quote the expected answer
+        # (and the answer excerpt quotes the item), so neither is printed:
+        # scorecards are committed, and benchmark answers must not be.
+        detail = '(redacted external item)' if redacted else _cell(grade.get('detail') or '', 160)
+        lines.append(f"| `{grade['type']}` | {'✅' if grade.get('passed') else '❌'} | {detail} |")
     if result.status == 'error':
         lines.append(f"| (run) | ❌ | {_cell(result.error_message, 160)} |")
-    answer = (result.answer or '').strip()
+    answer = '' if redacted else (result.answer or '').strip()
     if answer:
         excerpt = answer[:ANSWER_EXCERPT_CHARS]
         more = '…' if len(answer) > ANSWER_EXCERPT_CHARS else ''
@@ -259,26 +267,13 @@ def _calibration_line() -> str:
 
 
 def _external_section(rows) -> list[str]:
+    """Public benchmarks beside their published scores (`external/compare.py`)."""
     ext = [r for r in rows if r['group'] == 'external']
     if not ext:
         return []
-    out = ['## External', '',
-           '| Suite | Agent | Bare | Delta |',
-           '|---|---|---|---|']
-    by_suite: dict[str, list] = {}
-    for r in ext:
-        by_suite.setdefault(r['suite'], []).append(r)
-    for suite, attempts in by_suite.items():
-        agent_rows = [r for r in attempts if r.get('mode') != 'bare']
-        bare_rows = [r for r in attempts if r.get('mode') == 'bare']
-        def _pass1(items) -> float:
-            total = sum(x['total'] for x in items)
-            passed = sum(x['passed'] for x in items)
-            return (passed / total) if total else 0.0
-        agent = _pass1(agent_rows) if agent_rows else 0.0
-        bare = _pass1(bare_rows) if bare_rows else 0.0
-        out.append(f'| {suite} | {agent:.0%} | {bare:.0%} | {agent - bare:+.0%} |')
-    return out + ['']
+    from .external.compare import section
+
+    return section(ext)
 
 
 def render(runs, *, skipped=(), judge: str = '', baselines: dict | None = None,
@@ -357,7 +352,8 @@ def render(runs, *, skipped=(), judge: str = '', baselines: dict | None = None,
         ]
         for result in r['results']:
             out.append(
-                f'| {_cell(result.case_name, 50)} | {_verdict(result)} | {_cell(_failed_checks(result))} | '
+                f'| {_cell(result.case_name, 50)} | {_verdict(result)} | '
+                f"{_cell(_failed_checks(result, redacted=r['group'] == 'external'))} | "
                 f'{_secs(result.duration_ms)} | {result.tokens:,} |'
             )
         out.append('')

@@ -67,8 +67,8 @@ def build_account_export(user) -> dict:
     for session in ChatSession.objects.filter(user=user).order_by('created_at'):
         messages = [
             {'role': m.role, 'content': m.content,
-             'created_at': _iso(m.created_at)}
-            for m in ChatMessage.objects.filter(session=session)
+             'created_at': _iso(m.created_at), 'active': m.active}
+            for m in ChatMessage.all_objects.filter(session=session)
             .order_by('created_at')
         ]
         chats.append({'title': session.title, 'messages': messages})

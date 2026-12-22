@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 from credentials.models import Credential
 from credentials.resolution import KEYLESS_PROVIDERS, platform_api_key, slugs_for
 
-from . import chatgpt_plan
+from . import chatgpt_plan, opencode_free
 from . import fallback as _fallback
 from .catalog_refresh import REFRESH_STATUS_KEY
 from django.core.cache import cache
@@ -114,6 +114,8 @@ class AIModelListView(APIView):
         for provider in providers:
             provider_slug = provider.slug
             if provider_slug == chatgpt_plan.PROVIDER and not chatgpt_plan.enabled():
+                continue
+            if provider_slug == opencode_free.PROVIDER and not opencode_free.enabled():
                 continue
 
             # `slugs_for` is the same mapping the executor resolves credentials

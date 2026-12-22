@@ -926,16 +926,17 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * @description Delete a message, or rewind the conversation from it.
+         * @description Cut the conversation at a message, or hard-delete one message.
          *
-         *     `?rewind=true` removes this message and everything after it;
-         *     `?rewind_after=true` keeps this message and removes what follows.
-         *
-         *     Session records (`ChatMessage.RECORD_KEY`: a failed or stopped reply, an
-         *     agent's late result) are never deleted (H-187). A rewind removes every
-         *     other message in its range and leaves them where they were, so a retry
-         *     does not erase the record of what went wrong or what an agent delivered;
-         *     deleting one on its own is a 409. The response names the ids it kept.
+         *     `?rewind=true` / `?rewind_after=true` now *cut* instead of deleting
+         *     (plan Phase 2): the cut messages become inactive versions, kept until
+         *     the user deletes that version for good (Phase 5). Installed older apps
+         *     keep the same answer shape. `kept` names the pinned agent results in
+         *     the cut range, which stay active on every version (D6). A plain DELETE
+         *     still hard-deletes one message (children take its parent), and a
+         *     session record alone is still a 409 (H-187) — except that a failed or
+         *     stopped reply now belongs to its version instead of staying on screen
+         *     above a retry (D6, named in the plan's design-history entry).
          */
         delete: operations["api_chat_sessions_messages_destroy"];
         options?: never;

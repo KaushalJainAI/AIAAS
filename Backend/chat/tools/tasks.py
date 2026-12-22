@@ -1597,7 +1597,7 @@ def post_run_result(session_id: str, user_id, execution_id: str, *,
         return False
     if session is None:
         return False
-    if ChatMessage.objects.filter(
+    if ChatMessage.all_objects.filter(
             session=session,
             metadata__delegated_run__execution_id=execution_id).exists():
         # Already posted: by the in-process follower, or by crash recovery.

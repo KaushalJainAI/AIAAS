@@ -672,17 +672,20 @@ def session_context(request, session_id: str):
 @permission_classes([IsAuthenticated])
 def delete_message(request, session_id: str, message_id: int):
     """
-    Delete a message, or rewind the conversation from it.
+    Cut the conversation at a message, or hard-delete one message.
 
-    `?rewind=true` removes this message and everything after it;
-    `?rewind_after=true` keeps this message and removes what follows.
-
-    Session records (`ChatMessage.RECORD_KEY`: a failed or stopped reply, an
-    agent's late result) are never deleted (H-187). A rewind removes every
-    other message in its range and leaves them where they were, so a retry
-    does not erase the record of what went wrong or what an agent delivered;
-    deleting one on its own is a 409. The response names the ids it kept.
+    `?rewind=true` / `?rewind_after=true` now *cut* instead of deleting
+    (plan Phase 2): the cut messages become inactive versions, kept until
+    the user deletes that version for good (Phase 5). Installed older apps
+    keep the same answer shape. `kept` names the pinned agent results in
+    the cut range, which stay active on every version (D6). A plain DELETE
+    still hard-deletes one message (children take its parent), and a
+    session record alone is still a 409 (H-187) — except that a failed or
+    stopped reply now belongs to its version instead of staying on screen
+    above a retry (D6, named in the plan's design-history entry).
     """
+    from chat.turn import versions as version_engine
+
     try:
         session = ChatSession.objects.filter(id=UUID(session_id), user=request.user).first()
     except (ValueError, TypeError):
@@ -691,7 +694,8 @@ def delete_message(request, session_id: str, message_id: int):
     if session is None:
         return Response({"error": "Chat session not found."}, status=404)
 
-    message = get_object_or_404(ChatMessage, id=message_id, session=session)
+    message = get_object_or_404(
+        ChatMessage.all_objects, id=message_id, session=session)
     rewinding = (request.query_params.get("rewind", "").lower() == "true"
                  or request.query_params.get("rewind_after", "").lower() == "true")
     if message.is_record and not rewinding:
@@ -702,27 +706,28 @@ def delete_message(request, session_id: str, message_id: int):
     def flag(name: str) -> bool:
         return request.query_params.get(name, "").lower() == "true"
 
-    if flag("rewind_after"):
-        targets = ChatMessage.objects.filter(session=session, id__gt=message_id)
-        detail = "Conversation rewound."
-    elif flag("rewind"):
-        targets = ChatMessage.objects.filter(session=session, id__gte=message_id)
-        detail = "Conversation rewound."
-    else:
-        targets = ChatMessage.objects.filter(id=message.id)
-        detail = "Message deleted."
+    if not rewinding:
+        version_engine.delete_one(session, message.id)
+        return Response({"status": "Message deleted."},
+                        status=status.HTTP_204_NO_CONTENT)
 
-    # Ids are sequential, so `id >=` is both cheaper and more precise than a
-    # timestamp comparison when two messages share a creation second.
-    kept = [m.id for m in targets if m.is_record]
-    targets = targets.exclude(id__in=kept)
-    for target in targets:
-        attachments.release_attachment(session, target)
-    targets.delete()
-
+    run = runs.get(str(session.id))
+    if run is not None and run.status == "running":
+        return Response({"error": "The chat is answering.", "code": "turn_in_progress"},
+                        status=status.HTTP_409_CONFLICT)
+    keep_at = 'through' if flag("rewind_after") else 'before'
+    # Pinned results in the range stay active; name them as the old route
+    # named the records it kept.
+    lo = ('id__gt' if keep_at == 'through' else 'id__gte')
+    kept = [m.id for m in ChatMessage.all_objects.filter(session=session)
+            .filter(**{lo: message_id})
+            if (m.metadata or {}).get('delegated_run')]
+    version_engine.cut(session, message.id, keep_at=keep_at, check_live=True)
     if kept:
-        return Response({"status": detail, "kept": kept}, status=status.HTTP_200_OK)
-    return Response({"status": detail}, status=status.HTTP_204_NO_CONTENT)
+        return Response({"status": "Conversation rewound.", "kept": kept},
+                        status=status.HTTP_200_OK)
+    return Response({"status": "Conversation rewound."},
+                    status=status.HTTP_204_NO_CONTENT)
 
 
 # ── Ticking a plan step by hand ──────────────────────────────────────────────
