@@ -6011,6 +6011,7 @@ export interface components {
             readonly org_name: string;
             share_solutions?: boolean;
             readonly notes_document: number | null;
+            readonly path_version: number;
             /** Format: date-time */
             readonly created_at: string;
             /** Format: date-time */
@@ -6048,6 +6049,7 @@ export interface components {
             readonly org_name: string;
             share_solutions?: boolean;
             readonly notes_document: number | null;
+            readonly path_version: number;
             /** Format: date-time */
             readonly created_at: string;
             /** Format: date-time */

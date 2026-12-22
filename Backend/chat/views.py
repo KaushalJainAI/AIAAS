@@ -16,7 +16,7 @@ import logging
 from uuid import UUID
 
 from adrf.decorators import api_view
-from asgiref.sync import async_to_sync
+from asgiref.sync import async_to_sync, sync_to_async
 from drf_spectacular.utils import extend_schema, inline_serializer
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
@@ -55,6 +55,7 @@ from .turn.pipeline import (
     persist_interrupted_answer,
     run_chat_turn,
 )
+from .turn import versions
 from .turn.agent import ApprovalRefused, approve_tool_call
 from .serializers import (
     ChatAttachmentSerializer,
@@ -197,6 +198,39 @@ class ChatSessionViewSet(viewsets.ModelViewSet):
 
 # ── Sending messages ─────────────────────────────────────────────────────────
 
+PATH_CHANGED_ERROR = (
+    "This conversation changed in another tab. Reload to continue; "
+    "your text is still here.")
+
+
+async def _branch_refusal(session, payload):
+    """Refuse a branch send before anything runs: (status, body), or None.
+
+    A malformed branch, or one sent with an approval, is 400. A
+    `path_version` the chat has moved past is 409 `path_changed` (plan D9),
+    so the client reloads instead of cutting a message it has not seen. The
+    engine checks the version again inside its transaction, for the race.
+    """
+    if not isinstance(payload, dict) or payload.get("branch") is None:
+        return None
+    try:
+        turn = TurnRequest.parse(payload)
+    except TurnError as exc:
+        return 400, {"error": str(exc)}
+    current = await sync_to_async(versions.current_path_version)(session)
+    if turn.branch["path_version"] != current:
+        return 409, {"code": "path_changed", "error": PATH_CHANGED_ERROR}
+    return None
+
+
+def _turn_error_response(exc: TurnError) -> Response:
+    """A refused send: 409 for a stale path (D9), otherwise 400."""
+    if exc.code == "path_changed":
+        return Response({"code": exc.code, "error": str(exc) or PATH_CHANGED_ERROR},
+                        status=status.HTTP_409_CONFLICT)
+    return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
 def _checked_approval_requested(payload) -> bool:
     """Whether the body asks for an approval that must be checked up front."""
     return isinstance(payload, dict) and bool(
@@ -251,17 +285,22 @@ async def send_message(request, session_id: str):
     """
     try:
         session = await get_session(session_id, request.user)
+        refused = await _branch_refusal(session, request.data)
+        if refused is not None:
+            refused_status, body = refused
+            return Response(body, status=refused_status)
         refusal = await _apply_narrowed_approval(session, request.user, request.data)
         if refusal is not None:
             return Response({"error": refusal}, status=status.HTTP_400_BAD_REQUEST)
         turn = TurnRequest.parse(request.data)
         outcome = await run_chat_turn(session=session, user=request.user, request=turn)
     except TurnError as exc:
-        return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return _turn_error_response(exc)
 
     return Response({
         "user_message": await serialize_message(outcome.user_message),
         "ai_response": await serialize_message(outcome.assistant_message),
+        "path_version": outcome.path_version,
     })
 
 
@@ -298,6 +337,18 @@ async def send_message_stream(request, session_id: str):
 
     payload = json_body(request)
 
+    # A branch is checked before the stream starts: a malformed one, or a
+    # path another tab has moved past, is a plain answer, not an error frame.
+    if isinstance(payload, dict) and payload.get("branch") is not None:
+        try:
+            branch_session = await get_session(session_id, user)
+        except TurnError as exc:
+            return JsonResponse({"error": str(exc)}, status=404)
+        refused = await _branch_refusal(branch_session, payload)
+        if refused is not None:
+            refused_status, body = refused
+            return JsonResponse(body, status=refused_status)
+
     # A narrowed or edited approval is refused before the stream starts, so
     # the client gets a plain 400 it can show on the card instead of a dead turn.
     if _checked_approval_requested(payload):
@@ -317,7 +368,10 @@ async def send_message_stream(request, session_id: str):
             )
         except TurnError as exc:
             record = await _record_failed_turn(session_id, user, str(exc))
-            await sink(Event.ERROR, {"message": str(exc), "ai_response": record})
+            error = {"message": str(exc), "ai_response": record}
+            if exc.code:
+                error["code"] = exc.code
+            await sink(Event.ERROR, error)
             return
         except asyncio.CancelledError:
             raise
@@ -332,6 +386,7 @@ async def send_message_stream(request, session_id: str):
         await sink(Event.DONE, {
             "user_message": await serialize_message(outcome.user_message),
             "ai_response": await serialize_message(outcome.assistant_message),
+            "path_version": outcome.path_version,
         })
 
     return stream_response(runs.start(session_id, user.id, work))

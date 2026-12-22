@@ -83,6 +83,9 @@ class ChatSessionSerializer(serializers.ModelSerializer):
             # The conversation's notes file (`chat/turn/session_notes.py`), so
             # the client can open it; null until the first reply is filed.
             'notes_document',
+            # Moves on with every change to the path (plan D9); a branch sends
+            # it back, and a mismatch is 409 `path_changed`.
+            'path_version',
             'created_at', 'updated_at', 'messages'
         ]
         # `org` is fixed at creation (from the active org) and never written
@@ -91,7 +94,7 @@ class ChatSessionSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'id', 'created_at', 'updated_at', 'messages', 'total_tokens_used',
             'total_cost_usd', 'cost_source', 'paid_by', 'org', 'org_name',
-            'notes_document',
+            'notes_document', 'path_version',
         ]
 
     def to_representation(self, instance):

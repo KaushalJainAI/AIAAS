@@ -13,10 +13,13 @@ Two kinds of row sit outside versions:
   uploaded for the *next* question. Markers after the last user/assistant
   message stay active through a cut and are reparented to the new end (P8).
 
-Legacy rows have no parent. `linearise` fills them in (saved, under the
+Rows are created with no parent. `linearise` fills them in (saved, under the
 session lock) from id order on the current path, so no data migration is
-needed and the places that create messages need no change — except the
-pipeline's user/assistant rows, which set `parent` explicitly (Phase 3).
+needed and the places that create messages need no change. The one explicit
+parent is a branch's new user message (`insert_branch`, Phase 3). A
+pipeline answer must NOT set `parent`: a marker saved mid-turn then sits
+between the question and its answer on the path, and the answer hangs off
+that marker, so a switch to the answer keeps the marker too.
 
 Every mutating operation runs in one transaction: lock the session row,
 refuse on a stale `path_version` (D9), linearise, set flags with at most
@@ -46,6 +49,10 @@ class TurnInProgress(Exception):
 
 class VersionActive(Exception):
     """Permanent delete was asked for a version that is still current."""
+
+
+class NotOnPath(Exception):
+    """A branch named a message that is not on the current path (inactive or pinned)."""
 
 
 @dataclass
@@ -327,6 +334,93 @@ def _subtree_ids(rows: list[Row], root_id: int) -> list[int]:
         out.append(cur)
         stack.extend(children.get(cur, []))
     return out
+
+
+def resolve_fork_user(rows: list[Row], message_id: int) -> Row | None:
+    """The user message a branch forks from.
+
+    `branch.message_id` names the forking user message for both kinds
+    (plan Phase 0 finding (b)); an assistant id is resolved up its
+    parent chain to its user message, for clients that retry by answer.
+    """
+    by_id = _by_id(rows)
+    cur = by_id.get(message_id)
+    seen = set()
+    while cur is not None and cur.id not in seen:
+        seen.add(cur.id)
+        if cur.role == 'user':
+            return cur
+        cur = by_id.get(cur.parent_id) if cur.parent_id else None
+    return None
+
+
+@transaction.atomic
+def insert_branch(session, fork_id: int, *, path_version: int,
+                  content: str, metadata: dict) -> tuple[int, dict]:
+    """Cut at the fork and insert the new user message, in one transaction.
+
+    The pipeline calls this at its insert point — after preflight — so a
+    refused send leaves the old path untouched (Phase 3).
+
+    The new message hangs off the row that precedes the fork on the path,
+    upload markers included (so a file sent before the question stays
+    before the retry). Trailing upload markers (sent for the next question)
+    stay active: the first one is reparented to that same row and the rest
+    keep their chain, and the new message follows the last of them.
+
+    Refused with `NotOnPath` when `fork_id` is inactive or pinned, and with
+    `PathChanged` when `path_version` is stale; nothing is written then.
+    Returns (new message id, the fork row's metadata) so the caller can copy
+    a slash command off the original (P6).
+    """
+    expected = _lock_and_check(session, path_version, check_live=False)
+    rows = tree(session)
+    by_id = _by_id(rows)
+    given = by_id.get(fork_id)
+    if given is None:
+        raise ChatMessage.DoesNotExist(fork_id)
+    if not given.active or given.pinned:
+        raise NotOnPath("That message is not in the current version.")
+    fork = resolve_fork_user(rows, fork_id)
+    if fork is None:
+        raise ChatMessage.DoesNotExist(fork_id)
+    linearise(session)
+
+    active_rows = [r for r in rows if r.active]
+    path = [r for r in active_rows if not r.pinned]
+    trailing = _trailing_uploads(path)
+    trailing_ids = {r.id for r in trailing}
+    to_cut = [r for r in path if r.id >= fork.id and r.id not in trailing_ids]
+
+    before_fork = [r for r in path if r.id < fork.id]
+    new_end_id = before_fork[-1].id if before_fork else None
+    if trailing:
+        ChatMessage.all_objects.filter(id=trailing[0].id).update(
+            parent_id=new_end_id)
+        parent_id = trailing[-1].id
+    else:
+        parent_id = new_end_id
+
+    _withdraw_pauses(session, to_cut)
+    _set_active([r.id for r in to_cut], [])
+    new_row = ChatMessage.all_objects.create(
+        session=session, role='user', content=content, message_type='chat',
+        metadata=metadata or {}, parent_id=parent_id)
+    _bump(session, expected)
+    return new_row.id, dict(fork.metadata or {})
+
+
+@transaction.atomic
+def note_appended(session) -> int:
+    """A send that appends a user message moves the path on (D9).
+
+    Every new message on the current path bumps `path_version`, so a tab
+    still showing the old path gets 409 `path_changed` on its next branch
+    instead of cutting a message it has not seen. Returns the new value.
+    """
+    ChatSession.objects.filter(id=session.id).update(
+        path_version=F('path_version') + 1)
+    return current_path_version(session)
 
 
 @transaction.atomic

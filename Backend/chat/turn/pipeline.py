@@ -39,6 +39,7 @@ from . import todos as todos_mod
 from .agent import TurnContext, TurnResult
 from .events import Event, EventSink, null_sink
 from chat.models import ChatMessage, ChatSession
+from chat.turn import versions as _versions
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +102,15 @@ _INTERNAL_TAGS = re.compile(
 
 
 class TurnError(Exception):
-    """The turn cannot proceed; the message is safe to show the user."""
+    """The turn cannot proceed; the message is safe to show the user.
+
+    `code` names a refusal the client acts on (`path_changed`, plan D9); the
+    views answer it as 409 and the stream sends it in the error frame.
+    """
+
+    def __init__(self, message: str = "", *, code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 # ── Request ──────────────────────────────────────────────────────────────────
@@ -145,6 +154,11 @@ class TurnRequest:
     #: re-resolves it: chips carry ids, but a typed line is parsed here, so
     #: both arrive validated rather than trusted.
     command: dict[str, Any] | None = None
+    #: An edit/retry that forks a new version (plan Phase 3):
+    #: ``{"message_id": int, "kind": "edit"|"retry", "path_version": int}``.
+    #: The cut and the new user message are saved together at the insert
+    #: point, after preflight, so a refused send changes nothing.
+    branch: dict[str, Any] | None = None
 
     @classmethod
     def parse(cls, payload: Mapping[str, Any]) -> TurnRequest:
@@ -170,7 +184,24 @@ class TurnRequest:
         command = payload.get("command")
         if command is not None and not isinstance(command, dict):
             raise TurnError("'command' must be an object.")
+        branch = payload.get("branch")
+        if branch is not None:
+            if approval or rejection or answering:
+                raise TurnError("An approval cannot start a new version.")
+            if not isinstance(branch, dict):
+                raise TurnError("'branch' must be an object.")
+            try:
+                branch = {
+                    "message_id": int(branch.get("message_id")),
+                    "kind": str(branch.get("kind") or ""),
+                    "path_version": int(branch.get("path_version")),
+                }
+            except (TypeError, ValueError):
+                raise TurnError("'branch' needs message_id and path_version.")
+            if branch["kind"] not in ("edit", "retry"):
+                raise TurnError("'branch.kind' must be 'edit' or 'retry'.")
         return cls(
+            branch=branch,
             content=content,
             regenerate_of=regenerate_of,
             command=dict(command) if isinstance(command, dict) else None,
@@ -431,6 +462,48 @@ async def _start_command_run(resolution: CommandResolution, *, session, user,
 class TurnOutcome:
     user_message: ChatMessage
     assistant_message: ChatMessage
+    #: The chat's path_version after this turn (D9); the client sends it back
+    #: with its next branch.
+    path_version: int = 0
+
+
+async def _save_branch(session, request, question, command_json) -> ChatMessage:
+    """Save an edit/retry as a new version (plan Phase 3). Returns the new
+    user message, with the original's slash command copied on when the
+    client sent none of its own (P6).
+
+    Refusals raise `TurnError` before anything else is written: a stale
+    `path_version` carries code `path_changed` (409), a fork that is not on
+    the current path is refused in words.
+    """
+    branch = request.branch
+    try:
+        new_id, fork_metadata = await sync_to_async(
+            _versions.insert_branch, thread_sensitive=True)(
+            session, int(branch["message_id"]),
+            path_version=int(branch["path_version"]),
+            content=question or "[Approved tool call]",
+            metadata={"command": command_json} if command_json else {},
+        )
+    except _versions.PathChanged as exc:
+        raise TurnError(
+            "This conversation changed in another tab. Reload to continue.",
+            code="path_changed",
+        ) from exc
+    except _versions.NotOnPath as exc:
+        raise TurnError("That message is not in the current version.") from exc
+    except ChatMessage.DoesNotExist as exc:
+        raise TurnError("That message is not in this conversation.") from exc
+    # The new message is on the path, so the default (active-only) manager sees it.
+    user_message = await ChatMessage.objects.aget(id=new_id)
+    session.path_version = await sync_to_async(
+        _versions.current_path_version)(session)
+    if not command_json and isinstance(fork_metadata.get("command"), dict):
+        copied = dict(fork_metadata["command"])
+        await ChatMessage.objects.filter(id=new_id).aupdate(
+            metadata={**(user_message.metadata or {}), "command": copied})
+        user_message.metadata = {**(user_message.metadata or {}), "command": copied}
+    return user_message
 
 
 # ── Pipeline steps ───────────────────────────────────────────────────────────
@@ -764,6 +837,8 @@ async def persist_interrupted_answer(
     if plan:
         metadata["todos"] = plan
         todos_mod.record_revision(metadata, plan)
+    # No explicit parent: `versions.linearise` hangs this row off the row
+    # before it, so an upload marker saved mid-turn stays on the path.
     message = await ChatMessage.objects.acreate(
         session=session,
         role="assistant",
@@ -886,15 +961,9 @@ async def _run_chat_turn(
     """The turn itself. `started['user_message_id']` is set as soon as the
     person's message exists, so `run_chat_turn` can close its change set on
     any exception."""
-    if getattr(request, 'regenerate_of', None):
-        try:
-            from logs.signals_api import arecord_signal
-
-            await arecord_signal(user.id, 'regenerated', session_id=str(session.id),
-                                 message_id=request.regenerate_of,
-                                 detail={'of_message_id': request.regenerate_of})
-        except Exception:  # noqa: BLE001
-            pass
+    # The regenerate signal is recorded after the user message is saved
+    # (below), not here: a send refused by preflight never regenerated
+    # anything (plan Phase 0 finding (c)).
     provider = request.provider or session.llm_provider
     model = request.model or session.llm_model
 
@@ -973,6 +1042,25 @@ async def _run_chat_turn(
         raise TurnError(str(exc)) from exc
     phases.mark("preflight")
 
+    # The slash command as it will be saved on the user message and on the
+    # answer. `dict(...)` because the ORM keeps the very object it is given:
+    # handing it the resolution's own dict lets a later mutation rewrite the
+    # stored row.
+    _command_json: dict[str, Any] | None = (
+        dict(command_resolution.command_json)
+        if command_resolution is not None
+        and command_resolution.command_json else None
+    )
+    # An edit or retry cuts the old version and saves the new user message in
+    # one transaction. It is the first write after preflight, so a refused
+    # send (stale path, bad fork) changes nothing else: not the model choice,
+    # not the pause flag (plan Phase 3).
+    branch_user: ChatMessage | None = None
+    if getattr(request, "branch", None):
+        branch_user = await _save_branch(session, request, question, _command_json)
+        _command_json = (branch_user.metadata or {}).get("command") or None
+        started["user_message_id"] = branch_user.id
+
     await _sync_model_choice(session, request, provider, model, effort)
     phases.mark("sync_choice")
 
@@ -1021,23 +1109,34 @@ async def _run_chat_turn(
     # message that triggered the pause rather than inventing a new turn.
     # The slash command rides on the user message (the transcript chip), and
     # on the assistant message via `_persist_answer(..., command_json=...)` —
-    # regenerate replays the same call from either row. `dict(...)` because
-    # the ORM keeps the very object it is given: handing it the resolution's
-    # own dict lets a later mutation rewrite the stored row.
-    _command_json: dict[str, Any] | None = (
-        dict(command_resolution.command_json)
-        if command_resolution is not None
-        and command_resolution.command_json else None
-    )
-    user_message = (
-        await ChatMessage.objects.filter(session=session, role="user").alast()
-        if (request.approve_tool_call or request.reject_tool_call
-            or request.answer_tool_call) else None
-    ) or await ChatMessage.objects.acreate(
-        session=session, role="user",
-        content=question or "[Approved tool call]", message_type="chat",
-        metadata={"command": _command_json} if _command_json else {},
-    )
+    # regenerate replays the same call from either row.
+    if branch_user is not None:
+        user_message = branch_user
+    else:
+        user_message = (
+            await ChatMessage.objects.filter(session=session, role="user").alast()
+            if (request.approve_tool_call or request.reject_tool_call
+                or request.answer_tool_call) else None
+        )
+        if user_message is None:
+            user_message = await ChatMessage.objects.acreate(
+                session=session, role="user",
+                content=question or "[Approved tool call]", message_type="chat",
+                metadata={"command": _command_json} if _command_json else {},
+            )
+            # A new message moves the path on, so a stale branch from another
+            # tab is refused (plan D9).
+            session.path_version = await sync_to_async(
+                _versions.note_appended)(session)
+    if getattr(request, 'regenerate_of', None):
+        try:
+            from logs.signals_api import arecord_signal
+
+            await arecord_signal(user.id, 'regenerated', session_id=str(session.id),
+                                 message_id=request.regenerate_of,
+                                 detail={'of_message_id': request.regenerate_of})
+        except Exception:  # noqa: BLE001
+            pass
     phases.mark("user_message")
     started["user_message_id"] = user_message.id
 
@@ -1381,10 +1480,7 @@ async def _run_chat_turn(
         session=session, user=user,
         turn=turn, result=result,
         question=question, intent=intent, elapsed_s=turn_elapsed_s,
-        command_json=(
-            command_resolution.command_json
-            if command_resolution is not None else None
-        ),
+        command_json=_command_json,
         thread_id=thread_id,
     )
     await _notify(user, session, assistant_message)
@@ -1398,7 +1494,8 @@ async def _run_chat_turn(
         except Exception:  # noqa: BLE001 — notes never fail a turn
             logger.exception("[Turn] scheduling conversation notes failed")
 
-    return TurnOutcome(user_message=user_message, assistant_message=assistant_message)
+    return TurnOutcome(user_message=user_message, assistant_message=assistant_message,
+                       path_version=session.path_version)
 
 
 async def _after_turn_capture(session: ChatSession, question: str) -> None:
@@ -1742,6 +1839,7 @@ async def _persist_answer(
         if changes_summary is not None:
             metadata["changes"] = changes_summary
 
+    # No explicit parent (see `persist_interrupted_answer`): linearise fills it.
     message = await ChatMessage.objects.acreate(
         session=session,
         role="assistant",

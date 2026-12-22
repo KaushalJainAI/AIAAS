@@ -9287,6 +9287,9 @@ components:
           type: integer
           readOnly: true
           nullable: true
+        path_version:
+          type: integer
+          readOnly: true
         created_at:
           type: string
           format: date-time
@@ -9310,6 +9313,7 @@ components:
       - org
       - org_name
       - paid_by
+      - path_version
       - title
       - total_cost_usd
       - total_tokens_used
@@ -9379,6 +9383,9 @@ components:
           type: integer
           readOnly: true
           nullable: true
+        path_version:
+          type: integer
+          readOnly: true
         created_at:
           type: string
           format: date-time
@@ -9403,6 +9410,7 @@ components:
       - org
       - org_name
       - paid_by
+      - path_version
       - run_state
       - title
       - total_cost_usd
