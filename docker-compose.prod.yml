@@ -123,6 +123,33 @@ services:
     networks:
       - sandbox-net
 
+  # The OpenCode free-models server (opencode_service/): a pinned official
+  # `opencode serve`, reached only from the backend over `opencode-net`, port
+  # never published. Opt-in via the `opencode-free` profile — production
+  # defaults OPENCODE_FREE_ENABLED off, and starting this service alone does
+  # not enable the provider (the backend env below + server .env must agree,
+  # password included). One server is one upstream free bucket; see
+  # Backend/docs/OPENCODE_FREE_PROVIDER_PLAN.md before turning it on here.
+  opencode:
+    image: kaushaljainai/aiaas-opencode:latest
+    container_name: aiaas-opencode
+    restart: unless-stopped
+    profiles:
+      - opencode-free
+    environment:
+      OPENCODE_SERVER_PASSWORD: "${OPENCODE_SERVER_PASSWORD:-}"
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    volumes:
+      - opencode_data:/data
+      - opencode_workspace:/workspace
+    networks:
+      - opencode-net
+
   backend:
     # Pulled from Hub — nothing is built on this box (2026-09-04).
     image: kaushaljainai/aiaas-backend:latest
@@ -173,6 +200,10 @@ services:
       USE_S3: "False"
       SANDBOX_ENGINE: "service"
       SANDBOX_SERVICE_URL: http://sandbox:8100
+      # OpenCode free models (sidecar above). The URL alone does not enable
+      # them: OPENCODE_FREE_ENABLED stays off in deployment settings unless
+      # the server .env turns it on, password included.
+      OPENCODE_SERVER_URL: http://opencode:4096
       # 256 per run under the sidecar's 600m/two-slot budget on the 2 GB box
       # (2026-09-24, Phase 5 option 2). A run needing more fails loudly with
       # an out-of-memory error rather than pushing the box into swap.
@@ -216,6 +247,7 @@ services:
     networks:
       - aiaas-network
       - sandbox-net
+      - opencode-net
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8000/api/health/"]
       interval: 30s
@@ -276,6 +308,11 @@ networks:
   sandbox-net:
     driver: bridge
     internal: true
+  # Backend <-> opencode sidecar. Not internal: the sidecar needs egress to
+  # its inference endpoints. Safety is the unpublished port plus the
+  # server's own basic auth, not network isolation.
+  opencode-net:
+    driver: bridge
 
 volumes:
   pgdata:
@@ -284,3 +321,5 @@ volumes:
   redis_data:
   caddy_data:
   caddy_config:
+  opencode_data:
+  opencode_workspace:

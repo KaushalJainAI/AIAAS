@@ -42,6 +42,10 @@ services:
       # Run the execute_python tool in the hardened sidecar, not in-process.
       SANDBOX_ENGINE: "service"
       SANDBOX_SERVICE_URL: http://sandbox:8100
+      # Free OpenCode models: reached only with `--profile opencode-free`.
+      # Local settings default OPENCODE_FREE_ENABLED on, so without the
+      # sidecar the provider refuses turns with a "not reachable" sentence.
+      OPENCODE_SERVER_URL: http://opencode:4096
     ports:
       - "8000:8000"
     volumes:
@@ -55,6 +59,7 @@ services:
     networks:
       - aiaas-network
       - sandbox-net
+      - opencode-net
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8000/api/health/"]
       interval: 30s
@@ -114,6 +119,30 @@ services:
     pids_limit: 128
     networks:
       - sandbox-net
+
+  # The OpenCode free-models server. A pinned official `opencode serve`
+  # (opencode_service/): free chat models require the OpenCode client itself,
+  # so this sidecar is that client and the backend drives it over its session
+  # API. Internal network only, port never published, opt-in via profile —
+  # start with `docker compose --profile opencode-free up -d opencode` and
+  # the same OPENCODE_SERVER_PASSWORD on both services (Backend/.env.local).
+  opencode:
+    build:
+      context: ./opencode_service
+      dockerfile: Dockerfile
+    image: kaushaljainai/aiaas-opencode:latest
+    container_name: aiaas-opencode
+    restart: unless-stopped
+    profiles:
+      - opencode-free
+    environment:
+      OPENCODE_SERVER_PASSWORD: "${OPENCODE_SERVER_PASSWORD:-}"
+    mem_limit: 512m
+    volumes:
+      - opencode_data:/data
+      - opencode_workspace:/workspace
+    networks:
+      - opencode-net
 
   worker:
     build:
@@ -193,8 +222,15 @@ networks:
   sandbox-net:
     driver: bridge
     internal: true
+  # Internal-only too, but unlike the sandbox the OpenCode server needs
+  # outbound internet to reach its inference endpoints — `internal: true`
+  # would cut that off, so it gets egress and no published ports instead.
+  opencode-net:
+    driver: bridge
 
 volumes:
   backend_data:
   backend_media:
   redis_data:
+  opencode_data:
+  opencode_workspace:

@@ -104,6 +104,7 @@ configures tool by tool.
 | Uploads: one size/executable/zip-bomb check for the library and chat attachments, an upload throttle, avatars limited to small real images, a cap on files per chat | `inference/utils.py::validate_file_upload`, `core/http/throttling.py::UploadThrottle` |
 | Indexing runs a fixed number of documents at once | `inference/indexing.py` |
 | A ChatGPT plan pays only for runs a person started: schedules, missions and evals are refused | `llm/chatgpt_plan.py::REFUSED_CALLERS`, `agents/config.py` |
+| OpenCode free models: one install, one shared daily free bucket (no pooling or rotation), a per-account daily request cap, the server's own tools denied by ruleset, and effort/privacy varying per model — several free models retain requests or may train on them, stated on each seeded row | `OPENCODE_FREE_ENABLED` (off in deployment), `llm/opencode_free.py`, `llm/handlers/opencode_server.py`, `populate_models.py` (`opencode` block) |
 | **Pause everything** (account-wide), cancel a run, stop a worker | `UserProfile.paused_until`, `cancel_agent_run`, `stop_task` |
 
 #### Send window (undo plan D12–D14)

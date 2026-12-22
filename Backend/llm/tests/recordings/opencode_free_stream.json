@@ -1,0 +1,99 @@
+{
+  "source": "from-docs",
+  "note": "Request/response shapes from OpenCode's published OpenAPI document (session create/prompt, V2Event SSE: session.text.delta/reasoning.delta/step.ended/execution.succeeded), cross-checked 2026-12-13 against a local `opencode serve` 2.5.1 (auth, session create, prompt, SSE framing all live). A successful delta stream could not be captured that day: the egress free bucket was exhausted (see opencode_free_limit). Re-record with RECORD_PROVIDER_FIXTURES=overwrite after the daily reset.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "http://opencode:4096/api/session"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "json": {
+          "data": {
+            "id": "ses_test123",
+            "title": "AIAAS",
+            "model": {
+              "id": "muse-ember-1.1-free",
+              "providerID": "opencode"
+            },
+            "cost": 0,
+            "tokens": {
+              "input": 0,
+              "output": 0,
+              "reasoning": 0,
+              "cache": {
+                "read": 0,
+                "write": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "http://opencode:4096/api/event?types=session.execution.started&types=session.execution.succeeded&types=session.execution.failed&types=session.execution.interrupted&types=session.idle&types=session.text.delta&types=session.reasoning.delta&types=session.step.ended&types=session.step.failed&types=session.tool.called&types=permission.asked"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream"
+        },
+        "body_lines": [
+          "data: {\"id\": \"evt_1\", \"created\": 1797161612001, \"type\": \"session.execution.started\", \"data\": {\"sessionID\": \"ses_test123\"}}",
+          "",
+          "data: {\"id\": \"evt_2\", \"created\": 1797161612002, \"type\": \"session.reasoning.delta\", \"data\": {\"sessionID\": \"ses_test123\", \"assistantMessageID\": \"msg_a1\", \"ordinal\": 0, \"delta\": \"Greeting the user.\"}}",
+          "",
+          "data: {\"id\": \"evt_3\", \"created\": 1797161612003, \"type\": \"session.text.delta\", \"data\": {\"sessionID\": \"ses_test123\", \"assistantMessageID\": \"msg_a1\", \"ordinal\": 0, \"delta\": \"Hello \"}}",
+          "",
+          "data: {\"id\": \"evt_4\", \"created\": 1797161612004, \"type\": \"session.text.delta\", \"data\": {\"sessionID\": \"ses_test123\", \"assistantMessageID\": \"msg_a1\", \"ordinal\": 1, \"delta\": \"there.\"}}",
+          "",
+          "data: {\"id\": \"evt_5\", \"created\": 1797161612005, \"type\": \"session.step.ended\", \"data\": {\"sessionID\": \"ses_test123\", \"assistantMessageID\": \"msg_a1\", \"finish\": \"stop\", \"cost\": 0, \"tokens\": {\"input\": 10, \"output\": 5, \"reasoning\": 3, \"cache\": {\"read\": 2, \"write\": 0}}}}",
+          "",
+          "data: {\"id\": \"evt_6\", \"created\": 1797161612006, \"type\": \"session.execution.succeeded\", \"data\": {\"sessionID\": \"ses_test123\"}}",
+          ""
+        ]
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "http://opencode:4096/api/session/ses_test123/prompt"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "json": {
+          "data": {
+            "id": "msg_test1",
+            "sessionID": "ses_test123",
+            "type": "user",
+            "payload": {
+              "text": "Say hello."
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "http://opencode:4096/api/session/ses_test123"
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": ""
+      }
+    }
+  ]
+}

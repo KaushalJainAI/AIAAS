@@ -2,10 +2,11 @@
 
 Everything still not done, in one list. Each line links to the doc with the
 detail. When an item is finished, delete its line here and update the source
-doc. Last reviewed 2026-12-13.
+doc. Last reviewed 2026-12-14.
 
 ## Built, not yet checked
 
+- **OpenCode free-models provider** (built on `feat/opencode-free-provider` 2026-12-13/14, undeployed, not checked by hand in a browser). Completion-only v1; the sidecar is opt-in (`opencode-free` compose profile) and the provider is off in deployment settings by default. Open: re-record the success fixture after a free-bucket reset; verify the usage convention against a live successful capture. [OPENCODE_FREE_PROVIDER_PLAN](OPENCODE_FREE_PROVIDER_PLAN.md)
 - **Undo** (built 2026-11-25, undeployed). Checked by the filmed flow tests at phone and desktop sizes (2026-12-10, H-201); not checked by hand. Open: an adapter refusal (for example the WhatsApp 24-hour window) shows about 20 seconds late as a failed hold; Google reversals, redo, code-workspace changes and calendar holds are out of scope. [UNDO_PLAN](UNDO_PLAN.md) §10.
 - **Preview pane and browser** (built 2026-11-17, undeployed). Not checked in a real browser. Production has no browser engine, so the browser tools stay hidden there. [PREVIEW_PANE_AND_BROWSER_PLAN](PREVIEW_PANE_AND_BROWSER_PLAN.md)
 - **Team knowledge K0–K7** (built 2026-11-11, undeployed). Not checked in a browser. [ORG_KNOWLEDGE_PLAN](ORG_KNOWLEDGE_PLAN.md)
