@@ -641,9 +641,13 @@ class PasswordResetConfirmView(APIView):
         # A reset is how someone locks out whoever has their account, so it
         # must end every session that exists (S2) -- and the OTP proved the inbox.
         _mark_email_verified(user)
+        from core.auth import login_lock
         from core.auth.revocation import revoke
 
         revoke(user)
+        # The lock slows guessing, and this person has just proved the inbox,
+        # so a completed reset ends any lock on the address (E1).
+        login_lock.clear(user.email)
         return Response({'detail': 'Password has been reset successfully. You can now login.'}, status=status.HTTP_200_OK)
 
 
