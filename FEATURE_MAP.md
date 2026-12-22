@@ -1770,7 +1770,7 @@ flowchart TD
 
 **What it is.** Each user can have one private machine, once a workspace engine is configured (`WORKSPACE_ENGINE`, default `none`, so the tools are not offered). An agent can run short commands there, start long jobs and read their logs, and copy files in and out.
 
-**Screen.** None of its own; results appear in chat and on `/runs`. The `/code` page is a placeholder ([Code.tsx](better-n8n-frontend/src/pages/Code.tsx)): the `/code` command lands there, and the coding workspace it will open is not built.
+**Screen.** None of its own; results appear in chat and on `/runs`. The `/code` page ([CodePage.tsx](better-n8n-frontend/src/features/code/CodePage.tsx)) is where the `/code` command lands: it connects a GitHub repo and lists projects.
 
 | What happens | Function or class | File |
 |---|---|---|

@@ -39,7 +39,7 @@ The bell opens your notifications (`components/notifications/NotificationsPanel.
 | Agents | `/agents`, `/agents/:id` | `pages/Agents.tsx`, `pages/AgentBuilder.tsx` | Your saved agents, and the editor for one |
 | Explore | `/templates` | `pages/Templates.tsx` | Ready-made agents and packs to install |
 | Tools | `/tools` | `pages/Tools.tsx` | Switch tools on and off |
-| Code | `/code` | `pages/Code.tsx` | A placeholder. The `/code` command lands here; the coding workspace it will open is not built yet |
+| Code | `/code` | `features/code/CodePage.tsx` | Connect a GitHub repo and see your projects. The `/code` command lands here; it has no menu entry. Without a workspace engine it says it is not available |
 | Schedules | `/schedules` | `pages/Schedules.tsx` | When agents run automatically |
 | Studio | `/imagine` | `pages/Imagine.tsx` | Image, video and audio generation |
 | Skills | `/skills` | `pages/Skills.tsx` | Reusable instruction snippets |
@@ -81,7 +81,7 @@ go to `/runs`. `/insights` goes to Settings.
 src/
 ├── main.tsx, App.tsx     start the app; every route is in App.tsx
 ├── pages/                one file per screen
-├── features/             feature folders with a front door (index.ts). Today: chat/
+├── features/             feature folders with a front door (index.ts). Today: chat/, code/, landing/
 │   └── chat/             AIChat.tsx, components/, hooks/, lib/
 ├── components/           pieces of screens, grouped by feature
 │   ├── ui/               shared building blocks: Button, Modal, Switch, Select, EmptyState...

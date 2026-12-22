@@ -128,6 +128,14 @@ is also repeated in `index.html` for crawlers, and a test in
 
 ---
 
+### The Code page is a feature folder (2026-12-22)
+
+`/code` is `features/code/`: `CodePage.tsx`, `components/` (the connect form and
+the project list), `lib/` (the address check and error reading) and the
+`index.ts` front door. Its calls are in `api/workspaces.ts`.
+
+---
+
 ## Practices this app already followed
 
 These were already in place before this change. They are listed so the

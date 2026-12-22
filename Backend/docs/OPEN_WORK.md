@@ -21,7 +21,7 @@ doc. Last reviewed 2026-12-14.
 
 ## Not built yet
 - **Buzz learnings.** Hash-chained audit for runs (B1), agent presence / "agents in this room" (B2), unified incident-memory search over solutions + chat + runs + changes (B3), mission room read-model (B4). B0's design rules are docs-only. B1/B3 need the owner's exact schema approval (§10 of the plan) before any code. [BUZZ_LEARNINGS_PLAN](BUZZ_LEARNINGS_PLAN.md)
-- **Code tab.** `/code` opens a placeholder page (`better-n8n-frontend/src/pages/Code.tsx`). The real tab needs a workspace engine, and `Backend/workspaces/engine.py` raises on every call. [CODING_AGENTS_PLAN](CODING_AGENTS_PLAN.md)
+- **Code tab.** `/code` connects a GitHub repo and lists projects (`better-n8n-frontend/src/features/code/`). Planning, building and review are not built ([CODE_FEATURE_PR_PLAN](CODE_FEATURE_PR_PLAN.md)). [CODING_AGENTS_PLAN](CODING_AGENTS_PLAN.md)
 - **Run-view upgrades** (live view, P8). [PLATFORM_CAPABILITIES_PLAN](PLATFORM_CAPABILITIES_PLAN.md)
 - **Evals.** Remove chat from the agent page so evals are owned by the orchestrator; starter-kit coverage for every agent type; the create-dataset wizard. [EVAL_EXPANSION_PLAN](EVAL_EXPANSION_PLAN.md)
 - **Solution memory.** The S5 benchmark suite; a per-org choice of capture model. [SOLUTION_MEMORY_PLAN](SOLUTION_MEMORY_PLAN.md)
