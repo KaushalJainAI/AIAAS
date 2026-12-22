@@ -11,6 +11,13 @@ that would reach the internet is stopped here, at two heights:
   NVIDIA. Any other host raises `httpx.ConnectError` naming it.
 * **Sockets**, for code that does not use httpx: `socket.connect` to a
   non-loopback address raises `ConnectionRefusedError`.
+* **The event loop's `sock_connect`**, for aiohttp and `asyncio.open_connection`.
+  On Windows the default Proactor loop connects with a raw Winsock `ConnectEx`,
+  which never calls `socket.connect`, so the socket patch alone does not see it
+  (proved 2026-12-22 against a local server on the LAN address: aiohttp and
+  `open_connection` connected, plain sockets were refused). Both loop classes
+  get the same check. DNS is refused here too: `socket.getaddrinfo` on a
+  non-local name raises before any resolver query leaves the machine.
 
 A flow that needs some outside service gets a local answer added here, never a
 real call.
@@ -114,8 +121,36 @@ def install(stack: ExitStack) -> None:
         _check(address)
         return real_connect_ex(self, address)
 
+    def _guarded_sock_connect(real):
+        async def sock_connect(self, sock, address):
+            _check(address)
+            return await real(self, sock, address)
+
+        return sock_connect
+
+    real_getaddrinfo = socket.getaddrinfo
+
+    def getaddrinfo(*args, **kwargs):
+        host = args[0] if args else kwargs.get("host")
+        if host and not _is_local_host(str(host)):
+            logger.error("[e2e] Blocked DNS resolution for %s", host)
+            raise socket.gaierror(
+                f"e2e network guard: {host} is not reachable from a flow test")
+        return real_getaddrinfo(*args, **kwargs)
+
     stack.enter_context(mock.patch.object(httpx.HTTPTransport, "handle_request", handle_request))
     stack.enter_context(mock.patch.object(
         httpx.AsyncHTTPTransport, "handle_async_request", handle_async_request))
     stack.enter_context(mock.patch.object(socket.socket, "connect", connect))
     stack.enter_context(mock.patch.object(socket.socket, "connect_ex", connect_ex))
+    # Both loop classes define their own `sock_connect` (neither inherits it
+    # from BaseEventLoop), so patching the base class would change nothing.
+    import asyncio.proactor_events
+    import asyncio.selector_events
+
+    for loop_cls in (asyncio.selector_events.BaseSelectorEventLoop,
+                     asyncio.proactor_events.BaseProactorEventLoop):
+        real_sock_connect = loop_cls.sock_connect
+        stack.enter_context(mock.patch.object(
+            loop_cls, "sock_connect", _guarded_sock_connect(real_sock_connect)))
+    stack.enter_context(mock.patch.object(socket, "getaddrinfo", getaddrinfo))
