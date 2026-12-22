@@ -569,7 +569,7 @@ def _resolve_card(solution: Solution, outcome: str) -> None:
         return
     from chat.models import ChatMessage
 
-    message = (ChatMessage.objects
+    message = (ChatMessage.all_objects
                .filter(id=solution.source_message_id, session__user_id=solution.author_id)
                .first())
     if message is None:
@@ -579,7 +579,7 @@ def _resolve_card(solution: Solution, outcome: str) -> None:
     if not isinstance(card, dict) or card.get('id') != solution.id:
         return
     metadata['solution_draft'] = {**card, 'resolved': outcome}
-    ChatMessage.objects.filter(id=message.id).update(metadata=metadata)
+    ChatMessage.all_objects.filter(id=message.id).update(metadata=metadata)
 
 
 async def aindex(solution_id: int) -> None:

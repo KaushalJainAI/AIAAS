@@ -152,7 +152,7 @@ def _chat_spend(user, *, days: int) -> dict[str, Any]:
     """
     from chat.models import ChatMessage
 
-    rows = ChatMessage.objects.filter(
+    rows = ChatMessage.all_objects.filter(
         session__user=user, role='assistant', created_at__gte=_since(days),
     )
     agg = rows.aggregate(
@@ -1059,7 +1059,7 @@ def insights_overview(user, *, days: int = 30, compare: bool = False) -> dict[st
         prev_ok = prev_runs.filter(status='completed').count()
         from chat.models import ChatMessage as _ChatMessage
 
-        prev_chat = _ChatMessage.objects.filter(
+        prev_chat = _ChatMessage.all_objects.filter(
             session__user=user, role='assistant',
             created_at__gte=prev_since, created_at__lt=prev_until).count()
         prev_cost = prev_runs.aggregate(total=Sum('cost_usd'))['total']
@@ -1252,7 +1252,7 @@ def _usage_gather(user, since, by: str) -> dict[str, dict[str, Any]]:
 
     acc: dict[str, dict[str, Any]] = {}
 
-    chat = ChatMessage.objects.filter(
+    chat = ChatMessage.all_objects.filter(
         session__user=user, role='assistant', created_at__gte=since)
     chat = (chat.annotate(key=TruncDate('created_at')) if by == 'day'
             else chat.annotate(key=F('model_id')))
