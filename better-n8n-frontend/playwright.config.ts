@@ -6,11 +6,12 @@ const FLOWS = process.env.E2E_FLOWS === '1';
 
 /**
  * Filmed flows (Backend/docs/FLOW_TESTS_PLAN.md Phase 3): two projects, phone
- * 390x844 and desktop 1280x800, `video: 'on'` for the flows only, slowMo
+ * 390x844 and desktop 1280x800, `video: 'on'`, slowMo
  * ~250ms when E2E_FILM=1 so a person can follow the recording, and no
  * retries — a flaky flow is fixed or marked test.fail(), never retried
- * silently. The older specs keep their single `chromium` project with
- * retain-on-failure video and never run the flows directory.
+ * silently. The page specs run in the `chromium` project, which also records
+ * every test (passing or failing) and uses the same E2E_FILM slowMo, and never
+ * run the flows directory. Every run is filmed: the videos are the record.
  *
  * Flows need the scripted-model backend (`manage.py e2e_serve`, port 8765)
  * behind the vite proxy (`E2E_API_TARGET=http://localhost:8765 npm run dev`);
@@ -60,7 +61,11 @@ export default defineConfig({
     {
       name: 'chromium',
       testIgnore: '**/flows/**',
-      use: { ...devices['Desktop Chrome'] },
+      use: {
+        ...devices['Desktop Chrome'],
+        video: 'on',
+        ...(FILM ? { launchOptions: { slowMo: 250 } } : {}),
+      },
     },
     {
       name: 'phone',
