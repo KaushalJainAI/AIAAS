@@ -8137,6 +8137,22 @@ paths:
       responses:
         '200':
           description: No response body
+  /api/workspaces/capabilities/:
+    get:
+      operationId: api_workspaces_capabilities_retrieve
+      description: Whether this platform has a workspace engine, and which one.
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceCapabilities'
+          description: ''
   /api/workspaces/hooks/{secret}/:
     post:
       operationId: api_workspaces_hooks_create
@@ -8155,6 +8171,75 @@ paths:
       responses:
         '200':
           description: No response body
+  /api/workspaces/projects/:
+    get:
+      operationId: api_workspaces_projects_retrieve
+      description: List the caller's workspace projects, or clone a GitHub repo as
+        a new one.
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeProjectList'
+          description: ''
+    post:
+      operationId: api_workspaces_projects_create
+      description: List the caller's workspace projects, or clone a GitHub repo as
+        a new one.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodeProjectCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CodeProjectCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CodeProjectCreateRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeProject'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
 components:
   schemas:
     APIKey:
@@ -9355,6 +9440,53 @@ components:
           type: boolean
       required:
       - title
+    CodeProject:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        repo_url:
+          type: string
+          readOnly: true
+        default_branch:
+          type: string
+          readOnly: true
+        workspace_path:
+          type: string
+          readOnly: true
+          description: Project root on the workspace disk, e.g. /home/user/projects/api
+      required:
+      - default_branch
+      - id
+      - name
+      - repo_url
+      - workspace_path
+    CodeProjectCreateRequest:
+      type: object
+      properties:
+        repo_url:
+          type: string
+        name:
+          type: string
+          nullable: true
+      required:
+      - repo_url
+    CodeProjectList:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodeProject'
+        truncated:
+          type: boolean
+      required:
+      - results
+      - truncated
     ConfigureRequest:
       type: object
       description: One turn of the builder chat.
@@ -13222,3 +13354,22 @@ components:
         * `pass` - pass
         * `fail` - fail
         * `unsure` - unsure
+    WorkspaceCapabilities:
+      type: object
+      properties:
+        available:
+          type: boolean
+        engine:
+          type: string
+      required:
+      - available
+      - engine
+    WorkspaceError:
+      type: object
+      properties:
+        error:
+          type: string
+        detail:
+          type: string
+      required:
+      - error

@@ -5506,6 +5506,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/capabilities/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Whether this platform has a workspace engine, and which one. */
+        get: operations["api_workspaces_capabilities_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/hooks/{secret}/": {
         parameters: {
             query?: never;
@@ -5516,6 +5533,24 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["api_workspaces_hooks_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/projects/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List the caller's workspace projects, or clone a GitHub repo as a new one. */
+        get: operations["api_workspaces_projects_retrieve"];
+        put?: never;
+        /** @description List the caller's workspace projects, or clone a GitHub repo as a new one. */
+        post: operations["api_workspaces_projects_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6029,6 +6064,22 @@ export interface components {
             memory_enabled?: boolean;
             autonomy?: string;
             share_solutions?: boolean;
+        };
+        CodeProject: {
+            readonly id: number;
+            readonly name: string;
+            readonly repo_url: string;
+            readonly default_branch: string;
+            /** @description Project root on the workspace disk, e.g. /home/user/projects/api */
+            readonly workspace_path: string;
+        };
+        CodeProjectCreateRequest: {
+            repo_url: string;
+            name?: string | null;
+        };
+        CodeProjectList: {
+            results: components["schemas"]["CodeProject"][];
+            truncated: boolean;
         };
         /** @description One turn of the builder chat. */
         ConfigureRequest: {
@@ -7988,6 +8039,14 @@ export interface components {
          * @enum {string}
          */
         VerdictEnum: "pass" | "fail" | "unsure";
+        WorkspaceCapabilities: {
+            available: boolean;
+            engine: string;
+        };
+        WorkspaceError: {
+            error: string;
+            detail?: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -15942,6 +16001,25 @@ export interface operations {
             };
         };
     };
+    api_workspaces_capabilities_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceCapabilities"];
+                };
+            };
+        };
+    };
     api_workspaces_hooks_create: {
         parameters: {
             query?: never;
@@ -15959,6 +16037,82 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    api_workspaces_projects_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeProjectList"];
+                };
+            };
+        };
+    };
+    api_workspaces_projects_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeProjectCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CodeProjectCreateRequest"];
+                "multipart/form-data": components["schemas"]["CodeProjectCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeProject"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
             };
         };
     };
