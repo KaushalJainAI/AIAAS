@@ -1169,6 +1169,43 @@ paths:
       responses:
         '200':
           description: No response body
+  /api/chat/sessions/{session_id}/path/:
+    post:
+      operationId: api_chat_sessions_path_create
+      description: Switch the active conversation version (POST) or permanently delete
+        an inactive one (DELETE).
+      parameters:
+      - in: path
+        name: session_id
+        schema:
+          type: string
+        required: true
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: api_chat_sessions_path_destroy
+      description: Switch the active conversation version (POST) or permanently delete
+        an inactive one (DELETE).
+      parameters:
+      - in: path
+        name: session_id
+        schema:
+          type: string
+        required: true
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '204':
+          description: No response body
   /api/chat/sessions/{session_id}/upload/:
     post:
       operationId: api_chat_sessions_upload_create
@@ -9744,6 +9781,9 @@ components:
         feedback:
           type: string
           readOnly: true
+        versions:
+          type: string
+          readOnly: true
       required:
       - attachments
       - cached_read_tokens
@@ -9761,6 +9801,7 @@ components:
       - output_tokens
       - paid_by
       - role
+      - versions
     ChatSession:
       type: object
       properties:

@@ -44,6 +44,7 @@ import { prettyModel } from '@/lib/modelNames';
 import { cn } from '@/lib/utils';
 import FileCards from '@/components/files/FileCards';
 import FeedbackControl from '@/components/runs/FeedbackControl';
+import VersionSwitcher from './VersionSwitcher';
 import ChartArtifact from '@/components/content/ChartArtifact';
 import BrowserChip from '@/components/pane/BrowserChip';
 import NeedsUserCard from '@/components/pane/NeedsUserCard';
@@ -216,6 +217,10 @@ interface ChatMessageItemProps {
   /** Keep this question, delete the answers after it. */
   onRewind: (messageId: number) => void;
   onEdit: (messageId: number, content: string) => void;
+  /** Switch to another saved version rooted at this fork. */
+  onSwitchVersion?: (targetMessageId: number) => void;
+  /** Disable version switching while streaming or switching. */
+  versionsDisabled?: boolean;
   onCommandConfirm: (
     name: string, baseArgs: Record<string, unknown>, confirm: Record<string, unknown>,
   ) => void;
@@ -388,6 +393,8 @@ export default function ChatMessageItem({
   onRewrite,
   onRewind,
   onEdit,
+  onSwitchVersion,
+  versionsDisabled = false,
   onCommandConfirm,
   onReviewSolution,
   onDraftAction,
@@ -916,6 +923,14 @@ export default function ChatMessageItem({
   // of the agent's work.
   const actions = message.role !== 'system' && (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mt-1 -ml-1.5">
+      {isUser && typeof message.id === 'number' && Array.isArray((message as { versions?: number[] | null }).versions) && onSwitchVersion && (
+        <VersionSwitcher
+          messageId={message.id}
+          versions={(message as { versions: number[] }).versions}
+          disabled={versionsDisabled || deleting}
+          onSwitch={onSwitchVersion}
+        />
+      )}
       {/* Always visible on touch (no hover there); larger
           hit targets on phones. */}
       <div className="flex items-center gap-1 sm:gap-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity duration-300">

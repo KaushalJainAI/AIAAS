@@ -18,6 +18,7 @@ class ChatMessageSerializer(serializers.ModelSerializer):
         max_digits=12, decimal_places=6, read_only=True, coerce_to_string=True,
     )
     feedback = serializers.SerializerMethodField(read_only=True)
+    versions = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = ChatMessage
@@ -29,9 +30,15 @@ class ChatMessageSerializer(serializers.ModelSerializer):
             # `unpriced` on the client and renders as nothing at all.
             'model_id', 'input_tokens', 'output_tokens', 'cached_read_tokens',
             'cached_write_tokens', 'cost_usd', 'cost_source', 'paid_by',
-            'feedback',
+            'feedback', 'versions',
         ]
         read_only_fields = fields
+
+    def get_versions(self, obj):
+        batch = self.context.get('versions_by_message')
+        if not batch:
+            return None
+        return batch.get(obj.pk)
 
     def get_feedback(self, obj):
         request = self.context.get('request')
@@ -115,6 +122,23 @@ class ChatSessionSerializer(serializers.ModelSerializer):
                 }
             except Exception:  # noqa: BLE001 — feedback must not fail the transcript
                 self.context['feedback_by_message'] = {}
+        # Zero extra queries when a chat has never branched (plan Phase 5).
+        if 'messages' in self.fields and getattr(instance, 'path_version', 0) > 0:
+            try:
+                from chat.turn import versions as version_engine
+
+                rows = version_engine.tree(instance)
+                mapping = {}
+                for r in rows:
+                    if r.active and r.role == 'user' and not r.pinned:
+                        sibs = version_engine.versions_of(rows, r.id)
+                        if len(sibs) > 1:
+                            mapping[r.id] = sibs
+                self.context['versions_by_message'] = mapping
+            except Exception:  # noqa: BLE001 — switcher must not fail the transcript
+                self.context['versions_by_message'] = {}
+        else:
+            self.context['versions_by_message'] = {}
         return super().to_representation(instance)
 
     def validate_llm_effort(self, value):

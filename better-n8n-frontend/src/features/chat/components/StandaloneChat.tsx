@@ -14,6 +14,7 @@ import { usePersistedState } from '@/hooks/usePersistedState';
 import { clearChatDraft, useChatDraft } from '@/hooks/useChatDraft';
 import ThinkingTimer from './ThinkingTimer';
 import LiveTurnCost from './LiveTurnCost';
+import { useChatVersions } from '../hooks/useChatVersions';
 import {
   Loader2,
   X,
@@ -544,6 +545,21 @@ export default function StandaloneChat() {
     adoptSessionEffort(session.llm_effort ?? '');
   };
 
+  const pendingEditBranchRef = useRef<{ message_id: number; kind: 'edit'; path_version: number } | null>(null);
+
+  const { switching: versionSwitching, switchVersion } = useChatVersions({
+    sessionId: conversationId ?? undefined,
+    pathVersion: currentSession?.path_version ?? 0,
+    onPathUpdated: (pv, nextMessages) => {
+      setRestoredIds(new Set(nextMessages.map(m => m.id)));
+      setMessages(nextMessages as unknown as ChatMessage[]);
+      setCurrentSession(prev => (prev ? { ...prev, path_version: pv, messages: nextMessages } : prev));
+    },
+    onReloadSession: async () => {
+      if (conversationId) await loadConversation(conversationId);
+    },
+  });
+
   /**
    * Opens a conversation, cache first.
    *
@@ -955,12 +971,13 @@ export default function StandaloneChat() {
       }
 
       const userMsg = messages[precedingUserMsgIndex];
-
-      await chatService.deleteMessage(conversationId, userMsg.id as number, true);
-      
+      const pv = currentSession?.path_version ?? 0;
       setMessages(keepRecords(messages, precedingUserMsgIndex));
-      
-      handleSend(userMsg.content);
+      await handleSend(userMsg.content, {
+        message_id: userMsg.id as number,
+        kind: 'retry',
+        path_version: pv,
+      });
       toast.success('Regenerating response...');
     } catch (err) {
       console.error('Failed to rewrite message', err);
@@ -1002,25 +1019,17 @@ export default function StandaloneChat() {
 
   const handleEditMessage = async (messageId: number, content: string) => {
     if (!conversationId) return;
-    try {
-      setDeletingMsgId(messageId);
-      await chatService.deleteMessage(conversationId, messageId, true);
-      
-      const targetIndex = messages.findIndex(m => m.id === messageId);
-      if (targetIndex !== -1) {
-        setMessages(keepRecords(messages, targetIndex));
-      }
-      setInput(content);
-      setTimeout(() => {
-        textareaRef.current?.focus();
-      }, 50);
-      toast.success('Message ready to edit');
-    } catch (err) {
-      console.error('Failed to prepare message for editing', err);
-      toast.error('Failed to prepare message for editing');
-    } finally {
-      setDeletingMsgId(null);
-    }
+    // Plan Phase 3/P5: nothing changes on the server until the user hits Send.
+    pendingEditBranchRef.current = {
+      message_id: messageId,
+      kind: 'edit',
+      path_version: currentSession?.path_version ?? 0,
+    };
+    setInput(content);
+    setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 50);
+    toast.info('Edit your message and send to create a new version.');
   };
 
   // Determine if this session has a default intent (but don't lock it)
@@ -1374,6 +1383,15 @@ export default function StandaloneChat() {
         setIsLoading(false);
         clearReference();
 
+        // Sync path_version from the server after every completed turn (plan D9).
+        if (typeof event.path_version === 'number') {
+          const pv = event.path_version as number;
+          setCurrentSession(prev => (prev ? { ...prev, path_version: pv } : prev));
+          if (conversationId && pv > 0 && !replayed) {
+            void loadConversation(conversationId);
+          }
+        }
+
         // Sync intent to session state if it was locked this turn
         if (intentToSend && currentSession && !['chat', 'search', 'normal'].includes(intentToSend) && currentSession.intent !== intentToSend) {
           setCurrentSession({ ...currentSession, intent: intentToSend });
@@ -1719,7 +1737,10 @@ export default function StandaloneChat() {
     void handleSend(text).then(() => setInput(draft));
   };
 
-  const handleSend = async (overrideInput?: string) => {
+  const handleSend = async (
+    overrideInput?: string,
+    branch?: { message_id: number; kind: 'edit' | 'retry'; path_version: number },
+  ) => {
     const textToSend = overrideInput ?? input;
     if (!textToSend.trim()) return;
     if (isLoading) {
@@ -1864,6 +1885,8 @@ export default function StandaloneChat() {
         // Started, not awaited: the run owns the stream from here. Frames reach
         // this component through the subscription effect, which is also what
         // re-attaches after a page switch.
+        const effectiveBranch = branch ?? pendingEditBranchRef.current ?? undefined;
+        pendingEditBranchRef.current = null;
         startChatRun(
           sessionId,
           (onEvent, signal) =>
@@ -1879,7 +1902,12 @@ export default function StandaloneChat() {
               undefined,
               undefined,
               effortToSend,
-              commandPayload ? { command: commandPayload } : undefined
+              (commandPayload || effectiveBranch)
+                ? {
+                    ...(commandPayload ? { command: commandPayload } : {}),
+                    ...(effectiveBranch ? { branch: effectiveBranch } : {}),
+                  }
+                : undefined
             ),
           meta,
         );
@@ -2439,6 +2467,8 @@ export default function StandaloneChat() {
                     onRewrite={handleRewriteMessage}
                     onRewind={handleRewindAfterMessage}
                     onEdit={handleEditMessage}
+                    onSwitchVersion={(toId) => { void switchVersion(toId); }}
+                    versionsDisabled={isLoading || versionSwitching}
                     onCommandConfirm={(name: string, args: Record<string, unknown>, confirm: Record<string, unknown>) => {
                       void runCommandConfirm(name, args, confirm);
                     }}

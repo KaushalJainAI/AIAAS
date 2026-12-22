@@ -785,6 +785,61 @@ def delete_message(request, session_id: str, message_id: int):
                     status=status.HTTP_204_NO_CONTENT)
 
 
+@sync_api_view(["POST", "DELETE"])
+@permission_classes([IsAuthenticated])
+def session_path(request, session_id: str):
+    """Switch the active conversation version (POST) or permanently delete an inactive one (DELETE)."""
+    from chat.turn import versions as version_engine
+
+    try:
+        session = ChatSession.objects.filter(id=UUID(session_id), user=request.user).first()
+    except (ValueError, TypeError):
+        return Response({"error": "Invalid session id."}, status=400)
+    if session is None:
+        return Response({"error": "Chat session not found."}, status=404)
+
+    if request.method == "DELETE":
+        raw_id = request.query_params.get("message_id") or request.data.get("message_id")
+        try:
+            msg_id = int(raw_id)
+        except (TypeError, ValueError):
+            return Response({"error": "message_id must be an integer."}, status=400)
+        try:
+            deleted = version_engine.delete_version(session, msg_id)
+        except ChatMessage.DoesNotExist:
+            return Response({"error": "Version not found."}, status=404)
+        except version_engine.VersionActive:
+            return Response({"error": "Cannot delete the version you are viewing."}, status=409)
+        return Response({"deleted": deleted}, status=status.HTTP_200_OK)
+
+    to_id = request.data.get("to")
+    if not isinstance(to_id, int) or isinstance(to_id, bool):
+        return Response({"error": "to must be a message id integer."}, status=400)
+    raw_pv = request.data.get("path_version")
+    pv = None
+    if raw_pv is not None:
+        if not isinstance(raw_pv, int) or isinstance(raw_pv, bool):
+            return Response({"error": "path_version must be an integer."}, status=400)
+        pv = raw_pv
+    try:
+        new_pv = version_engine.switch(session, to_id, path_version=pv, check_live=True)
+    except ChatMessage.DoesNotExist:
+        return Response({"error": "Message not found."}, status=404)
+    except version_engine.PathChanged:
+        return Response(
+            {"error": "The conversation changed in another tab.", "code": "path_changed"},
+            status=status.HTTP_409_CONFLICT,
+        )
+    except version_engine.TurnInProgress:
+        return Response(
+            {"error": "The chat is answering.", "code": "turn_in_progress"},
+            status=status.HTTP_409_CONFLICT,
+        )
+    session.refresh_from_db()
+    serializer = ChatSessionSerializer(session, context={"request": request})
+    return Response({"path_version": new_pv, "messages": serializer.data["messages"]})
+
+
 # ── Ticking a plan step by hand ──────────────────────────────────────────────
 
 @sync_api_view(["POST"])

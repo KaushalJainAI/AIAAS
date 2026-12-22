@@ -43,6 +43,8 @@ export interface ChatSession {
    */
   org?: number | null;
   org_name?: string | null;
+  /** Bumps on every path change (send, cut, branch, switch). */
+  path_version?: number;
   /** Whether solutions from this chat are shared with `org`. The per-chat switch. */
   share_solutions?: boolean;
   /**
@@ -403,6 +405,8 @@ export interface ChatMessage {
   cost_usd?: string;
   cost_source?: CostSource | '';
   paid_by?: Payer;
+  /** Sibling version message ids (oldest first) when this prompt has >1 version. */
+  versions?: number[] | null;
 }
 
 /** What `POST /chat/sessions/{id}/upload/` answers. */
@@ -540,6 +544,22 @@ export const chatService = {
     await apiClient.delete(url);
   },
 
+  async switchPath(
+    sessionId: string,
+    toMessageId: number,
+    pathVersion?: number,
+  ): Promise<{ path_version: number; messages: ChatMessage[] }> {
+    const body: Record<string, unknown> = { to: toMessageId };
+    if (pathVersion !== undefined) body.path_version = pathVersion;
+    const { data } = await apiClient.post<{ path_version: number; messages: ChatMessage[] }>(
+      `/chat/sessions/${sessionId}/path/`, body);
+    return data;
+  },
+
+  async deleteVersion(sessionId: string, messageId: number): Promise<void> {
+    await apiClient.delete(`/chat/sessions/${sessionId}/path/?message_id=${messageId}`);
+  },
+
   /**
    * Stream a message via SSE. Calls onEvent for each parsed event.
    * Event types: the `Event` enum in `Backend/chat/events.py` — status,
@@ -605,9 +625,12 @@ export const chatService = {
       /** Answer an `ask_user` question card: its call id and the value. */
       answerToolCall?: string;
       answer?: string | number | string[];
+      /** Fork from an existing user message instead of deleting it (Phase 3). */
+      branch?: { message_id: number; kind: 'edit' | 'retry'; path_version: number };
     },
   ): Promise<void> {
     const body: Record<string, unknown> = { content };
+    if (extras?.branch) body.branch = extras.branch;
     if (intent && intent !== 'normal') body.intent = intent;
     if (reference) body.reference = reference;
     if (llmProvider) body.llm_provider = llmProvider;
