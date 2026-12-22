@@ -329,3 +329,8 @@ class WorkspaceCloneThrottle(TestClientExemptMixin, UserRateThrottle):
         if request.method != 'POST':
             return True
         return super().allow_request(request, view)
+
+
+class CodeRunThrottle(WorkspaceCloneThrottle):
+    """Per-user bucket for the code feature routes that start a paid run, POST only."""
+    scope = 'code_run'

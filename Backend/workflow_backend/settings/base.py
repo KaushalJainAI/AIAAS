@@ -556,6 +556,8 @@ REST_FRAMEWORK = {
         # Cloning a GitHub repo into the workspace (POST only): each clone can
         # restart the workspace and run for minutes.
         'workspace_clone': '10/hour',
+        # Code features: create, approve, replan and retry each start a paid run.
+        'code_run': '30/hour',
         'password_reset': '10/hour',
         'password_change': '10/hour',
         # Resending the verification email (U5): each send is an email.
@@ -603,6 +605,9 @@ SPECTACULAR_SETTINGS = {
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
     'COMPONENT_SPLIT_REQUEST': True,
+    'ENUM_NAME_OVERRIDES': {
+        'CodeFeatureStatusEnum': 'workspaces.models.CodeFeature.STATUS_CHOICES',
+    },
     'SECURITY': [
         {'jwtAuth': []},
         {'apiKeyAuth': []},

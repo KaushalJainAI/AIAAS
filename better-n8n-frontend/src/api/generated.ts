@@ -5524,6 +5524,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/features/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List the caller's features, or ask for a new one (starts a planning run). */
+        get: operations["api_workspaces_features_retrieve"];
+        put?: never;
+        /** @description List the caller's features, or ask for a new one (starts a planning run). */
+        post: operations["api_workspaces_features_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/features/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description One feature; reading it also settles a finished run. */
+        get: operations["api_workspaces_features_retrieve_2"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/features/{id}/approve-plan/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Approve the plan and start the build. */
+        post: operations["workspaces_features_approve_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/features/{id}/cancel/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Stop the feature, keeping its branch and files. */
+        post: operations["workspaces_features_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/features/{id}/diff/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What the branch changes against its base. */
+        get: operations["api_workspaces_features_diff_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/features/{id}/open-pr/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Commit, push and open the pull request. */
+        post: operations["workspaces_features_open_pull_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/features/{id}/replan/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Ask for a new plan. */
+        post: operations["workspaces_features_replan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/features/{id}/retry/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Repeat the step that failed. */
+        post: operations["workspaces_features_retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/hooks/{secret}/": {
         parameters: {
             query?: never;
@@ -5895,6 +6032,9 @@ export interface components {
             /** @description Uppercase methods this connection may use. Empty: GET, HEAD. */
             allowed_methods?: unknown;
         };
+        ApprovePlanRequest: {
+            commands?: components["schemas"]["CodeCommandsRequest"];
+        };
         /**
          * @description * `api_key` - API Key
          *     * `oauth2` - OAuth 2.0
@@ -5915,6 +6055,16 @@ export interface components {
         AutonomyEnum: "ask" | "auto" | "full" | "plan" | "review";
         /** @enum {unknown} */
         BlankEnum: "";
+        BuildResult: {
+            summary: string;
+            tests: components["schemas"]["BuildTests"] | null;
+            followups: string[];
+        };
+        BuildTests: {
+            command: string;
+            passed: boolean | null;
+            output_tail: string;
+        };
         CaseFromRunRequest: {
             execution_id: string;
             suite_id?: number | null;
@@ -6067,6 +6217,120 @@ export interface components {
             memory_enabled?: boolean;
             autonomy?: string;
             share_solutions?: boolean;
+        };
+        /** @description Each one line; `""` means none. */
+        CodeCommands: {
+            install?: string;
+            test?: string;
+            lint?: string;
+            build?: string;
+        };
+        /** @description Each one line; `""` means none. */
+        CodeCommandsRequest: {
+            install?: string;
+            test?: string;
+            lint?: string;
+            build?: string;
+        };
+        CodeDiffFile: {
+            path: string;
+            old_path: string | null;
+            status: components["schemas"]["CodeDiffFileStatusEnum"];
+            additions: number;
+            deletions: number;
+            patch: string | null;
+        };
+        /**
+         * @description * `added` - added
+         *     * `modified` - modified
+         *     * `deleted` - deleted
+         *     * `renamed` - renamed
+         * @enum {string}
+         */
+        CodeDiffFileStatusEnum: "added" | "modified" | "deleted" | "renamed";
+        CodeFeatureCreateRequest: {
+            project: number;
+            intent: string;
+            title?: string;
+        };
+        CodeFeatureDetail: {
+            id: number;
+            project: number;
+            project_name: string;
+            title: string;
+            status: components["schemas"]["CodeFeatureStatusEnum"];
+            needs_you: boolean;
+            ready_for_pr: boolean;
+            pr_number: number | null;
+            pr_url: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            intent: string;
+            error: string;
+            base_branch: string;
+            branch: string;
+            /** Format: date-time */
+            plan_approved_at: string | null;
+            plan: components["schemas"]["CodePlan"] | null;
+            plan_run: components["schemas"]["FeatureRun"] | null;
+            build_run: components["schemas"]["FeatureRun"] | null;
+            suggested_commands: components["schemas"]["CodeCommands"] | null;
+            commands: components["schemas"]["CodeCommands"];
+            build_result: components["schemas"]["BuildResult"] | null;
+            can: components["schemas"]["FeatureCan"];
+        };
+        CodeFeatureDiff: {
+            files: components["schemas"]["CodeDiffFile"][];
+            additions: number;
+            deletions: number;
+            truncated: boolean;
+        };
+        CodeFeatureList: {
+            results: components["schemas"]["CodeFeatureSummary"][];
+            truncated: boolean;
+        };
+        /**
+         * @description * `planning` - Planning
+         *     * `awaiting_approval` - Awaiting approval
+         *     * `implementing` - Implementing
+         *     * `pr_open` - PR open
+         *     * `reviewing` - Reviewing
+         *     * `fixing` - Fixing
+         *     * `merged` - Merged
+         *     * `failed` - Failed
+         *     * `cancelled` - Cancelled
+         * @enum {string}
+         */
+        CodeFeatureStatusEnum: "planning" | "awaiting_approval" | "implementing" | "pr_open" | "reviewing" | "fixing" | "merged" | "failed" | "cancelled";
+        CodeFeatureSummary: {
+            id: number;
+            project: number;
+            project_name: string;
+            title: string;
+            status: components["schemas"]["CodeFeatureStatusEnum"];
+            needs_you: boolean;
+            ready_for_pr: boolean;
+            pr_number: number | null;
+            pr_url: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CodePlan: {
+            goal: string;
+            tasks: components["schemas"]["CodePlanTask"][];
+            risks: string[];
+        };
+        CodePlanTask: {
+            id: string;
+            title: string;
+            instructions: string;
+            acceptance: string;
+            claims: string[];
+            depends_on: string[];
         };
         CodeProject: {
             readonly id: number;
@@ -6414,6 +6678,28 @@ export interface components {
             /** @description Model used to extract rows. Blank resolves to the default vision model. */
             llm_model?: string;
         };
+        FeatureCan: {
+            approve_plan: boolean;
+            replan: boolean;
+            open_pr: boolean;
+            cancel: boolean;
+            retry: boolean;
+        };
+        FeatureRun: {
+            execution_id: string;
+            status: components["schemas"]["FeatureRunStatusEnum"];
+        };
+        /**
+         * @description * `pending` - pending
+         *     * `running` - running
+         *     * `paused` - paused
+         *     * `completed` - completed
+         *     * `failed` - failed
+         *     * `cancelled` - cancelled
+         *     * `timeout` - timeout
+         * @enum {string}
+         */
+        FeatureRunStatusEnum: "pending" | "running" | "paused" | "completed" | "failed" | "cancelled" | "timeout";
         /**
          * @description * `full` - full
          *     * `none` - none
@@ -7535,6 +7821,9 @@ export interface components {
          * @enum {string}
          */
         RepeatEnum: "none" | "hourly" | "daily" | "weekly";
+        ReplanRequest: {
+            note: string;
+        };
         /** @description Body of `POST /api/eval/results/{id}/review/`. */
         ReviewInputRequest: {
             verdict: components["schemas"]["VerdictEnum"];
@@ -16019,6 +16308,571 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceCapabilities"];
+                };
+            };
+        };
+    };
+    api_workspaces_features_retrieve: {
+        parameters: {
+            query?: {
+                project?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeFeatureList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+        };
+    };
+    api_workspaces_features_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeFeatureCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CodeFeatureCreateRequest"];
+                "multipart/form-data": components["schemas"]["CodeFeatureCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeFeatureDetail"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+        };
+    };
+    api_workspaces_features_retrieve_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeFeatureDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+        };
+    };
+    workspaces_features_approve_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ApprovePlanRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ApprovePlanRequest"];
+                "multipart/form-data": components["schemas"]["ApprovePlanRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeFeatureDetail"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+        };
+    };
+    workspaces_features_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeFeatureDetail"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+        };
+    };
+    api_workspaces_features_diff_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeFeatureDiff"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+        };
+    };
+    workspaces_features_open_pull_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeFeatureDetail"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+        };
+    };
+    workspaces_features_replan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplanRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ReplanRequest"];
+                "multipart/form-data": components["schemas"]["ReplanRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeFeatureDetail"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+        };
+    };
+    workspaces_features_retry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeFeatureDetail"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceError"];
                 };
             };
         };

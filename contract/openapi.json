@@ -8154,6 +8154,503 @@ paths:
               schema:
                 $ref: '#/components/schemas/WorkspaceCapabilities'
           description: ''
+  /api/workspaces/features/:
+    get:
+      operationId: api_workspaces_features_retrieve
+      description: List the caller's features, or ask for a new one (starts a planning
+        run).
+      parameters:
+      - in: query
+        name: project
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeFeatureList'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+    post:
+      operationId: api_workspaces_features_create
+      description: List the caller's features, or ask for a new one (starts a planning
+        run).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodeFeatureCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CodeFeatureCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CodeFeatureCreateRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeFeatureDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '402':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+  /api/workspaces/features/{id}/:
+    get:
+      operationId: api_workspaces_features_retrieve_2
+      description: One feature; reading it also settles a finished run.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeFeatureDetail'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+  /api/workspaces/features/{id}/approve-plan/:
+    post:
+      operationId: workspaces_features_approve_plan
+      description: Approve the plan and start the build.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovePlanRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ApprovePlanRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ApprovePlanRequest'
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeFeatureDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '402':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+  /api/workspaces/features/{id}/cancel/:
+    post:
+      operationId: workspaces_features_cancel
+      description: Stop the feature, keeping its branch and files.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeFeatureDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '402':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+  /api/workspaces/features/{id}/diff/:
+    get:
+      operationId: api_workspaces_features_diff_retrieve
+      description: What the branch changes against its base.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeFeatureDiff'
+          description: ''
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '402':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+  /api/workspaces/features/{id}/open-pr/:
+    post:
+      operationId: workspaces_features_open_pull_request
+      description: Commit, push and open the pull request.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeFeatureDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '402':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+  /api/workspaces/features/{id}/replan/:
+    post:
+      operationId: workspaces_features_replan
+      description: Ask for a new plan.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReplanRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReplanRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReplanRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeFeatureDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '402':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+  /api/workspaces/features/{id}/retry/:
+    post:
+      operationId: workspaces_features_retry
+      description: Repeat the step that failed.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - api
+      security:
+      - jwtAuth: []
+      - apiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeFeatureDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '402':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
+          description: ''
   /api/workspaces/hooks/{secret}/:
     post:
       operationId: api_workspaces_hooks_create
@@ -9016,6 +9513,11 @@ components:
       required:
       - base_url
       - name
+    ApprovePlanRequest:
+      type: object
+      properties:
+        commands:
+          $ref: '#/components/schemas/CodeCommandsRequest'
     AuthMethodEnum:
       enum:
       - api_key
@@ -9047,6 +9549,37 @@ components:
     BlankEnum:
       enum:
       - ''
+    BuildResult:
+      type: object
+      properties:
+        summary:
+          type: string
+        tests:
+          allOf:
+          - $ref: '#/components/schemas/BuildTests'
+          nullable: true
+        followups:
+          type: array
+          items:
+            type: string
+      required:
+      - followups
+      - summary
+      - tests
+    BuildTests:
+      type: object
+      properties:
+        command:
+          type: string
+        passed:
+          type: boolean
+          nullable: true
+        output_tail:
+          type: string
+      required:
+      - command
+      - output_tail
+      - passed
     CaseFromRunRequest:
       type: object
       properties:
@@ -9448,6 +9981,304 @@ components:
         share_solutions:
           type: boolean
       required:
+      - title
+    CodeCommands:
+      type: object
+      description: Each one line; `""` means none.
+      properties:
+        install:
+          type: string
+        test:
+          type: string
+        lint:
+          type: string
+        build:
+          type: string
+    CodeCommandsRequest:
+      type: object
+      description: Each one line; `""` means none.
+      properties:
+        install:
+          type: string
+        test:
+          type: string
+        lint:
+          type: string
+        build:
+          type: string
+    CodeDiffFile:
+      type: object
+      properties:
+        path:
+          type: string
+        old_path:
+          type: string
+          nullable: true
+        status:
+          $ref: '#/components/schemas/CodeDiffFileStatusEnum'
+        additions:
+          type: integer
+        deletions:
+          type: integer
+        patch:
+          type: string
+          nullable: true
+      required:
+      - additions
+      - deletions
+      - old_path
+      - patch
+      - path
+      - status
+    CodeDiffFileStatusEnum:
+      enum:
+      - added
+      - modified
+      - deleted
+      - renamed
+      type: string
+      description: |-
+        * `added` - added
+        * `modified` - modified
+        * `deleted` - deleted
+        * `renamed` - renamed
+    CodeFeatureCreateRequest:
+      type: object
+      properties:
+        project:
+          type: integer
+        intent:
+          type: string
+          minLength: 1
+          maxLength: 10000
+        title:
+          type: string
+          maxLength: 200
+      required:
+      - intent
+      - project
+    CodeFeatureDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+        project:
+          type: integer
+        project_name:
+          type: string
+        title:
+          type: string
+        status:
+          $ref: '#/components/schemas/CodeFeatureStatusEnum'
+        needs_you:
+          type: boolean
+        ready_for_pr:
+          type: boolean
+        pr_number:
+          type: integer
+          nullable: true
+        pr_url:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        intent:
+          type: string
+        error:
+          type: string
+        base_branch:
+          type: string
+        branch:
+          type: string
+        plan_approved_at:
+          type: string
+          format: date-time
+          nullable: true
+        plan:
+          allOf:
+          - $ref: '#/components/schemas/CodePlan'
+          nullable: true
+        plan_run:
+          allOf:
+          - $ref: '#/components/schemas/FeatureRun'
+          nullable: true
+        build_run:
+          allOf:
+          - $ref: '#/components/schemas/FeatureRun'
+          nullable: true
+        suggested_commands:
+          allOf:
+          - $ref: '#/components/schemas/CodeCommands'
+          nullable: true
+        commands:
+          $ref: '#/components/schemas/CodeCommands'
+        build_result:
+          allOf:
+          - $ref: '#/components/schemas/BuildResult'
+          nullable: true
+        can:
+          $ref: '#/components/schemas/FeatureCan'
+      required:
+      - base_branch
+      - branch
+      - build_result
+      - build_run
+      - can
+      - commands
+      - created_at
+      - error
+      - id
+      - intent
+      - needs_you
+      - plan
+      - plan_approved_at
+      - plan_run
+      - pr_number
+      - pr_url
+      - project
+      - project_name
+      - ready_for_pr
+      - status
+      - suggested_commands
+      - title
+      - updated_at
+    CodeFeatureDiff:
+      type: object
+      properties:
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodeDiffFile'
+        additions:
+          type: integer
+        deletions:
+          type: integer
+        truncated:
+          type: boolean
+      required:
+      - additions
+      - deletions
+      - files
+      - truncated
+    CodeFeatureList:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodeFeatureSummary'
+        truncated:
+          type: boolean
+      required:
+      - results
+      - truncated
+    CodeFeatureStatusEnum:
+      enum:
+      - planning
+      - awaiting_approval
+      - implementing
+      - pr_open
+      - reviewing
+      - fixing
+      - merged
+      - failed
+      - cancelled
+      type: string
+      description: |-
+        * `planning` - Planning
+        * `awaiting_approval` - Awaiting approval
+        * `implementing` - Implementing
+        * `pr_open` - PR open
+        * `reviewing` - Reviewing
+        * `fixing` - Fixing
+        * `merged` - Merged
+        * `failed` - Failed
+        * `cancelled` - Cancelled
+    CodeFeatureSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        project:
+          type: integer
+        project_name:
+          type: string
+        title:
+          type: string
+        status:
+          $ref: '#/components/schemas/CodeFeatureStatusEnum'
+        needs_you:
+          type: boolean
+        ready_for_pr:
+          type: boolean
+        pr_number:
+          type: integer
+          nullable: true
+        pr_url:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - created_at
+      - id
+      - needs_you
+      - pr_number
+      - pr_url
+      - project
+      - project_name
+      - ready_for_pr
+      - status
+      - title
+      - updated_at
+    CodePlan:
+      type: object
+      properties:
+        goal:
+          type: string
+        tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodePlanTask'
+        risks:
+          type: array
+          items:
+            type: string
+      required:
+      - goal
+      - risks
+      - tasks
+    CodePlanTask:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        instructions:
+          type: string
+        acceptance:
+          type: string
+        claims:
+          type: array
+          items:
+            type: string
+        depends_on:
+          type: array
+          items:
+            type: string
+      required:
+      - acceptance
+      - claims
+      - depends_on
+      - id
+      - instructions
       - title
     CodeProject:
       type: object
@@ -10179,6 +11010,53 @@ components:
           maxLength: 200
       required:
       - name
+    FeatureCan:
+      type: object
+      properties:
+        approve_plan:
+          type: boolean
+        replan:
+          type: boolean
+        open_pr:
+          type: boolean
+        cancel:
+          type: boolean
+        retry:
+          type: boolean
+      required:
+      - approve_plan
+      - cancel
+      - open_pr
+      - replan
+      - retry
+    FeatureRun:
+      type: object
+      properties:
+        execution_id:
+          type: string
+        status:
+          $ref: '#/components/schemas/FeatureRunStatusEnum'
+      required:
+      - execution_id
+      - status
+    FeatureRunStatusEnum:
+      enum:
+      - pending
+      - running
+      - paused
+      - completed
+      - failed
+      - cancelled
+      - timeout
+      type: string
+      description: |-
+        * `pending` - pending
+        * `running` - running
+        * `paused` - paused
+        * `completed` - completed
+        * `failed` - failed
+        * `cancelled` - cancelled
+        * `timeout` - timeout
     FileAccessEnum:
       enum:
       - full
@@ -12294,6 +13172,15 @@ components:
         * `hourly` - Every hour
         * `daily` - Every day
         * `weekly` - Every week
+    ReplanRequest:
+      type: object
+      properties:
+        note:
+          type: string
+          minLength: 1
+          maxLength: 4000
+      required:
+      - note
     ReviewInputRequest:
       type: object
       description: Body of `POST /api/eval/results/{id}/review/`.
