@@ -1,10 +1,10 @@
-"""Phase 0 baseline for CONVERSATION_VERSIONS_PLAN §2a.
+"""Phase 0 baseline for CONVERSATION_VERSIONS_PLAN §2a, turned round.
 
-Each test pins today's behaviour; the phase named in the plan turns
-the assertion round. P5/P6/P9 are web-app behaviours (edit deletes
-before Send, retry re-sends only content, no caller sets
-``regenerateOf``) and are pinned on the frontend in Phase 3; the
-backend halves that are provable here are covered below.
+Phase 2 turned P1/P2/P3/P7/P8: a rewind now cuts (marks inactive)
+instead of deleting, so the old answer, its feedback, its signal, its
+change set and a trailing upload all survive, and usage no longer
+drops. P4 (notes) is turned in Phase 4. P5/P6/P9 are web-app
+behaviours pinned on the frontend in Phase 3.
 """
 from decimal import Decimal
 
@@ -34,28 +34,28 @@ class RewindBaselineTests(APITestCase):
         return ChatMessage.objects.create(
             session=self.session, role=role, content=content, **kw)
 
-    def test_p1_a_rewind_hard_deletes_the_old_answer(self):
+    def test_p1_a_rewind_keeps_the_old_answer_as_an_inactive_version(self):
         q = self._msg('user', 'Q')
         a = self._msg('assistant', 'old answer')
         self.assertEqual(self._rewind(q).status_code, 204)
+        self.assertTrue(ChatMessage.all_objects.filter(id=a.id).exists())
         self.assertFalse(ChatMessage.objects.filter(id=a.id).exists())
 
-    def test_p2_the_change_set_loses_its_message(self):
+    def test_p2_the_change_set_keeps_its_message(self):
         q = self._msg('user', 'Q')
         a = self._msg('assistant', 'A')
         change_set = ChangeSet.objects.create(
             user=self.user, chat_message=q, owner_kind='chat')
         self._rewind(q)
         change_set.refresh_from_db()
-        self.assertIsNone(change_set.chat_message_id)  # SET_NULL
+        self.assertEqual(change_set.chat_message_id, q.id)
 
-    def test_p3_usage_sums_drop_when_the_row_is_deleted(self):
+    def test_p3_usage_sums_do_not_drop_after_a_rewind(self):
         q = self._msg('user', 'Q')
         a = self._msg('assistant', 'A', cost_usd=Decimal('0.010000'))
-        before = sum(m.cost_usd for m in ChatMessage.objects.filter(session=self.session))
         self._rewind(q)
-        after = sum(m.cost_usd for m in ChatMessage.objects.filter(session=self.session))
-        self.assertEqual(before - after, Decimal('0.010000'))
+        from logs.queries import _chat_spend
+        self.assertEqual(_chat_spend(self.user, days=30)['cost_usd'], '0.010000')
 
     def test_p4_a_rewind_never_touches_the_notes(self):
         self.session.notes_state = {
@@ -67,17 +67,17 @@ class RewindBaselineTests(APITestCase):
         self.assertEqual(self.session.notes_state['summary'],
                          'learned on the abandoned version')
 
-    def test_p7_feedback_and_regenerate_signal_cascade_away(self):
+    def test_p7_feedback_and_regenerate_signal_survive(self):
         q = self._msg('user', 'Q')
         a = self._msg('assistant', 'A')
         Feedback.objects.create(user=self.user, chat_message=a, rating=-1)
         RunSignal.objects.create(
             user=self.user, kind='regenerated', chat_message=a)
         self._rewind(q)
-        self.assertFalse(Feedback.objects.filter(chat_message_id=a.id).exists())
-        self.assertFalse(RunSignal.objects.filter(chat_message_id=a.id).exists())
+        self.assertTrue(Feedback.objects.filter(chat_message_id=a.id).exists())
+        self.assertTrue(RunSignal.objects.filter(chat_message_id=a.id).exists())
 
-    def test_p8_an_unsent_upload_marker_is_deleted_with_its_bytes(self):
+    def test_p8_an_unsent_upload_marker_stays_active_through_a_rewind(self):
         q = self._msg('user', 'Q')
         a = self._msg('assistant', 'A')
         att = ChatAttachment.objects.create(
@@ -86,5 +86,5 @@ class RewindBaselineTests(APITestCase):
             'system', 'File uploaded: next.pdf',
             metadata={'attachment_id': str(att.id)})
         self._rewind(q)
-        self.assertFalse(ChatMessage.objects.filter(id=marker.id).exists())
-        self.assertFalse(ChatAttachment.objects.filter(id=att.id).exists())
+        self.assertTrue(ChatMessage.objects.filter(id=marker.id).exists())
+        self.assertTrue(ChatAttachment.objects.filter(id=att.id).exists())

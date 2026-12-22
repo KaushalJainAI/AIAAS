@@ -321,6 +321,9 @@ class SessionRecordTests(APITestCase):
         self.assertIn('Out of credit.', message.content)
 
     def test_a_rewind_removes_everything_after_except_records(self):
+        # D6 (conversation versions): a rewind now *cuts* — the messages
+        # stay as inactive versions — and only a pinned agent result
+        # stays on the current path. H-187's "never deleted" still holds.
         question = ChatMessage.objects.create(session=self.session, role='user', content='Q')
         reply = ChatMessage.objects.create(session=self.session, role='assistant', content='A')
         record = ChatMessage.objects.create(
@@ -332,6 +335,8 @@ class SessionRecordTests(APITestCase):
         left = set(ChatMessage.objects.filter(session=self.session).values_list('id', flat=True))
         self.assertEqual(left, {record.id})
         self.assertNotIn(reply.id, left)
+        self.assertTrue(
+            ChatMessage.all_objects.filter(id=reply.id).exists())
 
     def test_a_record_cannot_be_deleted_on_its_own(self):
         record = ChatMessage.objects.create(
