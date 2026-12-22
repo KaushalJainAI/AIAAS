@@ -103,6 +103,10 @@ class ChatSession(models.Model):
     #: Display name of the worker the last turn delegated to, for the history
     #: list ("Researcher" under a conversation). Blank until a turn names one.
     last_agent = models.CharField(max_length=120, blank=True, default="")
+    #: Bumped by `chat/turn/versions.py` on every path change (edit, retry,
+    #: switch, go-back). A change sends the number it saw; a mismatch is 409
+    #: `path_changed`, so two tabs cannot silently fight over one path (D9).
+    path_version = models.PositiveIntegerField(default=0, db_default=0)
 
     # ── The conversation's own notes (`chat/turn/session_notes.py`) ──
     #
@@ -156,6 +160,23 @@ class ChatSession(models.Model):
         return f"{self.title} ({self.id})"
 
 
+class ActiveManager(models.Manager):
+    """The current path only: rows with `active=True`.
+
+    This is the **default** manager on `ChatMessage` (declared first), the
+    same pattern as `inference.LiveManager` for trash. About forty places
+    read this table; making the default the current path means a reader we
+    missed is wrong in the safe direction — it cannot feed abandoned text
+    to the model. Readers that must see every version (money, export, the
+    version engine) say `all_objects`. The base manager stays unfiltered
+    (no `base_manager_name`), so cascade deletes still reach inactive rows.
+    Only `chat/turn/versions.py` writes `parent`, `active`, `path_version`.
+    """
+
+    def get_queryset(self):
+        return super().get_queryset().filter(active=True)
+
+
 class ChatMessage(models.Model):
     """
     Messages within a Standalone Chat Session.
@@ -179,6 +200,22 @@ class ChatMessage(models.Model):
     ]
     
     session = models.ForeignKey(ChatSession, on_delete=models.CASCADE, related_name='messages')
+    #: The message this one follows on its version's path; NULL for a root
+    #: (and, until `linearise` fills it, for rows written before versions).
+    #: SET_NULL so a permanent delete reparents nothing implicitly — the
+    #: engine reparents explicitly (plan §10). related_name='+' : the tree
+    #: is built by the engine, not by reverse FK walks.
+    parent = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='+',
+    )
+    #: On the current path. Inactive rows are kept versions: hidden from
+    #: every default reader, still counted in spend, still deletable.
+    active = models.BooleanField(default=True, db_default=True)
+    #: A person-given name for this point in the conversation (save point,
+    #: Phase 7). Blank = unnamed. Plain column now (§6); UI later.
+    checkpoint_name = models.CharField(
+        max_length=80, blank=True, default='', db_default='')
     role = models.CharField(max_length=20, choices=ROLE_CHOICES)
     content = models.TextField()
     message_type = models.CharField(max_length=30, choices=MESSAGE_TYPE_CHOICES, default='chat')
@@ -214,7 +251,10 @@ class ChatMessage(models.Model):
     model_id = models.CharField(max_length=200, blank=True, default='')
     
     created_at = models.DateTimeField(auto_now_add=True)
-    
+
+    objects = ActiveManager()      # declared first: this is _default_manager
+    all_objects = models.Manager()
+
     class Meta:
         ordering = ['created_at']
         indexes = [
@@ -235,6 +275,34 @@ class ChatMessage(models.Model):
     @property
     def is_record(self) -> bool:
         return bool((self.metadata or {}).get(self.RECORD_KEY))
+
+
+class ChatNotesSnapshot(models.Model):
+    """The notes state as it stood after `through_message` was filed.
+
+    One row per (session, through_message), written by the notes update
+    (Phase 4) and kept newest-50 per chat. On a path change the newest
+    snapshot whose message is on the new path restores that version's
+    notes, so facts learnt on an abandoned version do not leak (§9).
+    """
+
+    session = models.ForeignKey(
+        ChatSession, on_delete=models.CASCADE, related_name='notes_snapshots')
+    through_message = models.ForeignKey(
+        ChatMessage, on_delete=models.CASCADE, related_name='+')
+    state = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['session', 'through_message'],
+                name='unique_notes_snapshot_per_message'),
+        ]
+
+    def __str__(self):
+        return f"notes after message {self.through_message_id}"
 
 
 class ChatAttachment(models.Model):

@@ -4,6 +4,10 @@ from .models import ChatSession, ChatMessage, ChatAttachment, VisionExchange, To
 
 class ChatMessageInline(admin.TabularInline):
     model = ChatMessage
+
+    def get_queryset(self, request):
+        # Staff see every version, not only the current path.
+        return ChatMessage.all_objects.all()
     extra = 0
     readonly_fields = ['role', 'content', 'message_type', 'created_at']
     fields = ['role', 'content', 'message_type', 'created_at']
@@ -47,7 +51,10 @@ class ChatSessionAdmin(admin.ModelAdmin):
 
 @admin.register(ChatMessage)
 class ChatMessageAdmin(admin.ModelAdmin):
-    list_display = ['session', 'role', 'content_preview', 'message_type', 'created_at']
+    def get_queryset(self, request):
+        return ChatMessage.all_objects.all()
+
+    list_display = ['session', 'role', 'content_preview', 'message_type', 'active', 'created_at']
     list_filter = ['role', 'message_type', 'created_at']
     search_fields = ['session__title', 'session__id', 'content']
     readonly_fields = ['created_at']

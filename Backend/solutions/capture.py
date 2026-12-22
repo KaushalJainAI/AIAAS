@@ -348,7 +348,7 @@ def _mark_draft(answer_id: int, solution) -> None:
     and the curator actions then set it (`api._resolve_card`)."""
     from chat.models import ChatMessage
 
-    message = ChatMessage.objects.filter(id=answer_id).first()
+    message = ChatMessage.all_objects.filter(id=answer_id).first()
     if message is None:
         return
     metadata = dict(message.metadata or {})
@@ -359,7 +359,7 @@ def _mark_draft(answer_id: int, solution) -> None:
         'org_name': solution.org.name if solution.org_id else None,
         'resolved': None,
     }
-    ChatMessage.objects.filter(id=answer_id).update(metadata=metadata)
+    ChatMessage.all_objects.filter(id=answer_id).update(metadata=metadata)
 
 
 def _tell(user, solution) -> None:

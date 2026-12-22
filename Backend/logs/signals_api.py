@@ -42,7 +42,7 @@ def record_signal(user_id, kind: str, *, execution_id=None, session_id: str = ''
             try:
                 from chat.models import ChatMessage
 
-                msg = ChatMessage.objects.filter(pk=message_id).first()
+                msg = ChatMessage.all_objects.filter(pk=message_id).first()
                 if msg is not None:
                     kwargs['chat_message'] = msg
             except Exception:  # noqa: BLE001
