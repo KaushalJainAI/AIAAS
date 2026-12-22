@@ -20,6 +20,7 @@ doc. Last reviewed 2026-12-14.
 - **Mobile app.** Not yet run on a device. Also open: voice input and read-aloud, the "Allow for this chat" approval scope, `eas init`, the DeviceToken route, and Google connect (needs the website deployed). [MOBILE_APP_PLAN](MOBILE_APP_PLAN.md), [mobile-native/PARITY.md](../../mobile-native/PARITY.md)
 
 ## Not built yet
+- **Page redesign.** Agent, Activity, Connections, Tools and Evals rebuilt around one question each, plus smaller page fixes. Proposed 2026-12-22. [PAGE_REDESIGN_PLAN](PAGE_REDESIGN_PLAN.md)
 - **Buzz learnings.** Hash-chained audit for runs (B1), agent presence / "agents in this room" (B2), unified incident-memory search over solutions + chat + runs + changes (B3), mission room read-model (B4). B0's design rules are docs-only. B1/B3 need the owner's exact schema approval (§10 of the plan) before any code. [BUZZ_LEARNINGS_PLAN](BUZZ_LEARNINGS_PLAN.md)
 - **Code tab.** `/code` opens a placeholder page (`better-n8n-frontend/src/pages/Code.tsx`). The real tab needs a workspace engine, and `Backend/workspaces/engine.py` raises on every call. [CODING_AGENTS_PLAN](CODING_AGENTS_PLAN.md)
 - **Run-view upgrades** (live view, P8). [PLATFORM_CAPABILITIES_PLAN](PLATFORM_CAPABILITIES_PLAN.md)

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AIAAS page redesign mockup</title>
+<style>
+:root{--bg:#0c0c0e;--card:#111114;--mut:#1a1a1e;--line:#26262c;--fg:#ededf0;--dim:#a6a6b0;--teal:#3bb0c1;--tealbg:#0f2629;--tealfg:#071a1d;--vio:#c4b5fd;--viobg:#21183a;--amb:#fbbf24;--ambbg:#211a0b;--ok:#73ca73;--bad:#f07178}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;white-space:nowrap}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.p{background:var(--teal);color:var(--tealfg);border-color:var(--teal);font-weight:600}
+.bar{position:sticky;top:0;z-index:2;background:var(--mut);border-bottom:1px solid var(--line);padding:10px 24px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.bar b{margin-right:8px}.bar button[aria-pressed=true]{border-color:var(--teal);background:var(--tealbg)}
+.note{padding:12px 24px;color:var(--dim);border-bottom:1px solid var(--line)}.note b{color:var(--fg)}
+main{max-width:1080px;margin:0 auto;padding:24px}
+section[hidden]{display:none}
+h1{font-size:21px;margin:0}h2{font-size:14px;margin:28px 0 8px}
+.dim{color:var(--dim)}.sm{font-size:12.5px}.r{margin-left:auto}
+.row{display:flex;gap:12px;align-items:center}
+.tabs{display:flex;gap:24px;border-bottom:1px solid var(--line);margin:18px 0;overflow-x:auto}
+.tabs span{padding:8px 0;color:var(--dim);white-space:nowrap}.tabs .on{color:var(--fg);font-weight:600;border-bottom:2px solid var(--teal)}
+.list{border:1px solid var(--line);border-radius:8px;background:var(--card);overflow:hidden}
+.list>.row,.list>details>summary{padding:12px 16px;min-height:56px}.list>*+*{border-top:1px solid var(--line)}
+.grow{flex:1;min-width:0}.t{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.stats div{padding:14px 16px}.stats div+div{border-left:1px solid var(--line)}.stats b{display:block;font-size:18px}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--dim)}.ok{background:var(--ok)}.bad{background:var(--bad)}.wait{background:var(--amb)}.run{background:var(--vio)}
+.need{border-color:#5a4512;background:var(--ambbg)}
+.chip{font-size:12.5px;background:var(--mut);border-radius:5px;padding:3px 8px;display:inline-block;margin:0 4px 4px 0}
+summary{display:flex;gap:12px;align-items:center;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
+summary .c{color:var(--dim);transition:transform .15s}details[open]>summary .c{transform:rotate(90deg)}
+.in{padding:4px 16px 14px 40px;color:var(--dim)}
+.sw{width:34px;height:20px;border-radius:10px;background:var(--teal);position:relative;flex:none}.sw:after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#fff}
+.sw.off{background:#3a3a42}.sw.off:after{right:17px}
+.num{font-variant-numeric:tabular-nums;color:var(--dim);white-space:nowrap}
+@media(max-width:640px){main{padding:16px}.stats{grid-template-columns:1fr 1fr}.stats div:nth-child(3){border-left:0}.stats div:nth-child(n+3){border-top:1px solid var(--line)}button{min-height:44px}.hide{display:none}.row{flex-wrap:nowrap}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<nav class="bar" aria-label="Mockup screens"><b>Mockup</b>
+<button data-s="agent">Agent</button><button data-s="activity">Activity</button><button data-s="connections">Connections</button><button data-s="tools">Tools</button><button data-s="evals">Evals</button></nav>
+<div class="note" id="note" aria-live="polite"></div>
+<main>
+
+<section id="s-agent">
+ <div class="row"><div class="grow"><h1>Invoice Auditor</h1><div class="dim">Checks supplier invoices and flags totals that do not add up.</div></div><button>More</button><button class="p">Run</button></div>
+ <div class="tabs"><span class="on">Overview</span><span>Runs</span><span>Schedule</span><span>Settings</span></div>
+ <div class="stats"><div><span class="dim sm">Last run</span><b>Succeeded</b><span class="dim sm">2 hours ago</span></div><div><span class="dim sm">Next run</span><b>Mon 9:00</b><span class="dim sm">Every Monday</span></div><div><span class="dim sm">Success</span><b>41 of 42</b><span class="dim sm">Last 30 days</span></div><div><span class="dim sm">Spend</span><b>₹37</b><span class="dim sm">Last 30 days</span></div></div>
+ <h2>Latest result</h2>
+ <div class="list"><div class="row"><span class="dot ok"></span><div class="grow"><div class="t">Found a ₹268.40 difference on the ACME invoice</div><div class="dim sm">Task: check the August invoices · 2 files changed</div></div><button>Open</button></div></div>
+ <h2>Recent runs</h2>
+ <div class="list">
+  <div class="row"><span class="dot ok"></span><div class="grow t">Check the August invoices</div><span class="num hide">₹0.48</span><span class="num">2 h ago</span></div>
+  <div class="row"><span class="dot bad"></span><div class="grow"><div class="t">Compare July totals with the ledger</div><div class="dim sm">Stopped: hit its time limit</div></div><span class="num hide">₹0.91</span><span class="num">Mon</span></div>
+  <div class="row"><span class="dot ok"></span><div class="grow t">Check the July invoices</div><span class="num hide">₹0.44</span><span class="num">1 Dec</span></div></div>
+ <h2>What it can use</h2>
+ <div><span class="chip">Reads all files, writes in its own folder</span><span class="chip">Runs Python</span><span class="chip">Asks before irreversible actions</span></div>
+</section>
+
+<section id="s-activity" hidden>
+ <h1>Activity</h1>
+ <div class="tabs"><span class="on">Overview</span><span>Planned</span><span>History</span><span>Files</span></div>
+ <h2 style="margin-top:0">Needs you</h2>
+ <div class="list need"><div class="row"><span class="dot wait"></span><div class="grow"><div class="t">Send an email to accounts@acme.example?</div><div class="dim sm">Invoice Auditor · waiting 6 minutes</div></div><button>Review</button></div></div>
+ <h2>Running</h2>
+ <div class="list"><div class="row"><span class="dot run"></span><div class="grow"><div class="t">Compare five CRM tools for a small team</div><div class="dim sm">Research Analyst · reading page 4 · ₹1.20 so far</div></div><button>Stop</button></div></div>
+ <h2>Next up</h2>
+ <div class="list"><div class="row"><span class="dot"></span><div class="grow t">Morning briefing</div><span class="num">Tomorrow 7:00</span></div></div>
+ <h2>Finished today</h2>
+ <div class="list">
+  <div class="row"><span class="dot ok"></span><div class="grow"><div class="t">Check the August invoices</div><div class="dim sm">Invoice Auditor</div></div><span class="num hide">₹0.48</span><span class="num">2 h ago</span></div>
+  <details><summary><span class="dot ok"></span><div class="grow"><div class="t">Build the Q3 board pack</div><div class="dim sm">Lead · +12 helper runs</div></div><span class="num hide">₹4.10</span><span class="num">5 h ago</span><span class="c">›</span></summary><div class="in">Draft the revenue slide · Clean the sales sheet · Write the summary · 9 more</div></details></div>
+</section>
+
+<section id="s-connections" hidden>
+ <h1>Connections</h1>
+ <h2>Connected</h2>
+ <div class="list"><div class="row"><span class="dot ok"></span><div class="grow"><div class="t">GitHub</div><div class="dim sm">you@example.com · checked today</div></div><button>Manage</button><span class="sw" role="img" aria-label="On"></span></div>
+ <div class="row"><span class="dot wait"></span><div class="grow"><div class="t">Slack</div><div class="dim sm">Token not checked yet, so agents cannot use it</div></div><button>Verify</button></div></div>
+ <h2>Available</h2>
+ <div class="list">
+  <div class="row"><div class="grow"><div class="t">Gmail</div><div class="dim sm">Read, search and send email</div></div><button>Connect</button></div>
+  <div class="row"><div class="grow"><div class="t">Google Calendar</div><div class="dim sm">See, add and change events</div></div><button>Connect</button></div>
+  <div class="row"><div class="grow"><div class="t">Google Drive</div><div class="dim sm">Find and read files in your Drive</div></div><button>Connect</button></div>
+  <details><summary><span class="grow dim">24 more on the way</span><span class="c">›</span></summary><div class="in">Brevo · Klaviyo · Mailchimp · Postmark · SendGrid · and 19 more</div></details></div>
+</section>
+
+<section id="s-tools" hidden>
+ <h1>Tools</h1><div class="dim">What your assistant and agents are allowed to do. Off here means off everywhere.</div>
+ <h2>Reads things</h2>
+ <div class="list"><details open><summary><span class="c">›</span><div class="grow"><div class="t">Search the web</div><div class="dim sm">4 on · used by 3 agents</div></div><span class="sw" role="img" aria-label="On"></span></summary><div class="in">Web search · Deep research · Image search · Video search</div></details>
+ <details><summary><span class="c">›</span><div class="grow"><div class="t">Open web pages</div><div class="dim sm">3 on · used by 2 agents</div></div><span class="sw" role="img" aria-label="On"></span></summary><div class="in">Each tool, with its own switch</div></details></div>
+ <h2>Changes your files</h2>
+ <div class="list"><details><summary><span class="c">›</span><div class="grow"><div class="t">Files</div><div class="dim sm">9 on</div></div><span class="sw" role="img" aria-label="On"></span></summary><div class="in">Each tool, with its own switch</div></details>
+ <details><summary><span class="c">›</span><div class="grow"><div class="t">Word, Excel and PowerPoint</div><div class="dim sm">6 on</div></div><span class="sw" role="img" aria-label="On"></span></summary><div class="in">Each tool, with its own switch</div></details></div>
+ <h2>Contacts people</h2>
+ <div class="list"><details><summary><span class="c">›</span><div class="grow"><div class="t">Messaging</div><div class="dim sm">Off</div></div><span class="sw off" role="img" aria-label="Off"></span></summary><div class="in">Each tool, with its own switch</div></details></div>
+ <h2>Runs code</h2>
+ <div class="list"><details><summary><span class="c">›</span><div class="grow"><div class="t">Python and JavaScript</div><div class="dim sm">4 on</div></div><span class="sw" role="img" aria-label="On"></span></summary><div class="in">Each tool, with its own switch</div></details></div>
+ <h2>Your own</h2>
+ <div class="list"><div class="row"><div class="grow"><div class="t">Custom tools</div><div class="dim sm">Connect your own API or database once, then use it anywhere</div></div><button>New tool</button></div></div>
+</section>
+
+<section id="s-evals" hidden>
+ <div class="row"><h1 class="grow">Evals</h1><button class="p">New suite</button></div>
+ <div class="tabs"><span class="on">Scorecard</span><span>Review 3</span><span>Suites</span><span>Runs</span></div>
+ <div class="list need"><div class="row"><span class="dot wait"></span><div class="grow t">3 answers need your verdict</div><button>Start review</button></div></div>
+ <h2>Your agents</h2>
+ <div class="list">
+  <div class="row"><span class="dot ok"></span><div class="grow"><div class="t">Deep researcher</div><div class="dim sm">5 cases · passes at 60%</div></div><b>100%</b><span class="num hide">up 20</span></div>
+  <div class="row"><span class="dot ok"></span><div class="grow"><div class="t">Office worker</div><div class="dim sm">3 cases · passes at 67%</div></div><b>100%</b><span class="num hide">no change</span></div>
+  <div class="row"><span class="dot bad"></span><div class="grow"><div class="t">Operator</div><div class="dim sm">Below its bar on "Analyst workday"</div></div><b>53%</b><span class="num hide">down 14</span></div></div>
+ <h2>Could not be graded</h2>
+ <div class="list"><div class="row"><div class="grow"><div class="t">18 results stopped before giving an answer</div><div class="dim sm">These do not count toward any score</div></div><button>Dismiss all</button></div></div>
+</section>
+</main>
+<script>
+const N={agent:"<b>Before:</b> opening an agent showed a settings form with eight header buttons. <b>Now:</b> its work first, settings one tab away. Sample data throughout.",
+activity:"<b>Before:</b> a blank page when idle, and history rows that all read the same. <b>Now:</b> every row says what the work was. Sample data.",
+connections:"<b>Before:</b> 24 of 34 cards could not be connected. <b>Now:</b> yours, then available, then one line for the rest. Sample data.",
+tools:"<b>Before:</b> 164 tools, all open, about 13 screens long. <b>Now:</b> groups by what they can do. Click a group. Sample data.",
+evals:"<b>Before:</b> a long queue of crashed runs. <b>Now:</b> can I trust each agent, then what needs me. Sample data."};
+const go=s=>{document.querySelectorAll('main>section').forEach(e=>e.hidden=e.id!=='s-'+s);document.querySelectorAll('.bar button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===s));document.getElementById('note').innerHTML=N[s]};
+document.querySelectorAll('.bar button').forEach(b=>b.onclick=()=>{go(b.dataset.s);history.replaceState(null,'','#'+b.dataset.s)});
+go(N[location.hash.slice(1)]?location.hash.slice(1):'agent');
+</script>
+</body>
+</html>
