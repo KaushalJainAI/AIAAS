@@ -40,6 +40,7 @@ from core.http.throttling import (
 )
 
 from .runtime import (
+    GUEST_FAILURE_MESSAGE,
     GUEST_PREFERRED_MODEL,
     GUEST_PROVIDER,
     fits_token_budget,
@@ -299,9 +300,9 @@ async def guest_send_message_stream(request, session_id: str):
                 "user_message": user_payload,
                 "ai_response": ai_payload,
             })
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             logger.exception("Guest stream failure")
-            yield _sse({"type": "error", "message": f"Server error: {exc}"})
+            yield _sse({"type": "error", "message": GUEST_FAILURE_MESSAGE})
 
     response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
     response["Cache-Control"] = "no-cache"
