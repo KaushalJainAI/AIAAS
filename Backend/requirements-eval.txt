@@ -1,0 +1,10 @@
+# Public benchmarks only (manage.py benchmark external / overall). Not in the
+# Docker image: production never scores public benchmarks.
+#
+#   pip install -r requirements-eval.txt
+#
+# langdetect + nltk: Google's official IFEval checker (eval/benchmarks/external/ifeval_official).
+# pyarrow: reading GAIA's Parquet metadata at `benchmark external --fetch`.
+langdetect==1.0.9
+nltk==3.9.1
+pyarrow>=17

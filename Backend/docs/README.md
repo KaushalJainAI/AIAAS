@@ -23,6 +23,7 @@ below).** Read it before you pick up a plan.
 | [RAG_STRATEGY.md](RAG_STRATEGY.md) | How knowledge-base search works |
 | [EVALUATION.md](EVALUATION.md) | How agents are tested and scored |
 | [TESTING.md](TESTING.md) | How tests are written: the scripted model, recorded provider HTTP, the frozen clock, what is still fake |
+| [TEST_STRATEGY.md](TEST_STRATEGY.md) | What to test and against what bar: goals as numbers, new eval suites (truthfulness, human effort, context), fair comparison with other tools, credentials from env, and the filmed improvement loop. Proposed 2026-12-12 |
 | [NOTIFICATION_SERVICE.md](NOTIFICATION_SERVICE.md) | Notifications, HITL reminders, device push |
 | [WEBHOOK_TRIGGERS.md](WEBHOOK_TRIGGERS.md) | How a webhook starts an agent run |
 | [IMAGINE.md](IMAGINE.md) | Image, video and audio generation |

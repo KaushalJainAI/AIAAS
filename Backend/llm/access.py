@@ -24,7 +24,7 @@ from decimal import Decimal
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Iterable
 
-from . import budget, chatgpt_plan, credits, opencode_free, effort as effort_levels
+from . import budget, chatgpt_plan, credits, effort as effort_levels, free_tier, opencode_free
 from .citations import merge_sources
 from .providers import PROVIDER_LABELS, SUPPORTED_PROVIDERS
 from .usage import DEFAULT_CONVENTION, EMPTY_USAGE, TokenUsage
@@ -104,6 +104,14 @@ class LLMAccessDenied(LLMAccountError):
 
 class LLMQuotaExhausted(LLMAccountError):
     """Out of credits or over the plan's quota."""
+
+
+class LLMFreeTierExhausted(LLMUserActionable):
+    """A free (`:free`) model's daily request limit is used up (`llm/free_tier.py`).
+
+    Not an account error: nothing is owed. The user picks a paid model or
+    waits for 00:00 UTC, and either way it must be said, not retried.
+    """
 
 
 class LLMModelUnavailable(LLMUserActionable):
@@ -923,6 +931,23 @@ def to_tool_calls(raw_calls: Iterable[dict]) -> tuple[ToolCall, ...]:
 
 # ── Public API ───────────────────────────────────────────────────────────────
 
+async def _pace_free_tier(provider: str, model: str, request: _Request) -> None:
+    """Keep a `:free` call inside OpenRouter's per-key limits (`llm/free_tier.py`).
+
+    After `_build_request` because the key is only known once credentials are
+    resolved, and before the handler so a refused call costs nothing.
+    """
+    if not free_tier.is_free(provider, model):
+        return
+    try:
+        await free_tier.pace(
+            provider=provider, model=model,
+            credential_id=request.config.get("credential"),
+        )
+    except free_tier.FreeTierExhausted as exc:
+        raise LLMFreeTierExhausted(str(exc)) from exc
+
+
 async def complete(
     *,
     provider: str,
@@ -959,6 +984,7 @@ async def complete(
         max_tokens=max_tokens, effort=effort, tools=tools, history=history,
         attachments=attachments, tool_choice=tool_choice, cache_key=cache_key,
     )
+    await _pace_free_tier(provider, model, request)
     # Reserved before the call, settled to its usage after it. A call that
     # raises keeps its reservation: the provider may have billed it.
     hold = None
@@ -1044,6 +1070,7 @@ async def stream(
         max_tokens=max_tokens, effort=effort, tools=tools, history=history,
         attachments=attachments, tool_choice=tool_choice, cache_key=cache_key,
     )
+    await _pace_free_tier(provider, model, request)
     handler = get_registry().get_handler(request.node_type)
     metered = bool(request.config.get("api_key_override"))
     hold = await _platform_hold(user_id=user_id, model=model, config=request.config) if metered else None

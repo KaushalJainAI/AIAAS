@@ -35,7 +35,9 @@ class RegistryTests(SimpleTestCase):
         # Everything else has to be runnable with no provider, no credential
         # and no network, or a sweep's grading cost becomes unpredictable.
         calling = {g.name for g in graders.REGISTRY.values() if g.calls_model}
-        self.assertEqual(calling, {'llm_judge'})
+        # simpleqa_grade is SimpleQA's official grader: a judge too, on the same
+        # judge model, recording its tokens and cost the same way.
+        self.assertEqual(calling, {'llm_judge', 'simpleqa_grade'})
 
 
 class ValidationTests(SimpleTestCase):

@@ -4529,3 +4529,111 @@ Files: Backend/llm/opencode_free.py, Backend/llm/handlers/opencode_server.py, Ba
 **Free-tier chat models require the OpenCode client itself** (Console docs, verified 2026-12-13), so the `opencode` provider runs one pinned, official `opencode serve` sidecar per install and drives its session API — never the inference endpoint directly, never a mimicked request, never pooled accounts or rotated egress (the ecosystem that does those things is documented in the plan). The handler translates at both edges like the ChatGPT plan (H-144): chat-shaped config flattened into one prompt (mid-history system notes stay in place, labelled), the SSE event stream (`session.text.delta` → content, `session.reasoning.delta` → thinking, `session.step.ended` tokens summed under the exclusive convention) folded by `access` unchanged, session deleted after. Enablement mirrors the plan provider exactly: on in local settings, off in deployment, and off means absent from the picker rather than greyed out. Completion-only in v1 by construction — the session ruleset denies the agent every tool and platform tools are ignored, because the session API offers no way to hand our tools to the model; a permission the agent nevertheless asks about is answered *reject*, never approved on a person's behalf. One sidecar is one upstream daily bucket: exhaustion arrives as `provider.free-limit` (429, retryAfterMs to the 00:00 UTC reset) and is classified to `LLMQuotaExhausted` with the wait in the sentence, ahead of the generic 429 handling; a separate per-account daily cap (cache counters, counted at start) keeps one user from draining the shared bucket, and its refusal keeps its own wording rather than being rewritten as the shared limit. The spike (real local server, both days bucket-exhausted) pinned the wire: basic auth with a generated-or-configured password, repeated `types` params on `/api/event` (comma-joined subscribes to nothing), event objects carrying their type in `data`, and ~190 MB idle RSS. The seed carries only image-capable free models — the catalogue's image rule rejected the four text-only ones, and the rule was kept. The one migration is choices-only (`llm_provider` gains `opencode`; the column is unchanged). Built on `feat/opencode-free-provider`, undeployed; the success recording is from-docs until re-recorded after a bucket reset, and the usage convention should be re-verified against the first live successful capture.
 
 **The hang (fixed 2026-12-22).** The event stream never closes by itself, so a turn must decide when it is over. Three cases did not: a refused prompt (it produces no event, and its status was only read after the loop), keep-alive lines (the timeout was per line, so each one restarted it), and `session.execution.interrupted` (subscribed to, never handled). The handler now waits on the prompt request and the next line together, under one deadline for the whole turn (`OPENCODE_FREE_TIMEOUT_S`). Recordings always end, so they cannot show this; `OpencodeFreeOpenStreamTests` uses a stream that stays open. A local `opencode serve` on the same day still answered with the free-limit refusal, so a real successful reply is still unproven.
+
+
+## H-222 · Public benchmarks scored by their authors' scorers, next to published numbers (2026-12-12)
+
+Area: eval
+Files: Backend/eval/benchmarks/external/ (fetch.py, base.py, sampling.py, scoring.py, compare.py, published.py, ifeval.py, simpleqa_verified.py, gaia.py, dabench.py, longbench_v2.py, ifeval_official/), Backend/eval/graders.py, Backend/eval/bare.py, Backend/eval/benchmarks/agents.py, Backend/eval/benchmarks/report.py, Backend/eval/management/commands/benchmark.py, Backend/workflow_backend/settings/base.py, Backend/requirements-eval.txt, .github/workflows/backend.yml, Backend/eval/tests/test_external_adapters.py, Backend/docs/TEST_STRATEGY.md, Backend/populate_models.py
+
+**Why.** The user wanted to compare the platform with "results which are
+considered good on the internet". The external harness that existed had never
+run. It had no fetch step, and the loader read files the fetcher did not write.
+The IFEval loader read `instruction_ids` where the data says
+`instruction_id_list`, so every case had zero checks and passed. Bare runs
+appended a FINAL ANSWER line that broke IFEval's format rules. GAIA's workspace
+spec would have crashed. A score from it would have been worse than none.
+
+**What was decided.**
+- **Each benchmark is scored by its authors' own scorer, not ours.** Google's
+  IFEval checker is vendored with import-only edits. The SimpleQA grader prompt
+  is copied word for word, and a test pins its sha256: it differed from
+  upstream only in trailing spaces, which a reader cannot see and a re-paste
+  drops. GAIA's `question_scorer`, DABench's matcher and LongBench's
+  `extract_answer` are ported unchanged. A number is comparable only if it was
+  scored the same way.
+- **Like with like.** A bare run is compared only with published bare-model
+  numbers, an agent run only with published agent numbers. Each published row
+  records its source, date and trust level (official, independent, model card,
+  chart). The DABench rows were read off the paper's figure, and are labelled
+  as such. The scorecard gives a Wilson 95% interval and says "too close to
+  call" when the intervals overlap, never a bare difference.
+- **Primary sources only** (HAL, Epoch AI, the papers, the official
+  leaderboards). Aggregator sites disagree with each other and with the
+  sources.
+- **Datasets left out, with the reason in the scorecard.** DABstep's public
+  repo contains a reference-answer submission, which is in effect its answer
+  key. tau2-bench needs a user simulator we have not built. The original
+  SimpleQA is replaced by SimpleQA Verified.
+- **No peeking, no leaking.** Each dataset is pinned to a revision.
+  `no_answer_key_lookup` fails a run whose tools touched a site that hosts the
+  answers. External rows in the scorecard show grader types only, never the
+  question or the gold answer.
+- **Data stays out of git.** `EVAL_DATA_DIR` defaults to `Backend/.eval_data/`,
+  which is gitignored and a test checks it. The old default,
+  `'Backend/.eval_data/'`, resolved to `Backend/Backend/.eval_data`.
+- **Cost shown first.** `benchmark overall` prints the plan and an estimate
+  from catalogue prices, and `--dry-run` stops there. It refuses to run when
+  the agent model is the judge model, and warns when the agent model's
+  catalogue row is inactive.
+
+**Found along the way, not fixed here.** `BENCHMARK_MODEL`
+(`deepseek/deepseek-v4.1-flash`) is inactive in the catalogue; the active row
+is `deepseek/deepseek-v4.1-flash-1017`. That id is a pinned twin of the CLAUDE.md
+table and its test, so changing it is the user's call. The last scorecard
+(2026-09-20) used the judge's model as the agent model, so its numbers are not
+trustworthy.
+
+**The free checkpoint (same day).** Muse Ember 1.1 is on OpenRouter only as
+`meta/muse-ember-1.1:free`, so it was seeded as a free row in
+`populate_models.py` (it reads images, so no plumbing exception). Agent saves
+refuse an id the catalogue does not know, so without the row the benchmark
+could not use it. A `:free` id is rate-limited (20 requests a minute, 50 or
+1,000 a day), so `benchmark overall` warns with the request count and runs
+free models one case at a time: four at once would turn the per-minute cap into
+a column of ERRORs that look like an outage.
+
+## H-223 · Free (`:free`) model calls are paced to OpenRouter's free-tier limits (2026-12-13)
+
+Area: llm
+Files: Backend/llm/free_tier.py, Backend/llm/access.py, Backend/llm/tests/test_free_tier.py, Backend/workflow_backend/settings/base.py, Backend/.env.example, Backend/eval/management/commands/benchmark.py, Backend/eval/benchmarks/README.md
+
+**Why.** The public-benchmark runs use `meta/muse-ember-1.1:free` (H-222).
+OpenRouter allows a key 20 requests a minute on `:free` ids, and 50 a day, or
+1,000 once the account has ever bought $10 of credits. H-218 records the
+owner's account as under $10 (50 a day); the owner asked on 2026-12-13 for the
+1,000 rule, so that is the default and must match the account. Past
+either it answers 429, and a 429 mid-run fails the run: a provider's own error
+is never retried (H-103). Running cases one at a time did not keep under the
+minute cap, because one agent case can make several calls within seconds.
+
+**What was decided.**
+- **Paced in the one funnel.** `llm/access.py::complete` and `stream` call
+  `llm/free_tier.py::pace` after credentials resolve and before the handler
+  runs, for OpenRouter ids ending `:free`, so chat, agents and evals all obey
+  it. Paid ids and the `openrouter/free` router are untouched.
+- **The minute cap waits; the day cap refuses.** A call that would be the 21st
+  in a sliding 60 s window waits for the oldest call to leave the window: a slot
+  frees within a minute, and a 429 would cost the whole run. Past the day cap
+  the call raises `LLMFreeTierExhausted` (an `LLMUserActionable`, not an account
+  error: nothing is owed) saying it resets at 00:00 UTC. Waiting until then
+  would only look busy. The eval sweep already stops on `LLMUserActionable`, so
+  a benchmark stops cleanly at the cap instead of marking every remaining case
+  as an error.
+- **Counted per key, without the key.** A bucket is `cred:<credential id>` or
+  `platform`. The day count lives in the Django cache (Redis in production), so
+  workers share it and a restart does not reset it. The minute window is per
+  process.
+- **Settings, not constants.** `OPENROUTER_FREE_REQUESTS_PER_MINUTE` (20) and
+  `OPENROUTER_FREE_REQUESTS_PER_DAY` (1000); 0 turns a cap off. The benchmark's
+  plan reads the same settings to say how many days a free run needs.
+
+**Not covered.** OpenRouter counts per *account*, across every free model,
+and guest chat (H-218) draws on the same cap on the platform key but is not
+paced here: `chat/guest/runtime.py` calls OpenRouter directly, not through
+`llm/access.py`, and keeps its own 429 handling ("log in for higher limits").
+The pacer runs before the platform budget hold (H-214), so a call that waits
+or is refused reserves nothing. Several processes can each fill their own minute window, and
+a second machine or another app on the same key is not seen. OpenRouter's own
+counter (`free_model_daily_requests` on `GET /api/v1/key`) would be exact; it
+is not read yet.

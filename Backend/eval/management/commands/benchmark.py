@@ -8,6 +8,13 @@ The benchmark, from the terminal. See `eval/benchmarks/README.md`.
     python manage.py benchmark run     --user you@example.com --suite data-analysis --model deepseek/deepseek-v4.1-flash
     python manage.py benchmark report  --user you@example.com                    # re-render the latest runs
 
+Public benchmarks (IFEval, SimpleQA Verified, GAIA, DABench, LongBench v2),
+scored with their authors' scorers and set beside published results:
+
+    python manage.py benchmark external --fetch                                   # download + prepare (free)
+    python manage.py benchmark overall --user you@example.com --dry-run           # counts + cost estimate (free)
+    python manage.py benchmark overall --user you@example.com --max-cost 5        # agent + bare, one scorecard
+
 `run` installs first (idempotent), sweeps each suite through the real agent
 runtime, and writes a scorecard to `eval/benchmarks/reports/`. It spends real
 model credit on the user's account.
@@ -28,7 +35,8 @@ class Command(BaseCommand):
     help = 'List, install, run and report the practical agent benchmark.'
 
     def add_arguments(self, parser):
-        parser.add_argument('action', choices=['list', 'install', 'run', 'report', 'accept', 'calibrate', 'external'])
+        parser.add_argument('action', choices=['list', 'install', 'run', 'report', 'accept', 'calibrate',
+                                               'external', 'overall'])
         parser.add_argument('--user', help='Email or username that owns the agents and pays for runs.')
         parser.add_argument('--suite', action='append', default=[],
                             help='Suite slug (repeatable). Default: all suites.')
@@ -58,12 +66,34 @@ class Command(BaseCommand):
                             help='Refuse an external sweep above this USD estimate without --yes.')
         parser.add_argument('--yes', action='store_true',
                             help='Confirm a costly external sweep.')
+        parser.add_argument('--fetch', action='store_true',
+                            help='external: download and prepare the public datasets (free; never committed).')
+        parser.add_argument('--force', action='store_true',
+                            help='external --fetch: prepare again even if the data is there.')
+        parser.add_argument('--dry-run', action='store_true',
+                            help='overall: print the plan and the cost estimate, call no model.')
+        parser.add_argument('--with-internal', action='store_true',
+                            help='overall: also run the internal capability and guardrail suites.')
+        parser.add_argument('--no-bare', action='store_true',
+                            help='overall: skip the bare-model control (half the cost, no comparison with bare published numbers).')
+        parser.add_argument('--level', type=int, default=0, help='GAIA: only this level (1-3).')
+        parser.add_argument('--length', default='short', choices=['short', 'medium', 'long', 'all'],
+                            help='LongBench v2: which length set (default short).')
 
     # ------------------------------------------------------------------ helpers
 
     def _selected(self, options) -> list[dict]:
         from eval import benchmarks
 
+        if options.get('group') == 'external' or any(s.startswith('ext-') for s in options['suite']):
+            wanted = [s[4:] for s in options['suite'] if s.startswith('ext-')]
+            definitions, missing = _external_definitions(options, wanted or None)
+            if not definitions:
+                raise CommandError('No public-benchmark data is prepared. Run `benchmark external '
+                                   '--fetch` first (free).')
+            for slug in missing:
+                self.stdout.write(self.style.WARNING(f'- no data for {slug}: run `benchmark external --fetch`'))
+            return definitions
         catalogue = benchmarks.suites()
         tier = options.get('tier')
         if tier == 'smoke':
@@ -128,16 +158,22 @@ class Command(BaseCommand):
         return report
 
     def do_run(self, options):
+        if options.get('bare') and options.get('group') != 'external':
+            raise CommandError('--bare is only reachable for group == external suites.')
+        user = self._user(options)
+        chosen = self._selected(options)
+        if any(d['group'] == 'external' for d in chosen):
+            self._cost_guard(chosen, options, bare=bool(options.get('bare')))
+        self._run_definitions(user, chosen, options, bare=bool(options.get('bare')))
+
+    def _run_definitions(self, user, chosen, options, *, bare=False):
         from django.conf import settings
 
         from eval.benchmarks import report as scorecard
         from eval.benchmarks.install import install, unmet_requirements
         from eval.models import EvalSuite
 
-        if options.get('bare') and options.get('group') != 'external':
-            raise CommandError('--bare is only reachable for group == external suites.')
-        user = self._user(options)
-        chosen = self._selected(options)
+        _refuse_judge_as_agent(options)
         install(user, chosen, provider=options['provider'], model=options['model'])
 
         # Suites this account cannot run meaningfully (Google not connected, or
@@ -163,8 +199,7 @@ class Command(BaseCommand):
         # to the first loop that uses it, so a fresh `async_to_sync` per suite
         # made every suite after the first crash before reaching the model.
         runs = (async_to_sync(self._sweep_all)(
-            chosen, suites, user, options['notes'], options['repeats'],
-            bare=options.get('bare', False))
+            chosen, suites, user, options['notes'], options['repeats'], bare=bare)
                 if chosen else [])
 
         baselines = _baselines_for(user, chosen)
@@ -185,10 +220,12 @@ class Command(BaseCommand):
 
         runs = []
         for definition, attempt, attempts in _attempt_plan(chosen, repeats):
-            for mode in (['agent', 'bare'] if bare else ['agent']):
+            # The bare control exists only for public benchmarks (`eval/bare.py`).
+            with_bare = bare and definition['group'] == 'external'
+            for mode in (['agent', 'bare'] if with_bare else ['agent']):
                 suite = suites[definition['slug']]
                 label = f' (attempt {attempt}/{attempts})' if attempts > 1 else ''
-                label += f' [{mode}]' if bare else ''
+                label += f' [{mode}]' if with_bare else ''
                 self.stdout.write(self.style.MIGRATE_HEADING(
                     f"\n> {definition['slug']}{label}: {len(definition['cases'])} cases on {suite.subagent.name} ..."))
                 # Each attempt is its own EvalRun, so each keeps its own traces and
@@ -301,33 +338,229 @@ class Command(BaseCommand):
                     self.stdout.write(f"  disagree {d['id']}: label={d['label']} passed={d['passed']} — {d['reason'][:120]}")
 
     def do_external(self, options):
+        """List the public benchmarks, download them (`--fetch`), or install one (`--slug`)."""
         from eval.benchmarks.external import ADAPTERS
-        from eval.benchmarks.external.fetch import cache_dir
+        from eval.benchmarks.external.fetch import cache_dir, prepare, prepare_nltk, read_rows
 
-        if not options.get('slug'):
-            self.stdout.write('External adapters:')
-            for slug, adapter in ADAPTERS.items():
-                self.stdout.write(f'  {slug}: {adapter.name} (sample {adapter.default_sample})')
+        if options.get('fetch'):
+            slugs = [options['slug']] if options.get('slug') else list(ADAPTERS)
+            self.stdout.write(f'Data folder: {cache_dir()}  (git-ignored; set EVAL_DATA_DIR to move it)')
+            for slug in slugs:
+                adapter = ADAPTERS.get(slug)
+                if adapter is None:
+                    raise CommandError(f'Unknown external adapter {slug!r}.')
+                try:
+                    path, rows = prepare(adapter, force=options.get('force', False))
+                except Exception as exc:  # noqa: BLE001 - one dataset failing must not stop the rest
+                    self.stdout.write(self.style.WARNING(f'  {slug}: not prepared: {exc}'))
+                    continue
+                self.stdout.write(self.style.SUCCESS(f'  {slug}: {rows} items -> {path.name}'))
+            if 'ifeval' in slugs:
+                try:
+                    prepare_nltk()
+                    self.stdout.write('  nltk punkt_tab: ready (IFEval checker)')
+                except Exception as exc:  # noqa: BLE001
+                    self.stdout.write(self.style.WARNING(f'  nltk punkt_tab: {exc}'))
             return
-        slug = options['slug']
+        if not options.get('slug'):
+            self.stdout.write('Public benchmarks (`--fetch` downloads them):')
+            for slug, adapter in ADAPTERS.items():
+                have = len(read_rows(slug))
+                state = f'{have} items prepared' if have else 'not downloaded'
+                self.stdout.write(f'  {slug}: {adapter.name} (default sample {adapter.default_sample}; {state})')
+            return
+        if options['slug'] not in ADAPTERS:
+            raise CommandError(f"Unknown external adapter {options['slug']!r}.")
+        from eval.benchmarks.install import install as _install
+
+        definitions, _missing = _external_definitions(options, [options['slug']])
+        if not definitions:
+            raise CommandError('No data for that benchmark: run `benchmark external --fetch` first.')
+        _install(self._user(options), definitions)
+        self.stdout.write(self.style.SUCCESS(
+            f"Installed {definitions[0]['name']} with {len(definitions[0]['cases'])} cases."))
+
+    def do_overall(self, options):
+        """Every prepared public benchmark, agent + bare, beside published results."""
+        from eval import benchmarks
+
+        options = {**options, 'group': 'external'}
+        bare = not options.get('no_bare')
+        definitions, missing = _external_definitions(options)
+        for slug in missing:
+            self.stdout.write(self.style.WARNING(f'- no data for {slug}: run `benchmark external --fetch`'))
+        if not definitions:
+            raise CommandError('No public-benchmark data is prepared. Run `benchmark external --fetch` first.')
+        chosen = list(definitions)
+        if options.get('with_internal'):
+            chosen += [s for s in benchmarks.suites().values() if s['group'] in ('capability', 'guardrail')]
+
+        _refuse_judge_as_agent(options)
+        model = _agent_model(options)
+        self.stdout.write(self.style.MIGRATE_HEADING('Overall eval plan'))
+        self.stdout.write(f'  agent model: {model}  |  bare control: {"yes" if bare else "no"}')
+        row = _model_row(model)
+        if row is not None and not row.is_active:
+            self.stdout.write(self.style.WARNING(
+                f'  {model} is retired in the model catalogue (is_active=False). Pick the active '
+                'id with --model, and update BENCHMARK_MODEL with CLAUDE.md.'))
+        for d in definitions:
+            self.stdout.write(f"  {d['name']}: {len(d['cases'])} cases on {d['agent']}")
+        if options.get('with_internal'):
+            self.stdout.write(f'  + {len(chosen) - len(definitions)} internal suites')
+        usd = _estimate_usd(definitions, model, bare=bare)
+        self.stdout.write(f'  estimated cost (public benchmarks, before caching): about ${usd:.2f}')
+        if _is_free_variant(model):
+            from django.conf import settings
+
+            requests = _estimate_requests(definitions, bare=bare)
+            per_minute = settings.OPENROUTER_FREE_REQUESTS_PER_MINUTE
+            per_day = settings.OPENROUTER_FREE_REQUESTS_PER_DAY
+            fits = (f'about {-(-requests // per_day)} day(s) of the daily cap' if per_day > 0
+                    else 'no daily cap set')
+            self.stdout.write(self.style.WARNING(
+                f'  {model} is a free checkpoint. Calls are paced to {per_minute} a minute and '
+                f'{per_day} a day per key (llm/free_tier.py; OPENROUTER_FREE_REQUESTS_PER_*). '
+                f'This plan makes about {requests} model requests: {fits}. Cases run one at a '
+                'time. At the daily cap the sweep stops and says so; lower --sample to fit a day.'))
+        if options.get('dry_run'):
+            self.stdout.write('Dry run: no model was called.')
+            return
+        self._cost_guard(definitions, options, bare=bare)
+        self._run_definitions(self._user(options), chosen, options, bare=bare)
+
+    def _cost_guard(self, definitions, options, *, bare: bool):
+        usd = _estimate_usd([d for d in definitions if d['group'] == 'external'],
+                            _agent_model(options), bare=bare)
+        limit = float(options.get('max_cost') or 0)
+        if usd > limit and not options.get('yes'):
+            raise CommandError(
+                f'Estimated about ${usd:.2f}, above --max-cost ${limit:.2f}. Lower --sample, '
+                'or raise --max-cost, or pass --yes.')
+
+
+def _external_filters(options) -> dict:
+    filters = {}
+    if options.get('level'):
+        filters['level'] = options['level']
+    length = options.get('length') or 'short'
+    filters['length'] = '' if length == 'all' else length
+    return filters
+
+
+def _external_definitions(options, slugs=None) -> tuple[list[dict], list[str]]:
+    """Suite definitions for the public benchmarks whose data is prepared.
+
+    Returns (definitions, slugs with no data). The sample is the adapter's
+    default (usually the whole set) unless `--sample` says otherwise; the same
+    seed always draws the same items.
+    """
+    from eval.benchmarks.external import ADAPTERS
+    from eval.benchmarks.external.fetch import cache_dir
+
+    definitions, missing = [], []
+    for slug in slugs or list(ADAPTERS):
         adapter = ADAPTERS.get(slug)
         if adapter is None:
             raise CommandError(f'Unknown external adapter {slug!r}.')
-        from eval.benchmarks.install import install as _install
-
-        user = self._user(options)
-        sample = options['sample'] or adapter.default_sample
-        seed = options['seed'] or 0
-        cases = adapter.load(cache_dir(), sample=sample, seed=seed)
-        suite_def = {
+        sample = options.get('sample') or adapter.default_sample
+        seed = options.get('seed') or 0
+        cases = adapter.load(cache_dir(), sample=sample, seed=seed, filters=_external_filters(options))
+        if not cases:
+            missing.append(slug)
+            continue
+        definitions.append({
             'slug': f'ext-{slug}', 'group': 'external',
             'name': f'External: {adapter.name} (n={len(cases)}, seed={seed})',
-            'agent': adapter.agent, 'proves': f'Seeded sample of {adapter.name}.',
-            'pass_threshold': 0.5, 'cases': cases,
-        }
-        _install(user, [suite_def])
-        self.stdout.write(self.style.SUCCESS(
-            f'Installed {suite_def["name"]} with {len(cases)} cases.'))
+            'agent': adapter.agent,
+            'proves': (f'{adapter.name}, a public benchmark, scored with its authors\' own scorer '
+                       f'({adapter.metric}).'),
+            'pass_threshold': adapter.pass_threshold,
+            # A free checkpoint allows 20 requests a minute: four cases at
+            # once would turn the cap into a column of ERRORs.
+            'concurrency': 1 if _is_free_variant(_agent_model(options)) else 4,
+            'cases': cases,
+        })
+    return definitions, missing
+
+
+def _agent_model(options) -> str:
+    from eval.benchmarks.install import benchmark_model
+
+    return options.get('model') or benchmark_model()[1]
+
+
+def _model_row(model: str):
+    from llm.models import AIModel
+
+    return AIModel.objects.filter(value=model).first()
+
+
+def _refuse_judge_as_agent(options) -> None:
+    """A judge grading its own model's answers cannot tell a bad rubric from a
+    bad answer (CLAUDE.md, "Model IDs"), and the 2026-09-20 scorecard did
+    exactly that. Refused before anything is spent."""
+    from django.conf import settings
+
+    model = _agent_model(options)
+    judge = getattr(settings, 'EVAL_JUDGE_MODEL', '')
+    if judge and model == judge:
+        raise CommandError(
+            f'The agent model and the judge model are both {model}. Pick another --model, or set '
+            'EVAL_JUDGE_MODEL to a different model for this run.')
+
+
+#: Model requests one agent case makes, roughly (plan, tool turns, answer).
+#: OpenRouter's free-tier caps themselves are settings, kept by `llm/free_tier.py`.
+REQUESTS_PER_AGENT_CASE = 6
+
+
+def _is_free_variant(model: str) -> bool:
+    return (model or '').endswith(':free')
+
+
+def _estimate_requests(definitions, *, bare: bool) -> int:
+    cases = sum(len(d['cases']) for d in definitions if d.get('group') == 'external')
+    return cases * (REQUESTS_PER_AGENT_CASE + (1 if bare else 0))
+
+
+#: Judge tokens per SimpleQA grade (the template is ~1,100 tokens).
+SIMPLEQA_JUDGE_TOKENS = 1_500
+#: Dollars per million tokens when a model has no catalogue price: high on purpose.
+UNKNOWN_PRICE_PER_M = 2.0
+
+
+def _price_per_m(model: str) -> float:
+    """Blended $/1M tokens (90% input, 10% output: agent turns are mostly prompt)."""
+    row = _model_row(model)
+    try:
+        inp = float(row.input_price_per_million)
+        out = float(row.output_price_per_million)
+    except (AttributeError, TypeError, ValueError):
+        return UNKNOWN_PRICE_PER_M
+    return 0.9 * inp + 0.1 * out
+
+
+def _estimate_usd(definitions, model: str, *, bare: bool) -> float:
+    """A ceiling-style estimate for public-benchmark runs, before prompt caching."""
+    from django.conf import settings
+
+    from eval.benchmarks.external import ADAPTERS
+
+    per_m = _price_per_m(model)
+    judge_per_m = _price_per_m(getattr(settings, 'EVAL_JUDGE_MODEL', ''))
+    total = 0.0
+    for d in definitions:
+        adapter = ADAPTERS.get(d['slug'].removeprefix('ext-'))
+        if adapter is None:
+            continue
+        n = len(d['cases'])
+        agent_tokens, bare_tokens = adapter.est_tokens
+        tokens = n * (agent_tokens + (bare_tokens if bare else 0))
+        total += tokens * per_m / 1e6
+        if adapter.slug == 'simpleqa-verified':
+            total += n * (2 if bare else 1) * SIMPLEQA_JUDGE_TOKENS * judge_per_m / 1e6
+    return total
 
 
 def _attempt_plan(chosen, repeats: int):
@@ -402,7 +635,7 @@ def _gold_rows() -> list[dict]:
         from eval.benchmarks.external.fetch import cache_dir
 
         rows: list[dict] = []
-        for slug in ('simpleqa', 'gaia'):
+        for slug in ('simpleqa-verified', 'gaia'):
             adapter = ADAPTERS.get(slug)
             if adapter is None or adapter.load is None:
                 continue
