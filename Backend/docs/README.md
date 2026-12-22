@@ -83,4 +83,5 @@ one line, so you do not have to open the file to see where it stands.
 | [GAP_REGISTER_TRIAGE_PLAN.md](GAP_REGISTER_TRIAGE_PLAN.md) | Re-check the ~140 open app-flow gaps (26 High) against today's code, then fix the Highs by mechanism | Proposed 2026-12-09 |
 | [NEXT_WORK_PROMPT.md](NEXT_WORK_PROMPT.md) | A ready-to-paste prompt that runs the five plans above as workstreams | Written 2026-12-09 |
 | [BUZZ_LEARNINGS_PLAN.md](BUZZ_LEARNINGS_PLAN.md) | What to borrow from Block's Buzz (hash-chained audit, agent presence, unified incident search, mission room) — and what not to | Proposed 2026-12-13. Nothing built; B1/B3 blocked on schema approval (§10) |
+| [CODE_FEATURE_PR_PLAN.md](CODE_FEATURE_PR_PLAN.md) | Code window: GitHub repo link → plan → build → PR, then a grouped review with comments, fix rounds and a merge gate | Proposed 2026-12-13 (drafted in OpenCode). Nothing built; schema not approved; under review |
 | [APP_FLOW_GAP_REVIEW.md](APP_FLOW_GAP_REVIEW.md) | The app-flow review, as a gap register | C19 fixed 2026-11-16. The rest open |
