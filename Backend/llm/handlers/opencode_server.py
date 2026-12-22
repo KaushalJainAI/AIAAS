@@ -35,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from decimal import Decimal, InvalidOperation
 from typing import Any, AsyncIterator, TYPE_CHECKING
 
@@ -241,6 +242,7 @@ class OpencodeFreeNode(BaseNodeHandler):
         # message is queued, and deltas before the subscription would be lost.
         stream_resp = None
         prompt_task: asyncio.Task | None = None
+        line_task: asyncio.Task | None = None
         terminal_error: Any = None
         succeeded = False
         try:
@@ -269,15 +271,26 @@ class OpencodeFreeNode(BaseNodeHandler):
                             json=prompt_body, auth=auth, timeout=15.0)
             )
 
+            # One deadline for the whole turn, not one per line: the server's
+            # keep-alives would push a per-line timeout forward forever. The
+            # prompt is watched beside the stream, because a refused prompt
+            # produces no event at all.
+            deadline = time.monotonic() + opencode_free.turn_timeout()
+            prompt_pending = True
             buffer = ""
             iterator = stream_resp.aiter_lines().__aiter__()
             while True:
-                try:
-                    line = await asyncio.wait_for(
-                        anext(iterator), timeout=opencode_free.turn_timeout())
-                except StopAsyncIteration:
-                    break
-                except asyncio.TimeoutError:
+                if line_task is None:
+                    line_task = asyncio.ensure_future(anext(iterator, None))
+                waiting = {line_task, prompt_task} if prompt_pending else {line_task}
+                done, _ = await asyncio.wait(
+                    waiting, timeout=max(0.0, deadline - time.monotonic()),
+                    return_when=asyncio.FIRST_COMPLETED)
+                if prompt_pending and prompt_task in done:
+                    prompt_pending = False
+                    if not self._accepted(prompt_task):
+                        break  # `finally` turns the refusal into the error
+                if not done or time.monotonic() >= deadline:
                     await self._interrupt(client, base, sid, auth)
                     yield {
                         "type": "error",
@@ -286,6 +299,11 @@ class OpencodeFreeNode(BaseNodeHandler):
                         "status": 408,
                     }
                     return
+                if line_task not in done:
+                    continue
+                line, line_task = line_task.result(), None
+                if line is None:
+                    break
                 if line.startswith("data:"):
                     buffer = f"{buffer}\n{line[5:]}".lstrip("\n")
                     continue
@@ -304,6 +322,9 @@ class OpencodeFreeNode(BaseNodeHandler):
             if terminal_error is None and not succeeded:
                 terminal_error = {"message": opencode_free.DOWN_MESSAGE, "status": 503}
         finally:
+            if line_task is not None:
+                line_task.cancel()
+                await asyncio.gather(line_task, return_exceptions=True)
             if prompt_task is not None and not prompt_task.done():
                 prompt_task.cancel()
                 await asyncio.gather(prompt_task, return_exceptions=True)
@@ -404,6 +425,8 @@ class OpencodeFreeNode(BaseNodeHandler):
             return None, data.get("error") or {"message": "OpenCode step failed", "status": 502}, False
         if kind == "session.execution.failed":
             return None, data.get("error") or {"message": "OpenCode execution failed", "status": 502}, False
+        if kind == "session.execution.interrupted":
+            return None, {"message": "OpenCode stopped the reply before it finished", "status": 503}, False
         if kind == "session.execution.succeeded" or kind == "session.idle":
             return None, None, True
         if kind == "permission.asked":
@@ -426,6 +449,13 @@ class OpencodeFreeNode(BaseNodeHandler):
                         json.dumps(data, default=str)[:300])
             return None, None, False
         return None, None, False
+
+    @staticmethod
+    def _accepted(prompt_task: asyncio.Task) -> bool:
+        """Whether the finished prompt request was taken by the server."""
+        if prompt_task.cancelled() or prompt_task.exception() is not None:
+            return False
+        return prompt_task.result().status_code == 200
 
     # ── session housekeeping ─────────────────────────────────────────────────
 

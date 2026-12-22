@@ -10,6 +10,12 @@ code under test.
 """
 from __future__ import annotations
 
+import asyncio
+import json
+import time
+from unittest import mock
+
+import httpx
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -19,7 +25,7 @@ from rest_framework.test import APIClient
 from llm import access
 from llm.access import LLMQuotaExhausted, LLMUnavailable, StreamAccumulator
 from llm.models import AIModel, AIProvider
-from llm.recorded import replay
+from llm.recorded import _installed, replay
 
 User = get_user_model()
 
@@ -128,6 +134,92 @@ class OpencodeFreeTests(TestCase):
         # differently. The cap refuses first, in words.
         with self.assertRaisesRegex(LLMQuotaExhausted, "free usage limit in this app"):
             async_to_sync(access.complete)(**self._kwargs())
+
+
+class _OpenStream(httpx.AsyncByteStream):
+    """An event stream that never closes: `first`, then keep-alives forever."""
+
+    def __init__(self, first: bytes = b"") -> None:
+        self.first = first
+
+    async def __aiter__(self):
+        if self.first:
+            yield self.first
+        while True:
+            await asyncio.sleep(0.02)
+            yield b": ping\n\n"
+
+
+@override_settings(**SETTINGS)
+class OpencodeFreeOpenStreamTests(TestCase):
+    """The event stream outlives the turn, as a real server's does.
+
+    A recording always ends, so it cannot show a turn that waits forever.
+    """
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user("ocfree-open", password="pw")
+
+    def _run(self, *, prompt_status=200, first=b"", turn_timeout=60.0, stop_after=8.0):
+        sent = []
+
+        async def answer(request):
+            sent.append(f"{request.method} {request.url.path}")
+            if request.url.path == "/api/session":
+                return httpx.Response(200, json={"data": {"id": "ses_open"}})
+            if request.url.path == "/api/event":
+                return httpx.Response(200, stream=_OpenStream(first))
+            if request.url.path.endswith("/prompt"):
+                return httpx.Response(prompt_status, json={"data": {}})
+            return httpx.Response(204)
+
+        async def collect():
+            accumulator = StreamAccumulator()
+            async with asyncio.timeout(stop_after):  # a hang fails here, not in CI's limit
+                async for chunk in access.stream(
+                        provider="opencode", model="muse-ember-1.1-free",
+                        prompt="Say hello.", system_message="", user_id=self.user.id):
+                    accumulator.add(chunk)
+            return accumulator
+
+        started = time.monotonic()
+        with _installed(answer, lambda request: httpx.Response(500)), \
+                mock.patch("llm.opencode_free.turn_timeout", return_value=turn_timeout):
+            try:
+                result = async_to_sync(collect)()
+            finally:
+                self.assertLess(time.monotonic() - started, 5)
+                self.assertIn("DELETE /api/session/ses_open", sent)
+        return result, sent
+
+    @staticmethod
+    def _event(kind, **data):
+        return f"data: {json.dumps({'type': kind, 'data': {'sessionID': 'ses_open', **data}})}\n\n".encode()
+
+    def test_a_refused_prompt_ends_the_turn_at_once(self):
+        result, _ = self._run(prompt_status=400)
+        self.assertIsNotNone(result.error)
+        self.assertIn("400", str(result.error))
+
+    def test_keep_alives_do_not_extend_the_turn(self):
+        result, sent = self._run(turn_timeout=0.4)
+        self.assertIn("too long", str(result.error))
+        self.assertIn("POST /api/session/ses_open/interrupt", sent)
+
+    def test_stopping_a_silent_turn_still_cleans_up(self):
+        with self.assertRaises(TimeoutError):
+            self._run(stop_after=0.4)
+
+    def test_an_interrupted_execution_ends_the_turn(self):
+        result, _ = self._run(first=self._event("session.execution.interrupted"))
+        self.assertIsNotNone(result.error)
+
+    def test_a_reply_finishes_while_the_stream_stays_open(self):
+        result, _ = self._run(first=self._event("session.text.delta", delta="Hi.")
+                              + self._event("session.execution.succeeded"))
+        self.assertIsNone(result.error)
+        self.assertEqual(result.content, "Hi.")
 
 
 @override_settings(**SETTINGS)
