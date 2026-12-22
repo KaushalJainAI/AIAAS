@@ -452,11 +452,13 @@ WORKSPACE_IDLE_SECONDS = int(os.environ.get('WORKSPACE_IDLE_SECONDS', '900'))
 WORKSPACE_DISK_GB = int(os.environ.get('WORKSPACE_DISK_GB', '5'))
 WORKSPACE_CPU_MINUTES_PER_DAY = int(os.environ.get('WORKSPACE_CPU_MINUTES_PER_DAY', '120'))
 # Dev-only docker engine (`workspaces/engines/docker_dev.py`); refused unless DEBUG is on.
-WORKSPACE_DOCKER_IMAGE = os.environ.get('WORKSPACE_DOCKER_IMAGE', 'python:3.12-bookworm')
+# The default image is built locally (`manage.py build_workspace_image`), never pulled.
+WORKSPACE_DOCKER_IMAGE = os.environ.get('WORKSPACE_DOCKER_IMAGE', 'aiaas-workspace:latest')
 WORKSPACE_DOCKER_RUNTIME = os.environ.get('WORKSPACE_DOCKER_RUNTIME', '')  # 'runsc' for gVisor
-WORKSPACE_DOCKER_MEMORY = os.environ.get('WORKSPACE_DOCKER_MEMORY', '2g')
+# A JVM, Node or Rust build needs more than 2g and, counting threads, more than 256 pids.
+WORKSPACE_DOCKER_MEMORY = os.environ.get('WORKSPACE_DOCKER_MEMORY', '4g')
 WORKSPACE_DOCKER_CPUS = os.environ.get('WORKSPACE_DOCKER_CPUS', '1')
-WORKSPACE_DOCKER_PIDS = int(os.environ.get('WORKSPACE_DOCKER_PIDS', '256'))
+WORKSPACE_DOCKER_PIDS = int(os.environ.get('WORKSPACE_DOCKER_PIDS', '1024'))
 
 # ---------------------------------------------------------------------------
 # Agent run checkpoints

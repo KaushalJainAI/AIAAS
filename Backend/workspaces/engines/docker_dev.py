@@ -7,6 +7,11 @@ container is started with the hardening the compute plan asks for: non-root
 user, read-only root filesystem, no capabilities, no new privileges, memory,
 CPU and process limits, and no docker socket.
 
+The default image (``workspaces/image/Dockerfile``) is built on this machine by
+``manage.py build_workspace_image`` and is never pulled: its name is not ours on
+any registry. A container made from an older build is replaced on the next
+``ensure``; the volume, and so the user's files, stays.
+
 Availability is gated twice. ``available()`` needs ``settings.DEBUG`` *and* a
 ``docker`` binary on the PATH, so a deployment (DEBUG off) can never reach this
 engine. ``workspaces/engine.py`` checks it before every call.
@@ -36,6 +41,18 @@ DEV_ONLY_MESSAGE = (
     'The docker workspace engine is for local development only and is not available here.'
 )
 HOME = '/home/user'
+DEFAULT_IMAGE = 'aiaas-workspace:latest'
+_NOT_BUILT = (
+    f'The workspace image {DEFAULT_IMAGE} is not built on this machine. From Backend/, run: '
+    'python manage.py build_workspace_image'
+)
+#: PATH for a command that carries a secret: system folders only, so a program
+#: planted in the user's writable home cannot stand in for `git` or `timeout`
+#: and read it.
+_SYSTEM_PATH = (
+    '/opt/cargo/bin:/usr/local/go/bin:/opt/java/openjdk/bin:/opt/maven/bin:/opt/gradle/bin:'
+    '/usr/share/dotnet:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+)
 _USER = '1000:1000'
 _UNREACHABLE = 'Docker is not reachable from the backend.'
 _ENV_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
@@ -124,31 +141,56 @@ async def _run(argv: list, *, env: dict, timeout: float, stdin: bytes | None = N
     return cp.returncode, cp.stdout or b'', cp.stderr or b''
 
 
-def _container_state(name: str) -> str | None:
-    """The container's state (running, exited, ...), or None when it does not exist."""
-    cp = _run_sync(['docker', 'inspect', '--format', '{{.State.Status}}', name], timeout=60)
+def _image() -> str:
+    return _setting('WORKSPACE_DOCKER_IMAGE', DEFAULT_IMAGE)
+
+
+def _image_id(image: str) -> str | None:
+    """The local image's id, or None when this machine does not have it."""
+    cp = _run_sync(['docker', 'image', 'inspect', '--format', '{{.Id}}', image], timeout=60)
     if cp.returncode != 0:
-        return None
+        if _no_such(cp.stderr):
+            return None
+        raise _failed(_UNREACHABLE, cp.stderr)
     return _text(cp.stdout).strip() or None
 
 
+def _container(name: str) -> tuple[str | None, str]:
+    """(state, image id) of the container; (None, '') when it does not exist."""
+    cp = _run_sync(
+        ['docker', 'inspect', '--format', '{{.State.Status}} {{.Image}}', name], timeout=60,
+    )
+    if cp.returncode != 0:
+        return None, ''
+    state, _, image_id = _text(cp.stdout).strip().partition(' ')
+    return state or None, image_id
+
+
+def _job_running(ws) -> bool:
+    from workspaces.models import WorkspaceJob
+
+    return WorkspaceJob.objects.filter(workspace=ws, status='running').exists()
+
+
 def _create_container(ws, name: str) -> None:
-    image = _setting('WORKSPACE_DOCKER_IMAGE', 'python:3.12-bookworm')
+    image = _image()
+    # Someone else could own this unqualified name on Docker Hub.
+    pull = ['--pull', 'never'] if image == DEFAULT_IMAGE else []
     runtime = _setting('WORKSPACE_DOCKER_RUNTIME', '')
-    memory = _setting('WORKSPACE_DOCKER_MEMORY', '2g')
+    memory = _setting('WORKSPACE_DOCKER_MEMORY', '4g')
     cpus = _setting('WORKSPACE_DOCKER_CPUS', '1')
-    pids = int(_setting('WORKSPACE_DOCKER_PIDS', 256))
+    pids = int(_setting('WORKSPACE_DOCKER_PIDS', 1024))
     volume = f'{name}:{HOME}'
 
     # The volume is created empty and owned by root; the user must own /home/user.
     cp = _run_sync(
-        ['docker', 'run', '--rm', '-v', volume, image, 'chown', _USER, HOME], timeout=600,
+        ['docker', 'run', '--rm', *pull, '-v', volume, image, 'chown', _USER, HOME], timeout=600,
     )
     if cp.returncode != 0:
         raise _failed('Could not prepare the workspace disk.', cp.stderr)
 
     argv = [
-        'docker', 'run', '-d', '--init',
+        'docker', 'run', '-d', '--init', *pull,
         '--name', name,
         '--user', _USER,
         '-e', f'HOME={HOME}',
@@ -180,7 +222,19 @@ def ensure(user):
     ws, _ = Workspace.objects.get_or_create(user=user, defaults={'status': 'creating'})
     name = _name(ws)
     try:
-        state = _container_state(name)
+        image_id = _image_id(_image())
+        if image_id is None and _image() == DEFAULT_IMAGE:
+            raise WorkspaceError(_NOT_BUILT)
+        state, built_from = _container(name)
+        # A stopped container has no processes, so only a running one can be
+        # busy with a job.
+        if (state is not None and image_id is not None and built_from != image_id
+                and not (state == 'running' and _job_running(ws))):
+            # `rm` without `-v`: the named volume, with the user's files, stays.
+            cp = _run_sync(['docker', 'rm', '-f', name], timeout=120)
+            if cp.returncode != 0:
+                raise _failed('Could not replace the old workspace container.', cp.stderr)
+            state = None
         if state is None:
             _create_container(ws, name)
         elif state != 'running':
@@ -212,6 +266,8 @@ async def exec(ws, cmd: str, *, cwd: str = '', env: dict | None = None,
     # `docker exec` client below would leave it running. The client's own
     # limit is a little longer, as a backstop.
     seconds = max(1, int(timeout))
+    if extra and _image() == DEFAULT_IMAGE:
+        argv += ['-e', f'PATH={_SYSTEM_PATH}']
     argv += [_name(ws), 'timeout', '-k', '5', str(seconds), 'sh', '-c', cmd]
     code, out, err = await _run(argv, env=_host_env(extra), timeout=seconds + 15, stdin=stdin)
     return {'exit_code': code, 'stdout': _text(out), 'stderr': _text(err)}

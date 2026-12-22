@@ -6,15 +6,19 @@ positional argument, and reap.
 """
 import asyncio
 import subprocess
+from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth.models import User
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 
 from workspaces import engine
 from workspaces.engine import WorkspaceError
 from workspaces.engines import docker_dev
+from workspaces.models import Workspace, WorkspaceJob
 
 DEV_MSG = 'The docker workspace engine is for local development only and is not available here.'
 NONE_MSG = 'No workspace engine is configured on this platform.'
@@ -58,6 +62,21 @@ def _sync_result(returncode=0, stdout=b'', stderr=b''):
 
 
 DOCKER_ON = override_settings(DEBUG=True, WORKSPACE_ENGINE='docker')
+
+IMAGE_ID = 'sha256:' + 'a' * 64
+OLD_ID = 'sha256:' + 'b' * 64
+
+
+def _image_found(image_id=IMAGE_ID):
+    return _sync_result(stdout=f'{image_id}\n'.encode())
+
+
+def _image_missing():
+    return _sync_result(returncode=1, stderr=b'Error response from daemon: No such image: x')
+
+
+def _container_is(state, image_id=IMAGE_ID):
+    return _sync_result(stdout=f'{state} {image_id}\n'.encode())
 
 
 @DOCKER_ON
@@ -103,24 +122,27 @@ class DockerEngineTests(TestCase):
                        WORKSPACE_DOCKER_CPUS='1', WORKSPACE_DOCKER_PIDS=256)
     def test_ensure_builds_the_hardened_run_argv(self):
         name = f'aiaas-ws-{self.user.id}'
-        # inspect says missing, then the chown run, then the real run: all succeed.
-        results = [_sync_result(returncode=1), _sync_result(), _sync_result()]
+        # image present, container missing, then the chown run and the real run.
+        results = [_image_found(), _sync_result(returncode=1), _sync_result(), _sync_result()]
         with patch(SYNC_RUN, side_effect=results) as run:
             ws = engine.ensure(self.user)
 
-        inspect_argv = run.call_args_list[0].args[0]
+        self.assertEqual(run.call_args_list[0].args[0][:3], ['docker', 'image', 'inspect'])
+        inspect_argv = run.call_args_list[1].args[0]
         self.assertEqual(inspect_argv[:2], ['docker', 'inspect'])
         self.assertIn(name, inspect_argv)
 
-        chown_argv = run.call_args_list[1].args[0]
+        chown_argv = run.call_args_list[2].args[0]
         self.assertEqual(
             chown_argv,
             ['docker', 'run', '--rm', '-v', f'{name}:/home/user',
              'python:3.12-bookworm', 'chown', '1000:1000', '/home/user'],
         )
 
-        argv = run.call_args_list[2].args[0]
+        argv = run.call_args_list[3].args[0]
         self.assertEqual(argv[:2], ['docker', 'run'])
+        # A configured image of the operator's own may be pulled, as before.
+        self.assertNotIn('--pull', argv)
         self.assertEqual(argv[argv.index('--name') + 1], name)
         self.assertEqual(argv[argv.index('--user') + 1], '1000:1000')
         self.assertIn('--read-only', argv)
@@ -142,18 +164,81 @@ class DockerEngineTests(TestCase):
 
     @override_settings(WORKSPACE_DOCKER_RUNTIME='runsc')
     def test_ensure_adds_the_gvisor_runtime_when_set(self):
-        results = [_sync_result(returncode=1), _sync_result(), _sync_result()]
+        results = [_image_found(), _sync_result(returncode=1), _sync_result(), _sync_result()]
         with patch(SYNC_RUN, side_effect=results) as run:
             engine.ensure(self.user)
-        argv = run.call_args_list[2].args[0]
+        argv = run.call_args_list[3].args[0]
         self.assertEqual(argv[argv.index('--runtime') + 1], 'runsc')
 
     def test_ensure_starts_a_stopped_container_instead_of_creating(self):
-        results = [_sync_result(stdout=b'exited\n'), _sync_result()]
+        results = [_image_found(), _container_is('exited'), _sync_result()]
+        with patch(SYNC_RUN, side_effect=results) as run:
+            engine.ensure(self.user)
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(run.call_args_list[2].args[0][:2], ['docker', 'start'])
+
+    # --- the default image -----------------------------------------------
+
+    def test_missing_default_image_says_how_to_build_it_and_creates_nothing(self):
+        with patch(SYNC_RUN, side_effect=[_image_missing()]) as run:
+            with self.assertRaisesMessage(WorkspaceError, 'python manage.py build_workspace_image'):
+                engine.ensure(self.user)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(Workspace.objects.get(user=self.user).status, 'failed')
+
+    def test_a_docker_error_is_not_reported_as_a_missing_image(self):
+        broken = _sync_result(returncode=1, stderr=b'Cannot connect to the Docker daemon')
+        with patch(SYNC_RUN, side_effect=[broken]):
+            with self.assertRaisesMessage(WorkspaceError, 'Docker is not reachable'):
+                engine.ensure(self.user)
+
+    def test_the_default_image_is_never_pulled(self):
+        results = [_image_found(), _sync_result(returncode=1), _sync_result(), _sync_result()]
+        with patch(SYNC_RUN, side_effect=results) as run:
+            engine.ensure(self.user)
+        for call in run.call_args_list[2:]:
+            argv = call.args[0]
+            self.assertEqual(argv[argv.index('--pull') + 1], 'never')
+            self.assertIn('aiaas-workspace:latest', argv)
+
+    def test_default_limits(self):
+        results = [_image_found(), _sync_result(returncode=1), _sync_result(), _sync_result()]
+        with patch(SYNC_RUN, side_effect=results) as run:
+            engine.ensure(self.user)
+        argv = run.call_args_list[3].args[0]
+        self.assertEqual(argv[argv.index('--memory') + 1], '4g')
+        self.assertEqual(argv[argv.index('--pids-limit') + 1], '1024')
+
+    # --- a rebuilt image -------------------------------------------------
+
+    def test_a_changed_image_replaces_the_container_and_keeps_the_volume(self):
+        for state in ('running', 'exited'):
+            results = [_image_found(), _container_is(state, OLD_ID), _sync_result(),
+                       _sync_result(), _sync_result()]
+            with patch(SYNC_RUN, side_effect=results) as run:
+                engine.ensure(self.user)
+            argvs = [call.args[0] for call in run.call_args_list]
+            self.assertEqual(argvs[2], ['docker', 'rm', '-f', f'aiaas-ws-{self.user.id}'])
+            self.assertEqual(argvs[4][:3], ['docker', 'run', '-d'])
+            self.assertFalse(any(argv[:2] == ['docker', 'volume'] for argv in argvs))
+
+    def test_a_running_job_keeps_the_old_container(self):
+        ws = Workspace.objects.create(user=self.user)
+        WorkspaceJob.objects.create(workspace=ws, user=self.user, name='build', cmd='make')
+        results = [_image_found(), _container_is('running', OLD_ID)]
         with patch(SYNC_RUN, side_effect=results) as run:
             engine.ensure(self.user)
         self.assertEqual(run.call_count, 2)
-        self.assertEqual(run.call_args_list[1].args[0][:2], ['docker', 'start'])
+
+    def test_secret_commands_look_only_in_system_folders(self):
+        create, calls = _async_exec(FakeProc())
+        with patch(ASYNC_EXEC, new=create):
+            asyncio.run(engine.exec(self.ws, 'true', env={'GH_TOKEN': FAKE_TOKEN}))
+            asyncio.run(engine.exec(self.ws, 'true'))
+        pinned = [part for part in calls[0][0] if part.startswith('PATH=')]
+        self.assertEqual(len(pinned), 1)
+        self.assertNotIn('/home/', pinned[0])
+        self.assertFalse(any(part.startswith('PATH=') for part in calls[1][0]))
 
     # --- exec: secrets by name only --------------------------------------
 
@@ -243,3 +328,20 @@ class DockerEngineTests(TestCase):
             asyncio.run(engine.destroy(self.ws))
         self.assertEqual(calls[0][0][:3], ['docker', 'rm', '-f'])
         self.assertEqual(calls[1][0][:3], ['docker', 'volume', 'rm'])
+
+
+@DOCKER_ON
+class BuildImageCommandTests(TestCase):
+    def test_without_docker_it_says_what_is_needed(self):
+        with patch(WHICH, return_value=None):
+            with self.assertRaisesMessage(CommandError, 'Docker installed'):
+                call_command('build_workspace_image')
+
+    def test_builds_the_default_tag_from_the_image_folder_alone(self):
+        with patch(WHICH, return_value='/usr/bin/docker'), \
+                patch(SYNC_RUN, return_value=_sync_result()) as run:
+            call_command('build_workspace_image', stdout=StringIO())
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[:4], ['docker', 'build', '-t', 'aiaas-workspace:latest'])
+        self.assertTrue(argv[4].replace('\\', '/').endswith('workspaces/image'))
+        self.assertNotIn('shell', run.call_args.kwargs)
