@@ -21,15 +21,18 @@ from __future__ import annotations
 import logging
 import re
 import shlex
+import uuid
 
 from adrf.decorators import api_view as async_api_view
 from asgiref.sync import sync_to_async
 from django.db import IntegrityError, transaction
 from drf_spectacular.utils import extend_schema
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 
+from core.http.throttling import WorkspaceCloneThrottle
 from credentials.refs import redact
 
 from . import engine as ws_engine
@@ -120,6 +123,15 @@ _NAME_RULE = ('The project name must start with a letter or digit, use only '
 _NO_ENGINE = 'No workspace engine is configured on this platform.'
 _RUNNING_JOB = ('A background job is running in your workspace. Wait for it to '
                 'finish, then add the repo again.')
+_PATH_TAKEN = ('A folder with this name already exists in your workspace. '
+               'Choose another project name.')
+_NOT_FOUND = ('GitHub could not find this repository. If it is private, connect a '
+              'GitHub token in Connections first.')
+_NOT_FOUND_WITH_TOKEN = ('GitHub could not find this repository, or your GitHub token '
+                         'does not have access to it.')
+#: git's stderr when the repo is missing or a token cannot see it (case-insensitive).
+_ACCESS_FAILURES = ('authentication failed', 'could not read username',
+                    'could not read password', 'repository not found')
 
 
 def _error(status: int, message: str) -> Response:
@@ -161,34 +173,83 @@ async def _default_branch(ws, path: str) -> str:
     return 'main'
 
 
+async def _path_exists(ws, path: str) -> bool:
+    result = await ws_engine.exec(ws, f'test -e {shlex.quote(path)}', cwd=_HOME, timeout=30)
+    return result.get('exit_code') == 0
+
+
+async def _discard(ws, path: str) -> None:
+    """Remove a folder this request built. Best effort: never raises, never logs output.
+
+    Callers pass only paths made from this request's own values, so a failure
+    here cannot touch someone else's folder, and it must not hide the error
+    that led here.
+    """
+    try:
+        result = await ws_engine.exec(
+            ws, f'rm -rf -- {shlex.quote(path)}', cwd=_HOME, timeout=60)
+        if result.get('exit_code') != 0:
+            logger.warning('[workspaces] could not remove %s', path)
+    except Exception:  # noqa: BLE001 — the original error matters more than this
+        logger.warning('[workspaces] could not remove %s', path)
+
+
+def _clone_failure(result: dict, token: str) -> Response:
+    stderr = result.get('stderr') or ''
+    if any(marker in stderr.lower() for marker in _ACCESS_FAILURES):
+        return _error(400, _NOT_FOUND_WITH_TOKEN if token else _NOT_FOUND)
+    lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
+    last = lines[-1] if lines else ''
+    detail = redact(last, [token] if token else [])[:_DETAIL_CHARS]
+    return Response(
+        {'error': 'The repository could not be cloned.', 'detail': detail},
+        status=502)
+
+
 async def _clone(user, owner: str, repo: str, name: str, token: str):
-    """Clone the repo into the workspace. Returns (project fields) or a Response."""
-    path = f'{_PROJECTS_DIR}/{name}'
+    """Clone the repo into a folder unique to this request, then move it into place.
+
+    Returns the project fields (with the workspace, for a later cleanup) or a
+    Response. The clone lands in `tmp`, so a folder left by an earlier attempt
+    cannot make `mv` fail; `mv -T` then fails only if `final` is a non-empty
+    folder, which is the same 409 as an existing one. Once the clone starts,
+    every failure removes `tmp` (never `final`).
+    """
+    final = f'{_PROJECTS_DIR}/{name}'
+    tmp = f'{_PROJECTS_DIR}/.clone-{uuid.uuid4().hex}'
     url = f'https://github.com/{owner}/{repo}.git'
+    ws = None
+    started = moved = False
     try:
         if token and await sync_to_async(_running_job)(user):
             return _error(409, _RUNNING_JOB)
         ws = await sync_to_async(ws_engine.ensure)(user)
+        if await _path_exists(ws, final):
+            return _error(409, _PATH_TAKEN)
+        started = True
         if token:
             # A clone with a token restarts the workspace; stop leftovers first.
             await ws_engine.reap(ws)
         command = github.git_auth_command(
-            'clone --no-tags -- ' + shlex.quote(url) + ' ' + shlex.quote(path))
+            'clone --no-tags -- ' + shlex.quote(url) + ' ' + shlex.quote(tmp))
         result = await ws_engine.exec(
             ws, command, cwd=_HOME, env={'GH_TOKEN': token} if token else None,
             timeout=_CLONE_TIMEOUT_S)
         if result.get('exit_code') != 0:
-            lines = [ln.strip() for ln in (result.get('stderr') or '').splitlines()
-                     if ln.strip()]
-            last = lines[-1] if lines else ''
-            detail = redact(last, [token] if token else [])[:_DETAIL_CHARS]
-            return Response(
-                {'error': 'The repository could not be cloned.', 'detail': detail},
-                status=502)
-        branch = await _default_branch(ws, path)
+            return _clone_failure(result, token)
+        branch = await _default_branch(ws, tmp)
+        result = await ws_engine.exec(
+            ws, f'mv -T -- {shlex.quote(tmp)} {shlex.quote(final)}',
+            cwd=_HOME, timeout=60)
+        if result.get('exit_code') != 0:
+            return _error(409, _PATH_TAKEN)
+        moved = True
     except WorkspaceError as exc:
         return _error(503, redact(str(exc), [token] if token else []))
-    return {'default_branch': branch, 'workspace_path': path}
+    finally:
+        if started and not moved:
+            await _discard(ws, tmp)
+    return {'default_branch': branch, 'workspace_path': final, 'workspace': ws}
 
 
 @extend_schema(methods=['GET'], responses={200: CodeProjectListSerializer})
@@ -205,6 +266,7 @@ async def _clone(user, owner: str, repo: str, name: str, token: str):
 )
 @async_api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
+@throttle_classes([AnonRateThrottle, UserRateThrottle, WorkspaceCloneThrottle])
 async def projects(request):
     """List the caller's workspace projects, or clone a GitHub repo as a new one."""
     if request.method == 'GET':
@@ -252,8 +314,13 @@ async def projects(request):
             github_secret_ref='github.token' if token else '',
         )
     except IntegrityError:
-        # A concurrent request saved the same name first.
+        # A concurrent request saved the same name first. That row owns this
+        # name and path, so the folder stays.
         return _error(409, 'You already have a project with this name.')
+    except BaseException:
+        # This request moved the folder into place, so this request removes it.
+        await _discard(cloned['workspace'], cloned['workspace_path'])
+        raise
     return Response(CodeProjectSerializer(project).data, status=201)
 
 

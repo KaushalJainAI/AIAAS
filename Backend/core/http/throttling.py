@@ -315,3 +315,17 @@ class UploadThrottle(TestClientExemptMixin, UserRateThrottle):
         if request.method != 'POST':
             return True
         return super().allow_request(request, view)
+
+
+class WorkspaceCloneThrottle(TestClientExemptMixin, UserRateThrottle):
+    """Per-user bucket for cloning a GitHub repo into the workspace, POST only.
+
+    A clone can restart the workspace and run for minutes, so it gets a small
+    hourly cap. Listing projects on the same route is never counted.
+    """
+    scope = 'workspace_clone'
+
+    def allow_request(self, request, view):
+        if request.method != 'POST':
+            return True
+        return super().allow_request(request, view)

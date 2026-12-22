@@ -551,6 +551,9 @@ REST_FRAMEWORK = {
         'speak': '120/hour',
         # The link preview in the side pane: one paid browser call per request.
         'browser_preview': '20/hour',
+        # Cloning a GitHub repo into the workspace (POST only): each clone can
+        # restart the workspace and run for minutes.
+        'workspace_clone': '10/hour',
         'password_reset': '10/hour',
         'password_change': '10/hour',
         # Resending the verification email (U5): each send is an email.
