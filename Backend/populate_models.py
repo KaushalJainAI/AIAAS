@@ -436,6 +436,9 @@ RETIRED_MODEL_VALUES = [
     "gpt-6-astra",                          # superseded by gpt-6.3-astra, $8/$40 against $10/$50
     "gpt-image-2.5-sunburst",               # superseded by gpt-image-2.6-sunburst (AA image arena 1266 vs 1227)
     "gpt-image-2.5-flare",                  # superseded by gpt-image-2.6-flare (1228 vs 1213, about 50% faster)
+    # Thirteenth wave (2026-12-22): delisted on live OpenRouter /v1/models
+    "meta/muse-ember-1.1:free",             # delisted; paid meta/muse-ember-1.1 is now live ($0.07/$0.35)
+    "meta/muse-spark-1.3-contributor",      # delisted; EVAL_JUDGE_MODEL moved to meta/muse-ember-1.1
 ]
 
 
@@ -893,6 +896,21 @@ def populate():
                 # the index and speed are AA's leaderboard of 2026-12-12. The
                 # per-row reasons for what left are on RETIRED_MODEL_VALUES.
                 #
+                # --- Thirteenth wave (2026-12-22, verified against live OpenRouter /v1/models) ---
+                m("Anthropic Claude Opus 5.6", "anthropic/claude-opus-5.6", caps={**VISION_CAPS, "document_input": True}, input_price="4.0000", output_price="20.0000", cached_price="0.2000", cache_write_price="5.0000", context=1000000, effort=EFFORT_TOGGLEABLE, description="Released 2026-12-21. 1M context, tools, vision and documents."),
+                m("Anthropic Claude Sonnet 5.6", "anthropic/claude-sonnet-5.6", caps={**VISION_CAPS, "document_input": True}, input_price="2.0000", output_price="10.0000", cached_price="0.1000", cache_write_price="2.5000", context=1000000, effort=EFFORT_TOGGLEABLE, description="Released 2026-12-21. Balanced Claude 5.6 tier, 1M context."),
+                m("DeepSeek V4.1 Flash 1214", "deepseek/deepseek-v4.1-flash-1214", caps=VISION_CAPS, input_price="0.1500", output_price="0.6000", cached_price="0.0030", context=1048576, effort=EFFORT_TOGGLEABLE, description="December 14 snapshot of DeepSeek V4.1 Flash, 1M context."),
+                m("Google Gemini Helium", "google/gemini-helium", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="1.5000", output_price="7.5000", cached_price="0.0750", context=1048576, effort=EFFORT_STANDARD, description="Live 2026-12-18. Full multimodal (text, image, audio, video, docs)."),
+                m("Meta Muse Glimmer 1.5", "meta/muse-glimmer-1.5", caps={**VISION_CAPS, "video_input": True}, input_price="0.3000", output_price="1.2000", cached_price="0.0400", context=1048576, description="Released 2026-12-18. 1M context, text, image and video."),
+                m("Meta Muse Ember 1.1", "meta/muse-ember-1.1", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="0.0700", output_price="0.3500", cached_price="0.0020", context=1048576, description="Live paid successor to Muse Ember (and replaces delisted :free checkpoint & Muse Spark 1.3 Contributor judge)."),
+                m("Mistral 5 Flash", "mistralai/mistral-5-flash", caps=VISION_CAPS, input_price="0.0800", output_price="0.2400", cached_price="0.0100", context=1048576, effort=EFFORT_STANDARD, description="Released 2026-12-17. Fast 1M context vision model."),
+                m("Mistral 5 Nano", "mistralai/mistral-5-nano", caps=VISION_CAPS, input_price="0.0400", output_price="0.1200", cached_price="0.0050", context=1048576, effort=EFFORT_STANDARD, description="Released 2026-12-17. Ultra-cheap 1M context vision model."),
+                m("Prime Intellect Intellect 4", "prime-intellect/intellect-4", caps=CHAT_CAPS, input_price="0.1000", output_price="0.4000", cached_price="0.0100", context=1048576, description="Released 2026-12-19. 1M context reasoning and tool-calling."),
+                m("Prime Intellect Intellect 4 Free", "prime-intellect/intellect-4:free", True, caps=CHAT_CAPS, input_price="0.0000", output_price="0.0000", context=1048576, description="Free tier of Intellect 4 under OpenRouter free-tier limits."),
+                m("Subquadratic Savant 1.5", "subquadratic/subq-savant-1.5", caps={**VISION_CAPS, "document_input": True}, input_price="0.0500", output_price="0.2500", cached_price="0.0050", context=4194304, description="Released 2026-12-21. 4M context, vision and docs."),
+                m("Amazon Ergo 1.0", "amazon/ergo-1.0", caps=CHAT_CAPS, input_price="1.0000", output_price="3.0000", cached_price="0.0300", context=1048576, description="Released 2026-12-01. 1M context reasoning and tool-calling."),
+                m("Recursive Flint v1.1 Free", "recursive/flint-v1.1:free", True, caps=CHAT_CAPS, input_price="0.0000", output_price="0.0000", context=262144, description="Free tier tool-calling reasoning model."),
+                m("ScaleDown Toolcall Fast Free", "scaledown/toolcall-fast:free", True, caps=CHAT_CAPS, input_price="0.0000", output_price="0.0000", context=100000, description="Free fast tool-calling model."),
                 # --- anthropic: Fable 5.2 leads the whole board (65 at
                 # 108 tok/s); Haiku 5.5 is the cheap fast pick (37 at 257
                 # tok/s for $0.10/$0.50). Opus and Sonnet 5.5 retire below.
@@ -915,15 +933,8 @@ def populate():
                 # Spark 1.3 Contributor is the eval judge (EVAL_JUDGE_MODEL)
                 # and Llama 4 Scout the auto reviewer, OCR and image-injection
                 # model, so both stay as plumbing.
-                m("Meta Muse Spark 1.3 Contributor", "meta/muse-spark-1.3-contributor", caps={**VISION_CAPS, "video_input": True, "document_input": True}, input_price="0.1000", output_price="0.2000", cached_price="0.0020", context=1048576),
                 m("Meta Muse Wonder", "meta/muse-wonder", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="4.0000", output_price="20.0000", cached_price="0.2000", context=1048576, description="Meta flagship, released 2026-10-12. AA index 44 at about 103 tok/s."),
                 m("Meta Muse Ember", "meta/muse-ember", caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="0.1000", output_price="0.5000", cached_price="0.0040", cache_write_price="0.1250", context=1048576, description="Released 2026-11-09. AA index 36 at about 264 tok/s - the fastest cheap row."),
-                # Muse Ember 1.1's free checkpoint (2026-12-12): Ember's
-                # successor at $0, so it wins on cost outright. The paid 1.1
-                # is not on OpenRouter yet, so this is the only 1.1 route.
-                # Free means OpenRouter's free-tier rate limits, not a cheap
-                # bulk route: the benchmark uses it on small samples.
-                m("Meta Muse Ember 1.1 Free", "meta/muse-ember-1.1:free", True, caps={**VISION_CAPS, "video_input": True, "audio_input": True, "document_input": True}, input_price="0.0000", output_price="0.0000", context=1048576, description="Released 2026-12-08. Muse Ember's successor; the free checkpoint, under OpenRouter's free-tier rate limits."),
                 m("Meta Llama 4 Scout", "meta-llama/llama-4-scout", caps=VISION_CAPS, input_price="0.1000", output_price="0.3000", context=1310720),
                 # --- minimax: M4 (47 at 77 tok/s, $0.80/$3.10) is on the
                 # frontier and beats Kimi K3.1 Pro; M3.1 Flash retires below.

@@ -462,7 +462,7 @@ class InstallTests(TestCase):
         # CLAUDE.md "Model IDs" is where these are decided; this pins the code to it.
         from django.conf import settings
 
-        self.assertEqual(settings.EVAL_JUDGE_MODEL, 'meta/muse-spark-1.3-contributor')
+        self.assertEqual(settings.EVAL_JUDGE_MODEL, 'meta/muse-ember-1.1')
         self.assertEqual(bench_agents.BENCHMARK_MODEL, 'deepseek/deepseek-v4.1-flash')
         self.assertNotEqual(settings.EVAL_JUDGE_MODEL, bench_agents.BENCHMARK_MODEL)
 
