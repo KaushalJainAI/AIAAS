@@ -1,9 +1,9 @@
 # Code: repo → plan → pull request → grouped review → gated merge (v4)
 
-**Status (2026-12-22).** Slice 1 is on `develop` (H-224). The schema in §4 is
-**not approved**; no migration may be written until the owner approves it.
-v4 replaces the OpenCode draft (v3, commit `6ef4d38`) after a review against
-the code.
+**Status (2026-12-22).** Slice 1 is on `develop` (H-224). The schema in §4 was
+**approved by the owner on 2026-12-22** and is migration
+`workspaces.0005_code_feature_review`. v4 replaces the OpenCode draft (v3, commit
+`6ef4d38`) after a review against the code.
 
 ## 1. What it does
 
@@ -59,7 +59,7 @@ Left out on purpose: a global tracker, sidebar badges, an apps card and SEO entr
 - **Merge is a button, never an agent tool.**
 - Every run goes through `start_agent_run`, with a named caller so the spend cap applies.
 
-## 4. Schema for approval
+## 4. Schema (approved 2026-12-22)
 
 Six new tables in `workspaces`. **No existing table changes and no existing row
 is touched.** All run links are `SET_NULL`, so deleting a run never deletes a review.
