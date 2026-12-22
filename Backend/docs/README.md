@@ -73,6 +73,7 @@ one line, so you do not have to open the file to see where it stands.
 | [COMPUTE_ISOLATION_PLAN.md](COMPUTE_ISOLATION_PLAN.md) | A private machine per user | Proposed (for discussion). Nothing built |
 | [MOBILE_APP_PLAN.md](MOBILE_APP_PLAN.md) | The React Native (Expo) mobile app | Built and bundling. Not run on a device |
 | [UI_REDESIGN_PLAN.md](UI_REDESIGN_PLAN.md) | The UI redesign | Proposed 2026-11-11. B3 and B12 built 2026-12-09 (H-194); the rest not started |
+| [PAGE_REDESIGN_PLAN.md](PAGE_REDESIGN_PLAN.md) | Page-by-page redesign: the question each page answers | Proposed 2026-12-22. Nothing built |
 | [RECENT_PAGES_PLAN.md](RECENT_PAGES_PLAN.md) | Jump back to the pages you last used (recent-apps style) | Proposed 2026-11-26. Not built |
 | [KEYBOARD_SHORTCUTS_PLAN.md](KEYBOARD_SHORTCUTS_PLAN.md) | Standard keyboard shortcuts across the web app | Proposed 2026-11-26. Not built |
 | [IMPROVEMENT_SPRINT_2026_12.md](IMPROVEMENT_SPRINT_2026_12.md) | The parallel improvement sprint of 2026-12-09: four workstreams, how they were merged, what is open | Built 2026-12-09 (H-192..H-195), undeployed, not checked by hand |
