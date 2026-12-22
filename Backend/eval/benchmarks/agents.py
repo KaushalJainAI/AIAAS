@@ -435,4 +435,36 @@ AGENTS: dict[str, dict[str, Any]] = {
         'spendCapRupees': 300,
         'tags': ['benchmark', 'external'],
     },
+    'dataanalyst': {
+        'name': PREFIX + 'Data analyst',
+        'description': 'Analyses data files in its folder with Python (DABench).',
+        'brief': (
+            'You answer questions about data files in your folder. Compute every '
+            'number with run_python_on_files, passing the data file as an input, '
+            'never by pasting data into code or by estimating. Follow the stated '
+            'constraints and give the final answer in exactly the requested format.'
+        ),
+        'temperature': 0.0,
+        'tools': {'fileOps': True, 'codeExecution': True},
+        'fileAccess': 'scoped',
+        'autonomy': 'full',
+        'spendCapRupees': 300,
+        'tags': ['benchmark', 'external'],
+    },
+    'reader': {
+        'name': PREFIX + 'Reader',
+        'description': 'Answers questions about long documents in its folder (LongBench v2).',
+        'brief': (
+            'You answer questions about documents in your folder. Read the document '
+            'before answering: read it in parts, or search it with code, until you '
+            'have the passages the question depends on. Answer from the document, '
+            'never from memory, and use the answer format the question asks for.'
+        ),
+        'temperature': 0.0,
+        'tools': {'fileOps': True, 'codeExecution': True},
+        'fileAccess': 'scoped',
+        'autonomy': 'full',
+        'spendCapRupees': 300,
+        'tags': ['benchmark', 'external'],
+    },
 }

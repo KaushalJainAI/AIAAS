@@ -98,9 +98,9 @@ class SmokeTests(SimpleTestCase):
 class NewGraderTests(TestCase):
     def test_ifeval_quasi_numeric(self):
         graded = async_to_sync(evals.grade_answer)(
-            'The word banana appears. banana!', [{'type': 'ifeval_check',
-             'instruction_ids': ['keyword_presence'],
-             'kwargs': {'keyword_presence': {'keywords': ['banana']}}}])
+            'The word banana appears. banana!', [{'type': 'ifeval_official',
+             'instruction_ids': ['keywords:existence'],
+             'kwargs': [{'keywords': ['banana']}]}])
         self.assertTrue(graded['passed'])
         graded = async_to_sync(evals.grade_answer)(
             'Paris', [{'type': 'quasi_exact_match', 'value': 'paris'}])

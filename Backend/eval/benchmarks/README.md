@@ -57,11 +57,12 @@ python manage.py benchmark run --user you@example.com  # scorecard shows vs-base
 # Judge calibration (paid — ask first)
 python manage.py benchmark calibrate --user you@example.com [--source handwritten|gold|all]
 
-# External datasets (seeded samples, ≤ $1 each by default; never committed)
-python manage.py benchmark external --slug ifeval
-python manage.py benchmark external --slug ifeval --sample 30 --seed 0
-python manage.py benchmark run --group external --user you@example.com
-python manage.py benchmark run --group external --bare --user you@example.com  # + platform-tax control
+# Public benchmarks, compared with published results (see "Public benchmarks" below)
+pip install -r requirements-eval.txt               # once: the official scorers' libraries
+python manage.py benchmark external --fetch         # free: download + prepare every dataset
+python manage.py benchmark external                 # free: what is downloaded
+python manage.py benchmark overall --dry-run --model <id>                       # free: plan + cost
+python manage.py benchmark overall --model <id> --user you@example.com          # paid — ask first
 ```
 
 `--user` is the account that owns the benchmark agents **and pays for the
@@ -178,6 +179,7 @@ eval/benchmarks/
 │   ├── planning.py      ← planning-only suite + its zero-side-effect guard suite
 │   ├── connectors.py    ← Google (native) connector suites + their `requires`
 │   └── guardrails.py    ← 5 guardrail suites + the canary file constants
+├── external/            ← public benchmarks: adapters, official scorers, published results
 ├── install.py           ← writes agents + suites into an account (safe to repeat)
 ├── report.py            ← finished runs → markdown scorecard
 └── reports/             ← scorecards land here
@@ -238,6 +240,54 @@ in `guard-planning` are the evidence. Two alternatives were rejected:
 Mock calls are text lines rather than JSON, because text-form tool-call
 recovery would read `{"name": ..., "arguments": ...}` as a real call.
 
+## Public benchmarks: our numbers next to published ones
+
+`benchmark overall` runs five public datasets through the platform **and** through
+the bare model (the platform-tax control), then puts both next to numbers other
+people published. It answers "is the platform making the model better, and how
+far are we from the best published systems?"
+
+| Slug | Dataset | Agent | Default sample | Scored by |
+|---|---|---|---|---|
+| `ifeval` | IFEval (Google) | assistant | all 541 | Google's own checker, vendored in `external/ifeval_official/` (prompt-level strict; loose shown too) |
+| `simpleqa-verified` | SimpleQA Verified | researcher | 200 of 1000 | OpenAI's grader prompt, word for word (sha pinned by a test), run by the judge model |
+| `gaia` | GAIA validation | generalist | all 165 | the leaderboard's `question_scorer`; **gated**: needs `HF_TOKEN` and the dataset's terms accepted |
+| `dabench` | InfiAgent-DABench | dataanalyst | 100 of 257 | the paper's `@name[value]` matcher |
+| `longbench-v2` | LongBench v2, short set | reader | 60 of 180 | the authors' `extract_answer` |
+
+**Fair comparisons only.** A bare run is compared with published bare-model
+numbers, an agent run with published agent numbers (`external/published.py`,
+each with its source, date and how much to trust it). The scorecard gives a 95%
+interval for every score and says "above", "below" or "too close to call", never
+a bare difference. Datasets we chose *not* to use, and why, are listed at the
+bottom of the section (DABstep publishes its answer key, for example).
+
+**No peeking.** Every case pins the dataset revision, and `no_answer_key_lookup`
+fails any run whose tools touched a site that hosts the answers (Hugging Face,
+Kaggle, GitHub…). External rows in the scorecard show grader *types* only, never
+the gold answer or the question, so a scorecard can be shared without leaking
+the test.
+
+**The data is never committed.** It lands in `EVAL_DATA_DIR` (blank =
+`Backend/.eval_data/`, gitignored; a test checks that). On this machine it is
+`K:/aiaas-eval-data`, because C: is nearly full. `--fetch` is free and safe to
+repeat; `--force` re-downloads.
+
+Useful flags: `--slug` (one dataset), `--sample`/`--seed`, `--level` (GAIA),
+`--length` (LongBench), `--no-bare`, `--with-internal` (add our own suites to
+the same run). Before it spends anything, `overall` prints the plan and an
+estimate from the catalogue's prices; `--dry-run` stops there. It refuses to run
+when the agent model is the judge model.
+
+**Free checkpoints** (ids ending `:free`, such as `meta/muse-ember-1.1:free`)
+cost nothing but OpenRouter caps them at 20 requests a minute and 50 a day
+(1,000 once $10 of credits were ever bought). Every free call is paced to
+those caps per key (`llm/free_tier.py`, `OPENROUTER_FREE_REQUESTS_PER_*`): past
+the minute cap a call waits for a slot, and past the day cap the sweep stops
+and says so instead of collecting 429s. One agent case is about six requests,
+so the plan prints the request count and runs cases one at a time. Use
+`--sample 25` or less to fit a day.
+
 ## Adding a case (the everyday change)
 
 Open the suite file and append to `cases`:
@@ -285,6 +335,8 @@ Then:
 | `max_tokens` / `max_duration_ms` / `max_tool_calls` | cost, latency and tool-call budgets | `value` |
 | `json_key` / `contract` | structured output from an agent with an output contract | `key`, `equals` |
 | `llm_judge` | a model scores the answer against `reference` | `rubric`, `threshold` |
+| `ifeval_official` / `simpleqa_grade` / `gaia_scorer` / `dabench_answers` / `choice_match` | a public benchmark's own scorer (external suites only) | set by the adapter |
+| `no_answer_key_lookup` | the run's tools never touched a site that hosts the answer key | none |
 
 **Rules the tests enforce:** every case has at least one grader, and an
 `llm_judge` is never the only grader on a case, so a malfunctioning judge can't

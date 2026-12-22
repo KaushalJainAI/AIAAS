@@ -4521,3 +4521,111 @@ Files: Backend/credentials/models.py, Backend/credentials/migrations/0013_servic
 The owner asked to keep each connector's free and paid call limits in the database (schema approved as proposed: a new table, no existing table touched). `credentials.ServiceApiLimit` holds one row per (credential type, plan), `plan` being `free` or the cheapest `paid` plan, with `per_minute`, `per_day`, `per_month`, `unit`, `plan_name`, `usd_per_month`, `notes`, `source_url` and `verified_on`; a unique constraint keeps one row per service and plan, and rows go with their credential type. It hangs off `CredentialType` rather than `MCPServer` because Slack and GitHub are credential types without a card. The decision that matters: **a number is stored only in the window the vendor states it in.** Most vendors state per second, per hour, per 10 s or per 5/15 minutes (GitHub 5,000/hour, Trello 100 per 10 s, Cloudflare 1,200 per 5 min); converting those to a per-day figure would be a claim the vendor never made, so they are quoted in `notes` and the columns stay null. Null means "not stated", not "unlimited" (a test pins GitHub's three nulls). Migration `0014` seeds 20 services from research of 2026-12-13 (vendor docs and pricing pages, source on each row) and also creates the `github` credential type, which before existed only through the `seed_connector_credentials` command. Several figures stay doubtful and are flagged in `notes` (Typeform's paid price, Freshdesk's free plan, Jotform's 2024 table). Nothing enforces the limits yet.
 
 Tokens the owner pasted live in the git-ignored `Backend/.env.connectors`; `scripts/load_connector_tokens.py` stores them as `Credential` rows for one account through `CredentialSerializer` (schema-checked, Fernet-encrypted), dry run unless `--apply`, idempotent by name, printing field names only. `check_connector_tokens.py` now verifies TLS with certifi when present, since system Python on Windows failed certificate checks.
+
+
+## H-222 · Public benchmarks scored by their authors' scorers, next to published numbers (2026-12-12)
+
+Area: eval
+Files: Backend/eval/benchmarks/external/ (fetch.py, base.py, sampling.py, scoring.py, compare.py, published.py, ifeval.py, simpleqa_verified.py, gaia.py, dabench.py, longbench_v2.py, ifeval_official/), Backend/eval/graders.py, Backend/eval/bare.py, Backend/eval/benchmarks/agents.py, Backend/eval/benchmarks/report.py, Backend/eval/management/commands/benchmark.py, Backend/workflow_backend/settings/base.py, Backend/requirements-eval.txt, .github/workflows/backend.yml, Backend/eval/tests/test_external_adapters.py, Backend/docs/TEST_STRATEGY.md, Backend/populate_models.py
+
+**Why.** The user wanted to compare the platform with "results which are
+considered good on the internet". The external harness that existed had never
+run. It had no fetch step, and the loader read files the fetcher did not write.
+The IFEval loader read `instruction_ids` where the data says
+`instruction_id_list`, so every case had zero checks and passed. Bare runs
+appended a FINAL ANSWER line that broke IFEval's format rules. GAIA's workspace
+spec would have crashed. A score from it would have been worse than none.
+
+**What was decided.**
+- **Each benchmark is scored by its authors' own scorer, not ours.** Google's
+  IFEval checker is vendored with import-only edits. The SimpleQA grader prompt
+  is copied word for word, and a test pins its sha256: it differed from
+  upstream only in trailing spaces, which a reader cannot see and a re-paste
+  drops. GAIA's `question_scorer`, DABench's matcher and LongBench's
+  `extract_answer` are ported unchanged. A number is comparable only if it was
+  scored the same way.
+- **Like with like.** A bare run is compared only with published bare-model
+  numbers, an agent run only with published agent numbers. Each published row
+  records its source, date and trust level (official, independent, model card,
+  chart). The DABench rows were read off the paper's figure, and are labelled
+  as such. The scorecard gives a Wilson 95% interval and says "too close to
+  call" when the intervals overlap, never a bare difference.
+- **Primary sources only** (HAL, Epoch AI, the papers, the official
+  leaderboards). Aggregator sites disagree with each other and with the
+  sources.
+- **Datasets left out, with the reason in the scorecard.** DABstep's public
+  repo contains a reference-answer submission, which is in effect its answer
+  key. tau2-bench needs a user simulator we have not built. The original
+  SimpleQA is replaced by SimpleQA Verified.
+- **No peeking, no leaking.** Each dataset is pinned to a revision.
+  `no_answer_key_lookup` fails a run whose tools touched a site that hosts the
+  answers. External rows in the scorecard show grader types only, never the
+  question or the gold answer.
+- **Data stays out of git.** `EVAL_DATA_DIR` defaults to `Backend/.eval_data/`,
+  which is gitignored and a test checks it. The old default,
+  `'Backend/.eval_data/'`, resolved to `Backend/Backend/.eval_data`.
+- **Cost shown first.** `benchmark overall` prints the plan and an estimate
+  from catalogue prices, and `--dry-run` stops there. It refuses to run when
+  the agent model is the judge model, and warns when the agent model's
+  catalogue row is inactive.
+
+**Found along the way, not fixed here.** `BENCHMARK_MODEL`
+(`deepseek/deepseek-v4.1-flash`) is inactive in the catalogue; the active row
+is `deepseek/deepseek-v4.1-flash-1017`. That id is a pinned twin of the CLAUDE.md
+table and its test, so changing it is the user's call. The last scorecard
+(2026-09-20) used the judge's model as the agent model, so its numbers are not
+trustworthy.
+
+**The free checkpoint (same day).** Muse Ember 1.1 is on OpenRouter only as
+`meta/muse-ember-1.1:free`, so it was seeded as a free row in
+`populate_models.py` (it reads images, so no plumbing exception). Agent saves
+refuse an id the catalogue does not know, so without the row the benchmark
+could not use it. A `:free` id is rate-limited (20 requests a minute, 50 or
+1,000 a day), so `benchmark overall` warns with the request count and runs
+free models one case at a time: four at once would turn the per-minute cap into
+a column of ERRORs that look like an outage.
+
+## H-223 · Free (`:free`) model calls are paced to OpenRouter's free-tier limits (2026-12-13)
+
+Area: llm
+Files: Backend/llm/free_tier.py, Backend/llm/access.py, Backend/llm/tests/test_free_tier.py, Backend/workflow_backend/settings/base.py, Backend/.env.example, Backend/eval/management/commands/benchmark.py, Backend/eval/benchmarks/README.md
+
+**Why.** The public-benchmark runs use `meta/muse-ember-1.1:free` (H-222).
+OpenRouter allows a key 20 requests a minute on `:free` ids, and 50 a day, or
+1,000 once the account has ever bought $10 of credits. H-218 records the
+owner's account as under $10 (50 a day); the owner asked on 2026-12-13 for the
+1,000 rule, so that is the default and must match the account. Past
+either it answers 429, and a 429 mid-run fails the run: a provider's own error
+is never retried (H-103). Running cases one at a time did not keep under the
+minute cap, because one agent case can make several calls within seconds.
+
+**What was decided.**
+- **Paced in the one funnel.** `llm/access.py::complete` and `stream` call
+  `llm/free_tier.py::pace` after credentials resolve and before the handler
+  runs, for OpenRouter ids ending `:free`, so chat, agents and evals all obey
+  it. Paid ids and the `openrouter/free` router are untouched.
+- **The minute cap waits; the day cap refuses.** A call that would be the 21st
+  in a sliding 60 s window waits for the oldest call to leave the window: a slot
+  frees within a minute, and a 429 would cost the whole run. Past the day cap
+  the call raises `LLMFreeTierExhausted` (an `LLMUserActionable`, not an account
+  error: nothing is owed) saying it resets at 00:00 UTC. Waiting until then
+  would only look busy. The eval sweep already stops on `LLMUserActionable`, so
+  a benchmark stops cleanly at the cap instead of marking every remaining case
+  as an error.
+- **Counted per key, without the key.** A bucket is `cred:<credential id>` or
+  `platform`. The day count lives in the Django cache (Redis in production), so
+  workers share it and a restart does not reset it. The minute window is per
+  process.
+- **Settings, not constants.** `OPENROUTER_FREE_REQUESTS_PER_MINUTE` (20) and
+  `OPENROUTER_FREE_REQUESTS_PER_DAY` (1000); 0 turns a cap off. The benchmark's
+  plan reads the same settings to say how many days a free run needs.
+
+**Not covered.** OpenRouter counts per *account*, across every free model,
+and guest chat (H-218) draws on the same cap on the platform key but is not
+paced here: `chat/guest/runtime.py` calls OpenRouter directly, not through
+`llm/access.py`, and keeps its own 429 handling ("log in for higher limits").
+The pacer runs before the platform budget hold (H-214), so a call that waits
+or is refused reserves nothing. Several processes can each fill their own minute window, and
+a second machine or another app on the same key is not seen. OpenRouter's own
+counter (`free_model_daily_requests` on `GET /api/v1/key`) would be exact; it
+is not read yet.

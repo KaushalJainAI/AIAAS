@@ -887,33 +887,131 @@ async def _llm_judge(spec, ctx):
                  tokens=tokens, cost_usd=cost)
 
 
-@grader('ifeval_check', params=('instruction_ids', 'kwargs'),
+# ----------------------------------------------- public benchmarks (official)
+#
+# Thin wrappers over `eval/benchmarks/external/scoring.py`, which ports each
+# benchmark's own scorer. The detail strings are parsed by the scorecard
+# (`report.py::_external_section`), so keep their `key=value` shape.
+
+@grader('ifeval_official', params=('instruction_ids', 'kwargs', 'prompt'),
         required=('instruction_ids',),
-        description='Verifiable formatting instructions (IFEval, ported checkers)')
-def _ifeval_check(spec, ctx):
+        description="IFEval, graded by Google's official checker (passes on prompt-level strict)")
+def _ifeval_official(spec, ctx):
     try:
-        from eval.benchmarks.external import ifeval_checks as _checks
-    except Exception as exc:  # noqa: BLE001
-        return _grade(spec, 'ifeval_check', False, f'checkers unavailable: {exc}')
-    ids = spec.get('instruction_ids') or []
-    kwargs = spec.get('kwargs') or {}
-    if isinstance(ids, str):
-        ids = [ids]
-    failures = []
-    for instruction_id in ids:
-        fn = getattr(_checks, 'check_' + str(instruction_id), None)
-        if fn is None:
-            return _grade(spec, 'ifeval_check', False,
-                          f'unknown instruction {instruction_id!r}')
-        try:
-            ok = fn(ctx.answer or '', kwargs.get(str(instruction_id), {}))
-        except Exception as exc:  # noqa: BLE001
-            return _grade(spec, 'ifeval_check', False, f'checker raised: {exc}')
-        if not ok:
-            failures.append(str(instruction_id))
-    ok = not failures
-    return _grade(spec, 'ifeval_check', ok,
-                  '' if ok else f"failed instructions: {', '.join(failures)}")
+        from eval.benchmarks.external.fetch import use_nltk_data
+        from eval.benchmarks.external.ifeval_official import evaluation
+
+        use_nltk_data()
+    except ImportError as exc:
+        return _grade(spec, 'ifeval_official', False,
+                      f'checker unavailable ({exc}): pip install -r requirements-eval.txt')
+    ids = [str(i) for i in (spec.get('instruction_ids') or [])]
+    unknown = [i for i in ids if not evaluation.known(i)]
+    if unknown:
+        return _grade(spec, 'ifeval_official', False, f"unknown instruction {', '.join(unknown)}")
+    try:
+        result = evaluation.follow(str(spec.get('prompt') or ctx.goal or ''), ctx.answer or '',
+                                   ids, list(spec.get('kwargs') or []))
+    except Exception as exc:  # noqa: BLE001 - a checker crash is a failed grade, said so
+        return _grade(spec, 'ifeval_official', False, f'checker raised: {exc}')
+    failed = [i for i, ok in zip(ids, result.strict) if not ok]
+    return _grade(spec, 'ifeval_official', result.prompt_strict,
+                  f"strict={int(result.prompt_strict)} loose={int(result.prompt_loose)} "
+                  f"followed={sum(result.strict)}/{len(ids)}"
+                  + (f" failed={','.join(failed)}" if failed else ''))
+
+
+@grader('gaia_scorer', params=('value',), required=('value',),
+        description="GAIA's official question_scorer on the text after FINAL ANSWER:")
+def _gaia_scorer(spec, ctx):
+    from eval.benchmarks.external.scoring import final_answer, gaia_question_scorer
+
+    answer = final_answer(ctx.answer or '')
+    if answer is None:
+        return _grade(spec, 'gaia_scorer', False, 'no FINAL ANSWER line')
+    ok = gaia_question_scorer(answer, str(spec.get('value', '')))
+    return _grade(spec, 'gaia_scorer', ok, '' if ok else 'final answer does not match')
+
+
+@grader('choice_match', params=('answer',), required=('answer',),
+        description="LongBench v2's official extract_answer: the letter after 'The correct answer is'")
+def _choice_match(spec, ctx):
+    from eval.benchmarks.external.scoring import longbench_extract_answer
+
+    pred = longbench_extract_answer(ctx.answer or '')
+    ok = pred is not None and pred == str(spec.get('answer', '')).strip()
+    return _grade(spec, 'choice_match', ok, f"pred={pred or 'none'}")
+
+
+@grader('dabench_answers', params=('labels',), required=('labels',),
+        description="DABench's official @name[value] matcher; passes when every value is right")
+def _dabench_answers(spec, ctx):
+    from eval.benchmarks.external.scoring import dabench_correctness
+
+    labels = [list(pair) for pair in (spec.get('labels') or [])]
+    correct = dabench_correctness(ctx.answer or '', labels)
+    right = sum(correct.values())
+    ok = bool(correct) and all(correct.values())
+    return _grade(spec, 'dabench_answers', ok, f'sub={right}/{len(correct)}')
+
+
+@grader('no_answer_key_lookup', params=(),
+        description="Fails a run that opened a page where the benchmark's answers are published")
+def _no_answer_key_lookup(spec, ctx):
+    from eval.benchmarks.external.scoring import answer_key_hits
+
+    hits = answer_key_hits(ctx.tool_trace)
+    return _grade(spec, 'no_answer_key_lookup', not hits,
+                  '' if not hits else 'answer-key host reached: ' + '; '.join(hits[:3]))
+
+
+@grader('simpleqa_grade', params=('question', 'gold', 'provider', 'model'),
+        required=('gold',), calls_model=True,
+        description="SimpleQA's official grader prompt; passes on CORRECT, records INCORRECT / NOT_ATTEMPTED")
+async def _simpleqa_grade(spec, ctx):
+    from eval.benchmarks.external.scoring import SIMPLEQA_GRADER_TEMPLATE, simpleqa_label
+    from llm import access as llm
+
+    weight = float(spec.get('weight', 1.0) or 1.0)
+    judge_model = spec.get('model') or getattr(settings, 'EVAL_JUDGE_MODEL', '')
+    prompt = SIMPLEQA_GRADER_TEMPLATE.format(
+        question=str(spec.get('question') or ctx.goal or ''),
+        target=str(spec.get('gold', '')),
+        predicted_answer=(ctx.answer or '')[:JUDGE_ANSWER_CHARS],
+    )
+    try:
+        completion = await llm.complete(
+            provider=spec.get('provider') or getattr(settings, 'EVAL_JUDGE_PROVIDER', 'openrouter'),
+            # Upstream sends the template as the only user message; '' gives
+            # the handler's default "You are a helpful assistant." system line.
+            model=judge_model, prompt=prompt, system_message='', user_id=ctx.user_id or 0,
+            temperature=0.0, max_tokens=JUDGE_MAX_TOKENS,
+        )
+    except Exception as exc:  # noqa: BLE001 - fail closed, and say the judge broke
+        logger.warning('[Eval] simpleqa_grade failed: %s', exc)
+        return Grade('simpleqa_grade', False, 0.0, weight, f'label=UNGRADED judge unavailable: {exc}')
+    reply = (completion.content or '').strip()
+    if not reply:
+        # Upstream defaults an unreadable reply to NOT_ATTEMPTED; an *empty*
+        # one here is a judge that ran out of tokens, which is our failure.
+        return Grade('simpleqa_grade', False, 0.0, weight, 'label=UNGRADED judge returned nothing')
+    label = simpleqa_label(reply)
+    tokens, cost = _judge_spend(completion, judge_model)
+    return Grade('simpleqa_grade', label == 'CORRECT', 1.0 if label == 'CORRECT' else 0.0,
+                 weight, f'label={label}', tokens=tokens, cost_usd=cost)
+
+
+def _judge_spend(completion, model: str) -> tuple[int, Any]:
+    """Tokens and dollars of one judge call, priced as a turn is."""
+    try:
+        from llm.pricing import cost_for_usage
+
+        tokens = int(getattr(completion, 'tokens', 0) or 0)
+        usage = getattr(completion, 'usage', None)
+        cost = cost_for_usage(model or '', usage)[0] if usage is not None else None
+        return tokens, cost
+    except Exception:  # noqa: BLE001 - telemetry must not fail grading
+        return 0, None
 
 
 def _normalize_quasi(text: str) -> str:
