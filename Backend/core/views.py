@@ -556,6 +556,13 @@ class EmailChangeConfirmView(APIView):
                         status=status.HTTP_200_OK)
 
 
+def _user_by_email(email):
+    """The account for an address, whatever its capitals: sign-in matches the
+    same way (E2). `.first()` copes with legacy accounts that differ only in
+    case, as the sign-in serializer does: the oldest one wins."""
+    return User.objects.filter(email__iexact=(email or '').strip()).order_by('pk').first()
+
+
 class PasswordResetRequestView(APIView):
     """Send an OTP to the user's email for forgot-password reset."""
     permission_classes = [AllowAny]
@@ -566,10 +573,10 @@ class PasswordResetRequestView(APIView):
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data['email']
 
-        try:
-            user = User.objects.get(email=email)
+        user = _user_by_email(email)
+        if user is not None:
             _create_password_otp(user, PasswordOTP.PURPOSE_PASSWORD_RESET)
-        except User.DoesNotExist:
+        else:
             User().set_password('dummy_password')
 
         return Response(
@@ -590,14 +597,16 @@ class PasswordResetVerifyView(APIView):
         if not email:
             return Response({'email': ['This field is required.']}, status=status.HTTP_400_BAD_REQUEST)
 
+        user = _user_by_email(email)
+        if user is None:
+            return Response({'detail': 'Invalid OTP or email.'}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            user = User.objects.get(email=email)
             otp_record, error_response = _verify_password_otp(
                 user,
                 PasswordOTP.PURPOSE_PASSWORD_RESET,
                 serializer.validated_data['otp_code'],
             )
-        except (User.DoesNotExist, PasswordOTP.DoesNotExist):
+        except PasswordOTP.DoesNotExist:
             return Response({'detail': 'Invalid OTP or email.'}, status=status.HTTP_400_BAD_REQUEST)
 
         if error_response:
@@ -620,15 +629,16 @@ class PasswordResetConfirmView(APIView):
         email = serializer.validated_data['email']
         verification_token = serializer.validated_data['verification_token']
 
-        try:
-            user = User.objects.get(email=email)
-            otp_record = PasswordOTP.objects.get(
+        user = _user_by_email(email)
+        otp_record = None
+        if user is not None:
+            otp_record = PasswordOTP.objects.filter(
                 user=user,
                 purpose=PasswordOTP.PURPOSE_PASSWORD_RESET,
                 verification_token=verification_token,
                 is_used=True,
-            )
-        except (User.DoesNotExist, PasswordOTP.DoesNotExist):
+            ).first()
+        if otp_record is None:
             return Response({'detail': 'Invalid OTP or email.'}, status=status.HTTP_400_BAD_REQUEST)
 
         if otp_record.is_expired:
