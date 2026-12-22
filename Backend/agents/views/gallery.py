@@ -46,10 +46,9 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from inference.models import visible_knowledge_bases
-from logs import revisions
 from skills.models import Skill
 
-from agents import gallery, publishing
+from agents import gallery, install, publishing
 from agents.models import SharedAgent, SubAgent
 from agents.triggers import zone_is_valid
 from agents.views.capabilities import unavailable_grants
@@ -455,35 +454,10 @@ def template_install(request, slug: str):
     serializer = AgentSerializer(data=config, context={'request': request})
     serializer.is_valid(raise_exception=True)
 
-    # Same de-duplication as `agent_list`, and for the same reason: installing
-    # a template twice is an ordinary thing to do, and `unique_together
-    # (user, name)` would otherwise turn the second one into a 500.
-    base_name = serializer.validated_data['name']
-    name = base_name
-    counter = 1
-    while SubAgent.objects.filter(user=request.user, name=name).exists():
-        name = f'{base_name} ({counter})'
-        counter += 1
-
-    data = dict(serializer.validated_data, name=name)
-
     with transaction.atomic():
-        agent = AgentSerializer.apply(SubAgent(user=request.user), data)
-        # The tags say where it came from, so an installed agent is
-        # distinguishable from one built by hand a month later.
-        agent.tags = tags
-        agent.icon = icon
-        # Curated installs record their slug so a pack install can skip what
-        # is already there. Shared installs leave this empty: their slug lives
-        # in another user's namespace.
-        agent.template_slug = slug if entry is not None else None
-        agent.save()
-        AgentSerializer.sync_schedule(agent, data)
-        # `source='create'`, because that is what an install is. A fourth
-        # choice on `SubAgentRevision.SOURCE_CHOICES` would need a migration to
-        # record a distinction nothing reads — the tag above already says which
-        # entry it came from.
-        revisions.record(agent, user=request.user, source='create')
+        agent = install.save_install(
+            request.user, serializer.validated_data, tags=tags, icon=icon,
+            template_slug=slug if entry is not None else None)
         if share is not None:
             # F() rather than read-modify-write: two people installing at once
             # would otherwise each read the same count and store the same
@@ -493,7 +467,7 @@ def template_install(request, slug: str):
             )
         if entry is not None and slug == 'coding-lead':
             # A lone lead installed after its roster still gets its scope.
-            _wire_coding_lead(request.user)
+            install.wire_coding_lead(request.user)
 
     logger.info('Agent %s installed from %s by user %s',
                 agent.id, slug, request.user.id)
@@ -581,25 +555,14 @@ def template_install_pack(request):
             skipped.append({'slug': slug, 'reason': 'invalid configuration'})
             continue
 
-        base_name = serializer.validated_data['name']
-        name = base_name
-        counter = 1
-        while SubAgent.objects.filter(user=request.user, name=name).exists():
-            name = f'{base_name} ({counter})'
-            counter += 1
-        data = dict(serializer.validated_data, name=name)
-        with transaction.atomic():
-            agent = AgentSerializer.apply(SubAgent(user=request.user), data)
-            agent.tags = list(entry.get('tags') or []) + [f'template:{slug}']
-            agent.icon = entry.get('icon', '')
-            agent.template_slug = slug
-            agent.save()
-            AgentSerializer.sync_schedule(agent, data)
-            revisions.record(agent, user=request.user, source='create')
+        agent = install.save_install(
+            request.user, serializer.validated_data,
+            tags=list(entry.get('tags') or []) + [f'template:{slug}'],
+            icon=entry.get('icon', ''), template_slug=slug)
         installed.append({'slug': slug, 'id': agent.id, 'name': agent.name})
 
     if pack == 'code':
-        _wire_coding_lead(request.user)
+        install.wire_coding_lead(request.user)
 
     if not installed and engine_blocked and not any(
         s['reason'] in ('already installed', 'needs setup', 'no such template',
@@ -618,31 +581,6 @@ def template_install_pack(request):
         )
 
     return Response({'pack': pack, 'installed': installed, 'skipped': skipped})
-
-
-def _wire_coding_lead(user) -> None:
-    """Point the installed coding lead at its installed roster.
-
-    `coding-lead` gets `delegatesTo` set to the other code agents at install
-    time, through the existing delegation scope — so a lead cannot delegate
-    outside the roster. Templates travel without ids, so this cannot live in
-    `agents/gallery/`: it resolves slugs to the caller's own rows after install
-    (including rows from an earlier install — reinstalling only adds what is
-    missing, and the scope is recomputed over all of it).
-    """
-    roster = [s for s in (gallery.PACKS.get('code') or [])
-              if s not in ('coding-lead', 'repo-assistant')]
-    lead = SubAgent.objects.filter(user=user, template_slug='coding-lead').first()
-    if lead is None:
-        return
-    ids = list(SubAgent.objects.filter(
-        user=user, template_slug__in=roster).values_list('id', flat=True))
-    ids = sorted(i for i in ids if i != lead.id)
-    ctx = dict(lead.agent_context or {})
-    if ctx.get('delegatesTo') != ids:
-        ctx['delegatesTo'] = ids
-        lead.agent_context = ctx
-        lead.save(update_fields=['agent_context', 'updated_at'])
 
 
 # -------------------------------------------------------------------- publish

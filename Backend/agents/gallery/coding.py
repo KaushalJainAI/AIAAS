@@ -4,7 +4,7 @@ The `code` pack: a coding team.
 A single repo assistant for simple work, a reviewer that never edits, six
 specialists (scout, architect, implementer, test writer, debugger,
 integrator) and the lead that coordinates them. Installing the pack also
-points the lead at its roster (`agents/views/gallery.py::_wire_coding_lead`).
+points the lead at its roster (`agents/install.py::wire_coding_lead`).
 The workers need a workspace engine (`WORKSPACE_ENGINE`), which is not built yet.
 
 Each entry is a flat `AgentConfig` plus the card text shown on Explore.

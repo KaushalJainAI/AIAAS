@@ -151,10 +151,10 @@ class Command(BaseCommand):
         # Keep the coding lead's delegation scope correct if the code pack
         # was among those installed.
         if "code" in packs and not dry_run:
-            from agents.views.gallery import _wire_coding_lead
+            from agents.install import wire_coding_lead
 
             for user in users:
-                _wire_coding_lead(user)
+                wire_coding_lead(user)
 
         summary = ", ".join(f"{v} {k}" for k, v in sorted(totals.items()))
         self.stdout.write(self.style.SUCCESS(
