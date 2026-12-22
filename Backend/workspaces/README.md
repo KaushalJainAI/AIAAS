@@ -20,8 +20,8 @@ through its environment.
 
 ## GitHub (`github.py`)
 
-Reads a repo address, looks up the user's `github` token and opens pull
-requests. The token reaches git only as the `GH_TOKEN` environment variable of
+Reads a repo address, looks up the user's `github` token, opens and reads pull
+requests, reads diffs and files at a commit, and squash-merges at a reviewed sha. The token reaches git only as the `GH_TOKEN` environment variable of
 one command, and a credential helper inside that command reads it. It is never
 written to disk, logged or returned. Reuse it; do not copy the token logic.
 
@@ -41,7 +41,10 @@ written to disk, logged or returned. Reuse it; do not copy the token logic.
 |---|---|
 | `engine.py` | The one door to a workspace (`ensure`, `exec`, `read`, `write`, `listdir`, `hibernate`, `destroy`, `reap`). With `WORKSPACE_ENGINE=none` every call raises; with `docker` it goes to `engines/docker_dev.py` |
 | `engines/docker_dev.py` | The local Docker engine, DEBUG only (see above) |
-| `github.py` | Repo addresses, the user's GitHub token, the git command that carries it, pull requests (see above) |
+| `github.py` | Repo addresses, the user's GitHub token, the git command that carries it, pull requests, diffs, files and the merge call (see above) |
+| `diffs.py` | Cuts a diff into hunks, each with a stable id; every changed file is listed, and a broken diff is refused |
+| `grouping.py` | Makes a model's review groups safe (every hunk in exactly one), groups by folder without a model, and checks a quoted line is really there |
+| `gate.py` | Says whether a reviewed pull request may be merged, one line per condition. Nothing calls `diffs.py`, `grouping.py` or `gate.py` yet |
 | `serializers.py` | Request and response shapes for the project routes |
 | `leases.py` | File locks for coding workers |
 | `reads.py` | Remembers the version of each file a run read, so an edit to a file that changed since is refused |
@@ -58,4 +61,4 @@ written to disk, logged or returned. Reuse it; do not copy the token logic.
 
 ## Tests
 
-`workspaces/tests/`: `test_leases.py`, `test_stale_write.py`, `test_awareness.py`, `test_job_hook.py`, `test_job_hook_idempotent.py`, `test_docker_engine.py`, `test_project_api.py` (the project routes, with a fake engine and a fake GitHub token).
+`workspaces/tests/`: `test_leases.py`, `test_stale_write.py`, `test_awareness.py`, `test_job_hook.py`, `test_job_hook_idempotent.py`, `test_docker_engine.py`, `test_project_api.py` (the project routes, with a fake engine and a fake GitHub token), `test_github_client.py`, `test_diffs.py`, `test_grouping.py`, `test_gate.py`.
