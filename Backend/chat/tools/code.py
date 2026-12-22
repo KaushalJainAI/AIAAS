@@ -49,8 +49,6 @@ WS_SEARCH_LIMIT = 50
 #: commandScope-restricted run refuses them: its argv-prefix check only sees
 #: the first command, and the engine runs the whole string through `sh -c`.
 _SHELL_OPERATORS = ';&|<>$`\n(){}'
-#: What `git_push` accepts as a branch: no `:` or `+` (refspecs), no leading `-`.
-_BRANCH_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._/-]*$')
 
 
 def _project(context: Dict, name: str = ''):
@@ -619,36 +617,25 @@ async def _git(args: Dict, context: Dict, cmd: str) -> str:
         context, project, cmd, lease=_is_commit_cmd(cmd)))
 
 
-async def _git_with_env(context: Dict, project, cmd: str, *, lease: bool,
-                        env: Dict | None = None, secrets=(),
-                        reap: bool = False) -> Dict:
+async def _git_with_env(context: Dict, project, cmd: str, *, lease: bool) -> Dict:
     """Run one git command in the project and return its result as a dict.
 
     `lease` takes the project-wide `.git/**` lock, so nothing writes halfway
-    through a commit or a push. `env` carries credentials for this one command
-    only. Every value in `secrets` is scrubbed from what comes back, including
-    error text. `reap` kills leftover processes in the workspace first.
+    through a commit.
     """
-    from credentials.refs import redact
     from workspaces import engine as _engine
     from workspaces.engine import WorkspaceError
-
-    def scrub(text) -> str:
-        return redact(str(text or ''), list(secrets)) if secrets else str(text or '')
 
     if lease:
         guard = await _take_commit_lease(context, project)
         if guard:
-            return {'error': scrub(guard)}
-    kwargs = {'env': env} if env else {}
+            return {'error': guard}
     try:
         ws = await _workspace(context)
-        if reap:
-            await _engine.reap(ws)
-        out = await _engine.exec(ws, cmd, cwd=project.workspace_path, timeout=120, **kwargs)
+        out = await _engine.exec(ws, cmd, cwd=project.workspace_path, timeout=120)
     except WorkspaceError as exc:
-        return {'error': scrub(exc)}
-    except Exception as exc:  # noqa: BLE001 — the message may carry the env; log the type only
+        return {'error': str(exc)}
+    except Exception as exc:  # noqa: BLE001
         logger.warning('[Code] git command failed (%s)', type(exc).__name__)
         return {'error': 'The git command failed.'}
     finally:
@@ -656,8 +643,8 @@ async def _git_with_env(context: Dict, project, cmd: str, *, lease: bool,
             await _release_commit_lease(context, project)
     return {
         'exit_code': out.get('exit_code', 0),
-        'output': scrub(out.get('stdout'))[:WS_RUN_CHARS],
-        'stderr': scrub(out.get('stderr'))[:4000],
+        'output': str(out.get('stdout') or '')[:WS_RUN_CHARS],
+        'stderr': str(out.get('stderr') or '')[:4000],
     }
 
 
@@ -670,8 +657,8 @@ async def _target_branch(context: Dict, project, branch: str) -> tuple[str, str]
     from workspaces import engine as _engine
     from workspaces.engine import WorkspaceError
 
-    refuse = 'Push a feature branch; the default branch is never pushed directly.'
-    default = (project.default_branch or '').strip() or 'main'
+    from workspaces import gitops
+
     name = (branch or '').strip()
     if name in ('', 'HEAD'):
         try:
@@ -684,29 +671,33 @@ async def _target_branch(context: Dict, project, branch: str) -> tuple[str, str]
         name = str(out.get('stdout') or '').strip()
         if not name:
             return '', 'Could not read the checked-out branch.'
-    if name in ('HEAD', default):
-        return '', refuse
-    # A plain branch name only: `x:main` or `+x` is a refspec, and `x:main`
-    # would push to the default branch past the check above.
-    if not _BRANCH_NAME.match(name) or '..' in name or name.endswith(('/', '.lock')):
-        return '', f'"{name[:80]}" is not a plain branch name.'
+    error = gitops.check_branch_name(name, project.default_branch)
+    if error:
+        return '', error
     return name, ''
 
 
 async def _push(context: Dict, project, branch: str, token: str) -> Dict:
-    """Push `branch` to origin with the token in env only, under the commit lock."""
-    from workspaces import github
+    """Push `branch` with the shared push (`workspaces/gitops.py`), under the commit lock."""
+    from credentials.refs import redact
+    from workspaces import gitops
+    from workspaces.engine import WorkspaceError
 
     # The push reaps the workspace first (a process a repo's tests left behind
     # must not be alive to read the token), and reaping kills background jobs.
     if await _job_running(context):
-        return {'error': (
-            'A background job is still running in the workspace. Pushing restarts '
-            'the workspace, which would stop it: wait for it to finish, or cancel it.')}
-    cmd = github.git_auth_command('push --no-verify -u origin ' + shlex.quote(branch))
-    return await _git_with_env(
-        context, project, cmd, lease=True, env={'GH_TOKEN': token},
-        secrets=[token], reap=True)
+        return {'error': gitops.BUSY_MESSAGE}
+    guard = await _take_commit_lease(context, project)
+    if guard:
+        return {'error': redact(guard, [token])}
+    try:
+        ws = await _workspace(context)
+        return await gitops.push(
+            ws, project.workspace_path, project.repo_url, branch, token)
+    except WorkspaceError as exc:
+        return {'error': redact(str(exc), [token])}
+    finally:
+        await _release_commit_lease(context, project)
 
 
 async def _job_running(context: Dict) -> bool:
