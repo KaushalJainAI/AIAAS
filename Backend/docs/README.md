@@ -63,6 +63,7 @@ one line, so you do not have to open the file to see where it stands.
 | [RUN_VISIBILITY_AND_REMINDERS_PLAN.md](RUN_VISIBILITY_AND_REMINDERS_PLAN.md) | Run visibility and reminder fixes | Built, undeployed. Phase C manual checks not recorded |
 | [ACTIVITY_PAGE_PLAN.md](ACTIVITY_PAGE_PLAN.md) | The Activity page | Built 2026-09-28. Missions are a section of it |
 | [UNDO_PLAN.md](UNDO_PLAN.md) | Undo a chat message or run, and a short hold on sends | Built 2026-11-25 (gap fixes H-181), undeployed, not checked by hand |
+| [CONVERSATION_VERSIONS_PLAN.md](CONVERSATION_VERSIONS_PLAN.md) | Chat version history: keep every edit and retry, go back to any message, undo what it changed, compare, continue in a new chat | Proposed 2026-12-22. Not built; the schema needs approval |
 | [INJECTION_GAPS_PLAN.md](INJECTION_GAPS_PLAN.md) | Closing the injection gaps: one envelope tag across a pause, scanning raw files and images | Phases 1–3 built 2026-11-24/25; Phase 4, scanned-PDF reading, built 2026-12-09 (H-193). Accuracy unmeasured |
 | [PREVIEW_PANE_AND_BROWSER_PLAN.md](PREVIEW_PANE_AND_BROWSER_PLAN.md) | Tabbed side pane (phone and desktop), and the agent's browser | Built 2026-11-17 (phases 0–10), undeployed. Paid proof run pending |
 | [CONNECTOR_CATALOGUE_PLAN.md](CONNECTOR_CATALOGUE_PLAN.md) | Retire custom MCP servers; one catalogue, a "Get started" panel, a conformance check | Proposed 2026-11-23. Phases 0, 9 and 10 built; the rest not started |

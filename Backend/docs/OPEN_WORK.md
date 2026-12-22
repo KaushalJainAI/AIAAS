@@ -61,6 +61,8 @@ doc. Last reviewed 2026-12-13.
 
 The next steps are written as plans (proposed 2026-12-09): [DEPLOY_PIPELINE_PLAN](DEPLOY_PIPELINE_PLAN.md), [DEV_SETUP_PLAN](DEV_SETUP_PLAN.md), [PROOF_RUNS_PLAN](PROOF_RUNS_PLAN.md), [SPRINT_FOLLOWUPS_PLAN](SPRINT_FOLLOWUPS_PLAN.md), [GAP_REGISTER_TRIAGE_PLAN](GAP_REGISTER_TRIAGE_PLAN.md). [NEXT_WORK_PROMPT](NEXT_WORK_PROMPT.md) starts them. ([FLOW_TESTS_PLAN](FLOW_TESTS_PLAN.md) Phases 1–4 were built 2026-12-10, H-201.)
 
+**Conversation versions** (proposed 2026-12-22, not built): edits and retries keep the old version, and going back can undo file changes. Waits for the owner's approval of the schema. [CONVERSATION_VERSIONS_PLAN](CONVERSATION_VERSIONS_PLAN.md)
+
 ## Gaps register
 
 The app-flow review's gaps have a status column: [APP_FLOW_GAP_REVIEW](APP_FLOW_GAP_REVIEW.md). On 2026-12-10 all 26 Highs were re-checked and closed out on `feature/gap-triage`: 22 fixed, 3 partly (A1 chat-tool echo, A2 by design, U2 Settings UI), 1 blocked with a precise reason (A16). Phase 3 re-checked the Med/Low rows on 2026-12-10 (`feature/gap-phase3`): Med 6 fixed / 19 partly / 44 still open; Low 3 fixed / 7 partly / 39 still open. See [GAP_REGISTER_TRIAGE_PLAN](GAP_REGISTER_TRIAGE_PLAN.md).
